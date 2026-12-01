@@ -1,0 +1,14 @@
+# 统一换行符：所有人 clone 后无论 OS，工作区一律 LF，避免整文件 diff
+* text=auto eol=lf
+
+# 二进制文件禁止换行符转换，防止损坏
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.gif binary
+*.ico binary
+*.jar binary
+*.zip binary
+*.woff binary
+*.woff2 binary
+*.ttf binary
