@@ -1,0 +1,19 @@
+{
+  "name": "mini-browser-use-agent",
+  "private": true,
+  "version": "0.1.0",
+  "description": "Monorepo root: Vue 3 web + Java services + shared contracts",
+  "scripts": {
+    "check": "npm run check:contracts && npm run build:web",
+    "check:contracts": "node packages/contracts/scripts/check.mjs",
+    "gen:types": "node packages/contracts/scripts/generate.mjs",
+    "build:web": "npm --prefix apps/web run build",
+    "dev:web": "npm --prefix apps/web run dev",
+    "dev:infra": "docker compose -f deploy/docker-compose.yml up -d",
+    "build:java": "./mvnw -q -DskipTests package",
+    "test:java": "./mvnw -q test"
+  },
+  "engines": {
+    "node": ">=18"
+  }
+}

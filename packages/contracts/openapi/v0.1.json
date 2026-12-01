@@ -1,0 +1,116 @@
+{
+  "openapi": "3.0.3",
+  "info": {
+    "title": "Mini Browser Use Agent API",
+    "version": "0.1.0",
+    "description": "跨模块契约 C1-C6 的单一真源。所有 TS 类型与 Java DTO 由本文件生成，禁止手写副本。"
+  },
+  "servers": [{ "url": "http://localhost:8080/api" }],
+  "paths": {
+    "/health": {
+      "get": {
+        "operationId": "health",
+        "summary": "C1 健康检查",
+        "responses": { "200": { "description": "OK" } }
+      }
+    },
+    "/sessions": {
+      "post": {
+        "operationId": "createSession",
+        "summary": "C2 创建浏览器会话",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": { "$ref": "#/components/schemas/CreateSessionRequest" }
+            }
+          }
+        },
+        "responses": { "201": { "description": "Created" } }
+      }
+    },
+    "/sessions/{sessionId}/control": {
+      "post": {
+        "operationId": "takeControl",
+        "summary": "C2 请求控制权（锁 + 版本号 CAS）",
+        "parameters": [{
+          "name": "sessionId", "in": "path", "required": true,
+          "schema": { "type": "string" }
+        }],
+        "responses": { "200": { "description": "Granted" }, "409": { "description": "Conflict" } }
+      }
+    },
+    "/runs": {
+      "post": {
+        "operationId": "runTask",
+        "summary": "C3 提交 Agent 任务",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": { "$ref": "#/components/schemas/RunTaskRequest" }
+            }
+          }
+        },
+        "responses": { "202": { "description": "Accepted" } }
+      }
+    },
+    "/profiles/{profileId}/storage-ref": {
+      "get": {
+        "operationId": "loadProfile",
+        "summary": "C5 取登录状态引用（明文永不出服务边界）",
+        "parameters": [{
+          "name": "profileId", "in": "path", "required": true,
+          "schema": { "type": "string" }
+        }],
+        "responses": { "200": { "description": "OK" } }
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "CreateSessionRequest": {
+        "type": "object",
+        "required": ["projectId"],
+        "properties": {
+          "projectId": { "type": "string", "description": "C1 项目隔离标识，服务端强制校验" },
+          "profileRef": { "type": "string", "description": "C5 Profile 引用，非明文" }
+        }
+      },
+      "RunTaskRequest": {
+        "type": "object",
+        "required": ["goal", "projectId"],
+        "properties": {
+          "goal": { "type": "string", "description": "自然语言任务目标" },
+          "projectId": { "type": "string" },
+          "profileId": { "type": "string" },
+          "maxSteps": { "type": "integer", "description": "步骤上限，超限即失败" },
+          "maxBudget": { "type": "number", "description": "预算上限" }
+        }
+      },
+      "TaskEvent": {
+        "type": "object",
+        "required": ["ts", "type", "actor"],
+        "properties": {
+          "ts": { "type": "integer", "format": "int64", "description": "服务器 UTC 毫秒" },
+          "type": { "type": "string" },
+          "actor": { "type": "string", "enum": ["AGENT", "HUMAN", "SYSTEM"] },
+          "payload": { "type": "object" },
+          "screenshotKey": { "type": "string", "description": "C4 MinIO 对象 key" }
+        }
+      }
+    },
+    "securitySchemes": {
+      "bearerAuth": { "type": "http", "scheme": "bearer", "bearerFormat": "JWT" }
+    }
+  },
+  "security": [{ "bearerAuth": [] }],
+  "x-contracts": {
+    "C1": "JWT + X-Project-Id，服务端强制按 projectId 过滤",
+    "C2": "会话生命周期；同一 Session 同时只允许 1 个控制方，冲突直接拒绝",
+    "C3": "任务事件流只追加不修改，时间戳服务器 UTC 毫秒",
+    "C4": "录像与截图对象 key，时间轴与 C3 事件一一对应",
+    "C5": "Profile 只传引用，明文永不出服务边界",
+    "C6": "官方 v2 submission schema，开发与正式结果分库存放"
+  }
+}

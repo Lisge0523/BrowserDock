@@ -1,0 +1,12 @@
+# 切生产/集成环境：java -jar server.jar --spring.profiles.active=postgres
+# 所有凭据从环境变量读，默认值仅供本机 docker-compose 开发使用
+spring:
+  datasource:
+    url: ${DB_URL:jdbc:postgresql://localhost:5432/minibrowser}
+    username: ${DB_USER:minibrowser}
+    password: ${DB_PASSWORD:}
+    driver-class-name: org.postgresql.Driver
+  jpa:
+    hibernate:
+      ddl-auto: ${JPA_DDL_AUTO:validate}
+    open-in-view: false

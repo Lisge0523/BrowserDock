@@ -1,0 +1,32 @@
+server:
+  port: 8080
+
+spring:
+  application:
+    name: mini-browser-server
+  # 骨架阶段：默认 H2 内存库，clone 后零依赖启动
+  datasource:
+    url: jdbc:h2:mem:minibrowser;DB_CLOSE_DELAY=-1
+    driver-class-name: org.h2.Driver
+    username: sa
+    password: ''
+  jpa:
+    hibernate:
+      ddl-auto: create-drop
+    open-in-view: false
+  data:
+    redis:
+      # Redis 未启动时不阻断骨架启动；真实业务调用前必须改为 fail-fast
+      host: ${REDIS_HOST:localhost}
+      port: ${REDIS_PORT:6379}
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info
+
+# 敏感信息只从环境变量读，绝不写进仓库（契约 C1）
+app:
+  security:
+    jwt-secret: ${JWT_SECRET:change-me-in-local-env}

@@ -1,0 +1,17 @@
+server:
+  port: 8081
+
+spring:
+  application:
+    name: mini-browser-worker
+
+worker:
+  # 一容器一浏览器；真正的并发由容器编排横向扩容，不要单机起多实例（边界）
+  chromium:
+    headless: ${CHROMIUM_HEADLESS:true}
+    viewport-width: ${VIEWPORT_W:1280}
+    viewport-height: ${VIEWPORT_H:720}
+  screencast:
+    # 帧率与画质是实时延迟的调节旋钮：延迟超标先降这两个，不改 ≤1.2s 的验收红线
+    fps: ${SCREENCAST_FPS:15}
+    jpeg-quality: ${JPEG_QUALITY:70}
