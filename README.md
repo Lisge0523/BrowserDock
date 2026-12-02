@@ -37,6 +37,18 @@ docker -v        # 可选；起基础设施或 Worker 时才需要，且 Docker 
 > ```
 > 用 Docker 起 Worker 时镜像已内置浏览器，不需要手动装。
 
+### 模型 Key 怎么申请（要跑真实任务时才需要）
+
+统一用**阿里云百炼**，POC 实测走的就是这条，新用户有免费额度：
+
+1. 打开阿里云百炼控制台，开通服务；
+2. 左侧「API-Key 管理」→ 创建 Key，复制保存（只显示一次）；
+3. 复制 `.env.example` 为 `.env`，把 Key 填进 `DEEPSEEK_API_KEY`。
+
+`.env.example` 里其余两项已配好实测值：`DEEPSEEK_BASE_URL=https://dashscope.aliyuncs.com/compatible-mode/v1`、
+`DEEPSEEK_MODEL=deepseek-v4.1-flash`。变量名虽叫 `DEEPSEEK_*` 但走的是百炼接口，这是历史命名，别改。
+**Key 只放本地 `.env`，绝不提交、不发群里。** 只想起前后端看骨架的话，不需要 Key。
+
 ## 三步跑起来
 
 ```bash
