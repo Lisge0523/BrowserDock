@@ -16,14 +16,26 @@
 
 ## 环境准备
 
-> ⚠️ JDK 17 或 21 二选一（Spring Boot 3 要求 17+）。Maven **不用装**，仓库自带 Wrapper。
-> Windows 用户请用 Git Bash 执行 `./mvnw`；CMD/PowerShell 用 `mvnw.cmd`。
-
 ```bash
+git clone https://github.com/huhu-888/mini-browser-use-agent.git
+cd mini-browser-use-agent
 node -v          # >=18
-java -version    # 17 或 21
-docker -v        # 可选，起基础设施时才需要
+java -version    # 必须是 17 或 21（Spring Boot 3 要求 17+）
+docker -v        # 可选；起基础设施或 Worker 时才需要，且 Docker 守护进程要开着
 ```
+
+> ⚠️ **JDK 必须自己装，Maven 不用装**（仓库自带 Wrapper）。
+> 若 `java -version` 显示 `1.8.x`，说明 JDK 没配好：把 `JAVA_HOME` 指向 JDK 17/21，
+> 并把 `%JAVA_HOME%\bin` 放到 PATH 前面，否则 `./mvnw` 会失败。
+> Windows 用户用 Git Bash 执行 `./mvnw`；CMD/PowerShell 用 `mvnw.cmd`。
+>
+> ⚠️ **不用装 Browser Use SDK**。本项目只用 Playwright Java（Maven 自动下载依赖）
+> + 模型 API Key（放本地 `.env`）。要在本机跑 browser-worker，需先装一次 Chromium：
+> ```bash
+> ./mvnw -pl apps/browser-worker exec:java \
+>   -Dexec.mainClass=com.microsoft.playwright.CLI -Dexec.args="install chromium"
+> ```
+> 用 Docker 起 Worker 时镜像已内置浏览器，不需要手动装。
 
 ## 三步跑起来
 
@@ -42,6 +54,7 @@ java -jar apps/server/target/server-0.1.0-SNAPSHOT.jar
 ```
 
 起完整基础设施（PostgreSQL + Redis + MinIO）：`npm run dev:infra`
+（在仓库根目录执行；首次会拉镜像，需联网且 Docker 已启动）。
 
 ## 协作规则
 
@@ -50,8 +63,9 @@ java -jar apps/server/target/server-0.1.0-SNAPSHOT.jar
 3. 密钥只放 `.env`（已被 `.gitignore` 排除），**绝不提交**。
 4. 每个 PR 必须过 CI（`npm run check` + `./mvnw test`）。
 
-## 已验证（2026-11-27，本机 JDK 21）
+## 已验证（2026-12-02 重新干净克隆复验，JDK 21）
 
+- `git clone https://github.com/huhu-888/mini-browser-use-agent.git` ✅ HTTPS 直接可拉（Public），41 个文件
 - `npm run check:contracts` ✅ 6 条契约齐全
 - `npm run gen:types` ✅ TS 类型生成正常
 - `npm run build:web` ✅ vue-tsc + vite 构建通过（有 1MB chunk 警告，见下方风险）
@@ -69,4 +83,5 @@ java -jar apps/server/target/server-0.1.0-SNAPSHOT.jar
 - **Worker 会话是内存 Map**：进程重启即丢失，控制权锁未实现；M2 认领人需用 Redis 改造。
 - **WebSocket 帧协议未纳入 OpenAPI**：screencast 的帧格式需在 Worker 实现时补 schema。
 - **前端页面都是占位**：路由与 meta.module 已固定，认领后只替换 component，别改路径。
+- **Docker 镜像构建未在本机实测**：本机 Docker 守护进程未启动，仅完成 `docker compose config` 语法校验；2026-12-02 已修正两个 Dockerfile 的构建上下文（原 `COPY ../../pom.xml` 会越界失败）并给 Worker 镜像补上 Chromium，首次在有 Docker 的机器上跑 `npm run dev:infra` 时请留意构建日志。
 - **docker-compose 密码是开发默认值**：部署到公网前必须换掉。

@@ -40,7 +40,9 @@ services:
       - ./data/minio:/data
 
   server:
-    build: ../apps/server
+    build:
+      context: ..
+      dockerfile: apps/server/Dockerfile
     ports:
       - '8080:8080'
     environment:
@@ -56,7 +58,9 @@ services:
         condition: service_healthy
 
   browser-worker:
-    build: ../apps/browser-worker
+    build:
+      context: ..
+      dockerfile: apps/browser-worker/Dockerfile
     ports:
       - '8081:8081'
     # 一容器一浏览器：扩并发靠 --scale，不要单机多开
