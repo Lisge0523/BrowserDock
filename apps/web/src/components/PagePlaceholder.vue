@@ -23,8 +23,8 @@
       >
         <template #default>
           本页归属 {{ owner || '待认领模块' }}。验收与"明确不做"清单见
-          <code>01-调研与方案/Mini Browser Use Agent 调研与实施方案.md §5</code>。
-          不要跨模块改别人的页面逻辑，跨模块调用一律走 §6 契约。
+          <code>01-调研与方案/Mini Browser Use Agent 调研与实施方案.md 第 4、5 章</code>。
+          不要跨模块改别人的页面逻辑，跨模块调用一律走第 7 章契约。
         </template>
       </el-alert>
     </el-card>

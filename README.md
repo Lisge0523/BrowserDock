@@ -70,6 +70,8 @@ java -jar apps/server/target/server-0.1.0-SNAPSHOT.jar
 
 ## 协作规则
 
+**动手前先读 `COLLABORATION.md`**——那里写清了每个模块的自留地在哪、哪些文件绝对不要改、契约怎么改、撞车了怎么处理。
+
 1. 从 `main` 切 `feature/v0.1/你的名字` 分支，**禁止直推 main**。
 2. 改契约先改 `packages/contracts/openapi/v0.1.json`，跑 `npm run gen:types`，提 PR 全员 review。
 3. 密钥只放 `.env`（已被 `.gitignore` 排除），**绝不提交**。

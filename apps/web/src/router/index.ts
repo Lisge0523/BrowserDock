@@ -2,7 +2,7 @@ import { createRouter, createWebHistory, type RouteRecordRaw } from 'vue-router'
 import PagePlaceholder from '@/components/PagePlaceholder.vue'
 
 /**
- * 12 个页面路由一次建齐，与产品方案 §4 一一对应。
+ * 12 个页面路由一次建齐，与产品方案第 4 章模块边界一一对应。
  * meta.module 标注归属模块，meta.title 供占位页显示。
  * 认领后各自替换 component 为自己的实现，路由路径与 meta 不要改（避免契约漂移）。
  */
