@@ -15,9 +15,9 @@ const routes: RouteRecordRaw[] = [
   { path: '/tasks/:id/approval', name: 'approval', component: PagePlaceholder, props: { title: '人工确认', owner: 'M3 任务主链路' }, meta: { title: '人工确认', module: 'M3' } },
   { path: '/tasks/:id/replay', name: 'replay', component: PagePlaceholder, props: { title: '任务回放', owner: 'M4 录制回放与任务产物' }, meta: { title: '回放', module: 'M4' } },
   { path: '/browsers', name: 'browsers', component: PagePlaceholder, props: { title: '浏览器管理', owner: 'M2 云浏览器基础设施' }, meta: { title: '浏览器', module: 'M2' } },
-  { path: '/profiles', name: 'profiles', component: PagePlaceholder, props: { title: 'Profile', owner: 'M5 Profile 与工作流' }, meta: { title: 'Profile', module: 'M5' } },
-  { path: '/workflows', name: 'workflows', component: PagePlaceholder, props: { title: '工作流', owner: 'M5 Profile 与工作流' }, meta: { title: '工作流', module: 'M5' } },
-  { path: '/evaluation', name: 'evaluation', component: PagePlaceholder, props: { title: '评测中心', owner: 'M6 评测中心' }, meta: { title: '评测', module: 'M6' } },
+  { path: '/profiles', name: 'profiles', component: PagePlaceholder, props: { title: 'Profile', owner: 'M6 评测中心 + Profile' }, meta: { title: 'Profile', module: 'M6' } },
+  { path: '/workflows', name: 'workflows', component: PagePlaceholder, props: { title: '工作流', owner: 'M5 工作流' }, meta: { title: '工作流', module: 'M5' } },
+  { path: '/evaluation', name: 'evaluation', component: PagePlaceholder, props: { title: '评测中心', owner: 'M6 评测中心 + Profile' }, meta: { title: '评测', module: 'M6' } },
   { path: '/settings', name: 'settings', component: PagePlaceholder, props: { title: '项目设置', owner: 'M1 账户·项目·权限' }, meta: { title: '设置', module: 'M1' } },
 ]
 

@@ -11,8 +11,8 @@
 | M2 云浏览器基础设施 | `apps/web/src/views/M2/` | `com.minibrowser.server.m2` + `apps/browser-worker` | `/browsers` |
 | M3 任务主链路 | `apps/web/src/views/M3/` | `com.minibrowser.server.m3` | `/`、`/tasks`、`/tasks/new`、`/tasks/:id`、`/tasks/:id/approval` |
 | M4 录制回放与产物 | `apps/web/src/views/M4/` | `com.minibrowser.server.m4` | `/tasks/:id/replay` |
-| M5 Profile 与工作流 | `apps/web/src/views/M5/` | `com.minibrowser.server.m5` | `/profiles`、`/workflows` |
-| M6 评测中心 | `apps/web/src/views/M6/` | `com.minibrowser.server.m6` | `/evaluation` |
+| M5 工作流 | `apps/web/src/views/M5/` | `com.minibrowser.server.m5` | `/workflows` |
+| M6 评测中心 + Profile | `apps/web/src/views/M6/` | `com.minibrowser.server.m6` | `/evaluation`、`/profiles` |
 
 前端 12 个路由已全部建好在 `apps/web/src/router/index.ts`，每个都标了 `meta.module` 和负责人。
 后端六个包已建好，每个包的 `package-info.java` 写了模块边界。
