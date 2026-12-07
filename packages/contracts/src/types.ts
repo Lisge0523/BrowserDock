@@ -325,7 +325,7 @@ export interface InputEventPayload {
 export interface RegisterRequest {
   /** 登录邮箱，统一小写存储 */
   email: string
-  /** 服务端按 UTF-8 字节校验 8–72 字节；BCrypt 只处理前 72 字节，中文密码按字节算会更短 */
+  /** 长度按【字符】计，8–72。服务端另按 UTF-8 字节校验上限 72（BCrypt 只处理前 72 字节），超限返回 400 invalid-argument。注意中文一个字符占 3 字节，同样 72 字节上限下中文能写的字符更少 */
   password: string
   /** 显示昵称，可选 */
   displayName?: string
@@ -357,8 +357,14 @@ export interface ProjectSummary {
   /** 项目 ID，UUID v4。不可枚举 —— 自增整数会让 /projects/1 能猜别人项目 */
   id: string
   name: string
-  /** 一期只存不判权：所有成员权限相同，owner 仅用于展示与后续迭代 */
+  /** 仅用于界面展示。服务端不基于 role 做任何鉴权判断 —— 一期所有成员权限完全相同（方案 §9：细粒度权限与完整审计日志留迭代） */
   role: 'OWNER' | 'MEMBER'
+}
+
+/** 列表统一包装。与 SessionList 风格一致，后续加分页字段不破坏调用方。 */
+export interface ProjectList {
+  /** 当前用户是成员的项目；跨用户不可见 */
+  items: ProjectSummary[]
 }
 
 export interface CreateProjectRequest {
