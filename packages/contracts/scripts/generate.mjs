@@ -1,8 +1,14 @@
 /**
- * 类型生成脚本（骨架版）。
- * 现状：从 OpenAPI 单一真源生成 TS 类型到 src/types.ts。
- * 边界：Java DTO 生成暂未接入，Week 1 由 M2/M3 认领人补 openapi-generator；
- *       在接入前，禁止手写 Java DTO 副本，否则契约会漂移。
+ * 类型生成脚本：OpenAPI 单一真源 → TypeScript 类型（零依赖，Node 18+）。
+ *
+ * 支持：$ref 解引用 / enum 字面量联合 / array / nullable / oneOf / 嵌套对象 / JSDoc 描述与默认值。
+ *
+ * 边界（写清，避免"以为支持其实没支持"）：
+ *   1. 只产 TS，不产 Java DTO —— Java 侧由 openapi-generator 另行生成，禁止手写副本。
+ *   2. oneOf 只做类型联合，不做 discriminator 判别辅助。
+ *   3. 内联对象超过 3 层降级为 Record<string, unknown>，防止类型爆炸；需要结构就提到 components 里。
+ *   4. 不生成运行时校验（Zod 等），校验在后端做，前端只信类型。
+ *   5. $ref 旁边的 nullable 在 OAS 3.0 语义上无效，脚本不会补 | null；要可空请把 nullable 写进被引用 schema。
  */
 import { readFileSync, writeFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
@@ -13,23 +19,100 @@ const specPath = resolve(here, '../openapi/v0.1.json')
 const outPath = resolve(here, '../src/types.ts')
 const spec = JSON.parse(readFileSync(specPath, 'utf8'))
 
+const MAX_INLINE_DEPTH = 3
+const IDENT = /^[A-Za-z_$][A-Za-z0-9_$]*$/
+
+const refName = (ref) => String(ref).split('/').pop()
+
+/** 把描述与默认值合成一行 JSDoc；两者都没有则返回 null */
+function docOf(def) {
+  const parts = []
+  if (def.description) parts.push(def.description)
+  if (def.default !== undefined) parts.push(`默认 ${JSON.stringify(def.default)}`)
+  return parts.length > 0 ? parts.join('；') : null
+}
+
+/** 联合类型在数组场景必须加括号：('a' | 'b')[] */
+function wrapForArray(t) {
+  return /[|&\s]/.test(t) ? `(${t})` : t
+}
+
+function inlineObject(def, depth) {
+  const props = def.properties ?? {}
+  if (Object.keys(props).length === 0) return 'Record<string, unknown>'
+  if (depth > MAX_INLINE_DEPTH) return 'Record<string, unknown>'
+  const required = def.required ?? []
+  const body = Object.entries(props)
+    .map(([name, child]) => {
+      const opt = required.includes(name) ? '' : '?'
+      const key = IDENT.test(name) ? name : JSON.stringify(name)
+      return `${key}${opt}: ${tsType(child, depth + 1)}`
+    })
+    .join('; ')
+  return `{ ${body} }`
+}
+
+function tsType(def, depth = 0) {
+  if (!def) return 'unknown'
+  if (def.$ref) return refName(def.$ref)
+  if (Array.isArray(def.oneOf) && def.oneOf.length > 0) {
+    return def.oneOf.map((d) => tsType(d, depth + 1)).join(' | ')
+  }
+  if (Array.isArray(def.allOf) && def.allOf.length > 0) {
+    return def.allOf.map((d) => tsType(d, depth + 1)).join(' & ')
+  }
+
+  let t
+  if (Array.isArray(def.enum) && def.enum.length > 0) {
+    t = def.enum
+      .map((v) => (typeof v === 'string' ? `'${v.replace(/'/g, "\\'")}'` : String(v)))
+      .join(' | ')
+  } else if (def.type === 'array') {
+    t = `${wrapForArray(tsType(def.items, depth + 1))}[]`
+  } else if (def.type === 'object' || def.properties) {
+    t = inlineObject(def, depth)
+  } else if (def.type === 'integer' || def.type === 'number') {
+    t = 'number'
+  } else if (def.type === 'boolean') {
+    t = 'boolean'
+  } else if (def.type === 'string') {
+    t = 'string'
+  } else {
+    t = 'unknown'
+  }
+
+  if (def.nullable) t = `${t} | null`
+  return t
+}
+
 const lines = [
   '// 自动生成，请勿手改。真源：packages/contracts/openapi/v0.1.json',
+  '// 重新生成：npm run gen:types',
   '',
 ]
 
-for (const [name, schema] of Object.entries(spec.components?.schemas ?? {})) {
-  lines.push(`export interface ${name} {`)
-  for (const [field, def] of Object.entries(schema.properties ?? {})) {
-    const optional = (schema.required ?? []).includes(field) ? '' : '?'
-    const tsType = def.type === 'integer' || def.type === 'number'
-      ? 'number'
-      : def.type === 'object' ? 'Record<string, unknown>' : 'string'
-    if (def.description) lines.push(`  /** ${def.description} */`)
-    lines.push(`  ${field}${optional}: ${tsType}`)
+const schemas = spec.components?.schemas ?? {}
+const isInterface = (s) => (s.type === 'object' || s.properties) && !s.enum && !s.$ref
+
+for (const [name, schema] of Object.entries(schemas)) {
+  const doc = docOf(schema)
+  if (doc) lines.push(`/** ${doc} */`)
+
+  if (isInterface(schema)) {
+    lines.push(`export interface ${name} {`)
+    const required = schema.required ?? []
+    for (const [field, def] of Object.entries(schema.properties ?? {})) {
+      const opt = required.includes(field) ? '' : '?'
+      const fieldDoc = docOf(def)
+      if (fieldDoc) lines.push(`  /** ${fieldDoc} */`)
+      const key = IDENT.test(field) ? field : JSON.stringify(field)
+      lines.push(`  ${key}${opt}: ${tsType(def, 1)}`)
+    }
+    lines.push('}', '')
+  } else {
+    lines.push(`export type ${name} = ${tsType(schema, 0)}`, '')
   }
-  lines.push('}', '')
 }
 
-writeFileSync(outPath, lines.join('\n'), 'utf8')
-console.log(`[contracts] generated ${outPath}`)
+writeFileSync(outPath, `${lines.join('\n').trimEnd()}\n`, 'utf8')
+console.log(`[contracts] generated ${outPath} — ${Object.keys(schemas).length} schemas`)
