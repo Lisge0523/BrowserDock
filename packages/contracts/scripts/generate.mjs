@@ -24,10 +24,12 @@ const IDENT = /^[A-Za-z_$][A-Za-z0-9_$]*$/
 
 const refName = (ref) => String(ref).split('/').pop()
 
-/** 把描述与默认值合成一行 JSDoc；两者都没有则返回 null */
+/** 把描述与默认值合成一行 JSDoc；两者都没有则返回 null。
+ *  必须转义「星号 + 斜杠」这个组合，否则描述里只要出现它就会提前闭合注释块，
+ *  后半段变成代码，生成出语法错误的 TS。 */
 function docOf(def) {
   const parts = []
-  if (def.description) parts.push(def.description)
+  if (def.description) parts.push(String(def.description).replace(/\*\//g, '*\\/').replace(/\s*\n\s*/g, ' '))
   if (def.default !== undefined) parts.push(`默认 ${JSON.stringify(def.default)}`)
   return parts.length > 0 ? parts.join('；') : null
 }
@@ -55,17 +57,19 @@ function inlineObject(def, depth) {
 function tsType(def, depth = 0) {
   if (!def) return 'unknown'
   if (def.$ref) return refName(def.$ref)
-  if (Array.isArray(def.oneOf) && def.oneOf.length > 0) {
-    return def.oneOf.map((d) => tsType(d, depth + 1)).join(' | ')
-  }
-  if (Array.isArray(def.allOf) && def.allOf.length > 0) {
-    return def.allOf.map((d) => tsType(d, depth + 1)).join(' & ')
-  }
 
   let t
-  if (Array.isArray(def.enum) && def.enum.length > 0) {
+  if (Array.isArray(def.oneOf) && def.oneOf.length > 0) {
+    t = def.oneOf.map((d) => tsType(d, depth + 1)).join(' | ')
+  } else if (Array.isArray(def.allOf) && def.allOf.length > 0) {
+    t = def.allOf.map((d) => tsType(d, depth + 1)).join(' & ')
+  } else if (Array.isArray(def.enum) && def.enum.length > 0) {
     t = def.enum
-      .map((v) => (typeof v === 'string' ? `'${v.replace(/'/g, "\\'")}'` : String(v)))
+      .map((v) =>
+        typeof v === 'string'
+          ? `'${v.replace(/\\/g, '\\\\').replace(/'/g, "\\'").replace(/\n/g, '\\n').replace(/\r/g, '\\r')}'`
+          : String(v),
+      )
       .join(' | ')
   } else if (def.type === 'array') {
     t = `${wrapForArray(tsType(def.items, depth + 1))}[]`
@@ -98,7 +102,7 @@ for (const [name, schema] of Object.entries(schemas)) {
   const doc = docOf(schema)
   if (doc) lines.push(`/** ${doc} */`)
 
-  if (isInterface(schema)) {
+  if (isInterface(schema) && !schema.nullable) {
     lines.push(`export interface ${name} {`)
     const required = schema.required ?? []
     for (const [field, def] of Object.entries(schema.properties ?? {})) {
@@ -109,6 +113,20 @@ for (const [name, schema] of Object.entries(schemas)) {
       lines.push(`  ${key}${opt}: ${tsType(def, 1)}`)
     }
     lines.push('}', '')
+  } else if (isInterface(schema)) {
+    // nullable 的对象不能只发 interface —— interface 没法带 | null，
+    // 结果就是契约说"失败回 null"、生成出来的类型却说不出 null（Screenshot 就栽在这）。
+    // 这种情况改成 type 别名，把 null 显式并进联合。
+    lines.push(`export type ${name} = {`)
+    const required = schema.required ?? []
+    for (const [field, def] of Object.entries(schema.properties ?? {})) {
+      const opt = required.includes(field) ? '' : '?'
+      const fieldDoc = docOf(def)
+      if (fieldDoc) lines.push(`  /** ${fieldDoc} */`)
+      const key = IDENT.test(field) ? field : JSON.stringify(field)
+      lines.push(`  ${key}${opt}: ${tsType(def, 1)}`)
+    }
+    lines.push('} | null', '')
   } else {
     lines.push(`export type ${name} = ${tsType(schema, 0)}`, '')
   }

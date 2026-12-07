@@ -55,6 +55,10 @@
             "description": "无可用 worker 容量（一期硬上限 4 个会话）。带 Retry-After 头；M2 不排队，调用方自行退避",
             "content": { "application/problem+json": { "schema": { "$ref": "#/components/schemas/ErrorBody" } } }
           },
+          "500": {
+            "description": "未预期错误；响应体带 sessionId，请记录后报给 M2",
+            "content": { "application/problem+json": { "schema": { "$ref": "#/components/schemas/ErrorBody" } } }
+          },
           "503": {
             "description": "worker 全部不可用",
             "content": { "application/problem+json": { "schema": { "$ref": "#/components/schemas/ErrorBody" } } }
@@ -102,6 +106,10 @@
           "403": {
             "description": "X-Project-Id 缺失或与 token 不匹配",
             "content": { "application/problem+json": { "schema": { "$ref": "#/components/schemas/ErrorBody" } } }
+          },
+          "500": {
+            "description": "未预期错误；响应体带 sessionId，请记录后报给 M2",
+            "content": { "application/problem+json": { "schema": { "$ref": "#/components/schemas/ErrorBody" } } }
           }
         }
       }
@@ -129,6 +137,10 @@
           "404": {
             "description": "会话不存在",
             "content": { "application/problem+json": { "schema": { "$ref": "#/components/schemas/ErrorBody" } } }
+          },
+          "500": {
+            "description": "未预期错误；响应体带 sessionId，请记录后报给 M2",
+            "content": { "application/problem+json": { "schema": { "$ref": "#/components/schemas/ErrorBody" } } }
           }
         }
       }
@@ -155,6 +167,10 @@
           },
           "404": {
             "description": "会话不存在",
+            "content": { "application/problem+json": { "schema": { "$ref": "#/components/schemas/ErrorBody" } } }
+          },
+          "500": {
+            "description": "未预期错误；响应体带 sessionId，请记录后报给 M2",
             "content": { "application/problem+json": { "schema": { "$ref": "#/components/schemas/ErrorBody" } } }
           }
         }
@@ -195,6 +211,10 @@
           "409": {
             "description": "版本不符或会话不可控",
             "content": { "application/problem+json": { "schema": { "$ref": "#/components/schemas/ErrorBody" } } }
+          },
+          "500": {
+            "description": "未预期错误；响应体带 sessionId，请记录后报给 M2",
+            "content": { "application/problem+json": { "schema": { "$ref": "#/components/schemas/ErrorBody" } } }
           }
         }
       }
@@ -225,6 +245,10 @@
           },
           "409": {
             "description": "会话非 READY 或调用方未持有控制权",
+            "content": { "application/problem+json": { "schema": { "$ref": "#/components/schemas/ErrorBody" } } }
+          },
+          "500": {
+            "description": "未预期错误；响应体带 sessionId，请记录后报给 M2",
             "content": { "application/problem+json": { "schema": { "$ref": "#/components/schemas/ErrorBody" } } }
           }
         }
@@ -265,6 +289,10 @@
           "409": {
             "description": "expectedVersion 不符或状态冲突，需重新观察",
             "content": { "application/problem+json": { "schema": { "$ref": "#/components/schemas/ErrorBody" } } }
+          },
+          "500": {
+            "description": "未预期错误；响应体带 sessionId，请记录后报给 M2",
+            "content": { "application/problem+json": { "schema": { "$ref": "#/components/schemas/ErrorBody" } } }
           }
         }
       }
@@ -300,6 +328,10 @@
           "409": {
             "description": "会话非 READY（无帧可取）",
             "content": { "application/problem+json": { "schema": { "$ref": "#/components/schemas/ErrorBody" } } }
+          },
+          "500": {
+            "description": "未预期错误；响应体带 sessionId，请记录后报给 M2",
+            "content": { "application/problem+json": { "schema": { "$ref": "#/components/schemas/ErrorBody" } } }
           }
         }
       }
@@ -320,9 +352,16 @@
             "description": "JWT 缺失或过期",
             "content": { "application/problem+json": { "schema": { "$ref": "#/components/schemas/ErrorBody" } } }
           },
-          "403": { "description": "会话不属于调用方项目（JWT 主体 + X-Project-Id 反查不一致），不签发 ticket" },
+          "403": {
+            "description": "会话不属于调用方项目（JWT 主体 + X-Project-Id 反查不一致），不签发 ticket",
+            "content": { "application/problem+json": { "schema": { "$ref": "#/components/schemas/ErrorBody" } } }
+          },
           "404": {
             "description": "会话不存在",
+            "content": { "application/problem+json": { "schema": { "$ref": "#/components/schemas/ErrorBody" } } }
+          },
+          "500": {
+            "description": "未预期错误；响应体带 sessionId，请记录后报给 M2",
             "content": { "application/problem+json": { "schema": { "$ref": "#/components/schemas/ErrorBody" } } }
           }
         }
@@ -343,8 +382,13 @@
           "401": {
             "description": "JWT 缺失或过期",
             "content": { "application/problem+json": { "schema": { "$ref": "#/components/schemas/ErrorBody" } } }
+          },
+          "500": {
+            "description": "未预期错误；响应体带 sessionId，请记录后报给 M2",
+            "content": { "application/problem+json": { "schema": { "$ref": "#/components/schemas/ErrorBody" } } }
           }
-        }
+        },
+        "parameters": [{ "$ref": "#/components/parameters/ProjectId" }]
       }
     },
     "/profiles/{profileId}/storage-ref": {
@@ -361,6 +405,10 @@
           },
           "404": {
             "description": "profile 不存在",
+            "content": { "application/problem+json": { "schema": { "$ref": "#/components/schemas/ErrorBody" } } }
+          },
+          "500": {
+            "description": "未预期错误；响应体带 sessionId，请记录后报给 M2",
             "content": { "application/problem+json": { "schema": { "$ref": "#/components/schemas/ErrorBody" } } }
           }
         }
@@ -490,27 +538,15 @@
       },
       "InputEvent": {
         "type": "object",
-        "description": "仅用于 WS 上行文本帧。没有 POST /input 接口（2026-12-07 拍板：HTTP 只做控制面，键鼠全走 WS；HTTP 兜底通道会制造两套状态且自身扛不住事件频率）",
-        "required": ["type"],
+        "description": "仅用于 WS 上行文本帧，没有 POST /input 接口（HTTP 只做控制面，键鼠全走 WS）。结构与文档《详细设计》§5.4 一致：外层带 type/version，内层 event 描述具体动作。",
+        "required": ["type", "version", "event"],
         "properties": {
-          "type": {
-            "type": "string",
-            "enum": ["mouse", "key", "wheel", "text"],
-            "description": "text 用于直接插入文本（中文等无法用键码表达的输入）"
+          "type": { "type": "string", "enum": ["input"], "description": "固定为 input，用于与下行 frame/control/error 帧区分" },
+          "version": {
+            "type": "integer",
+            "description": "必须是当前 control.version；服务端同时校验 holder==HUMAN，不符回 error(session-version-conflict) 并推一条 control 帧纠正前端，不排队"
           },
-          "x": { "type": "integer", "description": "视口坐标，M2 按截图等比换算到页面坐标" },
-          "y": { "type": "integer" },
-          "mouseAction": {
-            "type": "string",
-            "enum": ["move", "down", "up", "click", "double"],
-            "description": "type=mouse 时必填；只给 click 会让拖拽和长按做不了"
-          },
-          "button": { "type": "string", "enum": ["left", "right", "middle"], "default": "left" },
-          "key": { "type": "string", "description": "type=key 时的键名，如 Enter / Tab / Backspace" },
-          "text": { "type": "string", "description": "type=text 时要插入的内容" },
-          "deltaX": { "type": "integer" },
-          "deltaY": { "type": "integer" },
-          "expectedVersion": { "type": "integer", "description": "输入同样做 CAS；持有者不是 HUMAN 时整帧丢弃并回 error 帧，不排队" }
+          "event": { "$ref": "#/components/schemas/InputEventPayload" }
         }
       },
       "SessionResponse": {
@@ -741,14 +777,14 @@
       },
       "RunTaskRequest": {
         "type": "object",
-        "required": ["goal", "projectId"],
+        "required": ["goal"],
         "properties": {
           "goal": { "type": "string", "description": "自然语言任务目标" },
-          "projectId": { "type": "string" },
           "profileId": { "type": "string" },
           "maxSteps": { "type": "integer", "description": "步骤上限，超限即失败" },
           "maxBudget": { "type": "number", "description": "预算上限" }
-        }
+        },
+        "description": " 【2026-12-07 修订】projectId 改走 X-Project-Id 头，与 C1 一致，body 不再接受同名值。"
       },
       "TaskEvent": {
         "type": "object",
@@ -759,6 +795,32 @@
           "actor": { "type": "string", "enum": ["AGENT", "HUMAN", "SYSTEM"] },
           "payload": { "type": "object" },
           "screenshotKey": { "type": "string", "description": "C4 MinIO 对象 key" }
+        }
+      },
+      "InputEventPayload": {
+        "type": "object",
+        "description": "一次人工输入的具体内容。坐标一律用视口 CSS 像素（0–1280 / 0–720），不是 canvas 像素，缩放由前端换算。",
+        "required": ["kind"],
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": ["mouse", "key", "wheel", "text"],
+            "description": "text 用于直接插入文本（中文等无法用键码表达）"
+          },
+          "action": {
+            "type": "string",
+            "enum": ["move", "down", "up", "click", "double", "press", "type", "insert", "scroll"],
+            "description": "mouse 用 move/down/up/click/double；key 用 press/type；text 用 insert；wheel 用 scroll"
+          },
+          "x": { "type": "integer" },
+          "y": { "type": "integer" },
+          "button": { "type": "string", "enum": ["left", "right", "middle"], "default": "left" },
+          "clickCount": { "type": "integer", "default": 1, "description": "double 等于 clickCount=2，但显式给 clickCount 可以表达三击" },
+          "key": { "type": "string", "description": "如 Enter / Tab / Backspace" },
+          "text": { "type": "string", "description": "action=type 或 insert 时的内容" },
+          "modifiers": { "type": "array", "items": { "type": "string", "enum": ["Alt", "Control", "Meta", "Shift"] } },
+          "deltaX": { "type": "integer" },
+          "deltaY": { "type": "integer" }
         }
       }
     },

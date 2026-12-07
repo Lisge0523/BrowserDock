@@ -81,25 +81,13 @@ export interface ControlRequest {
   reason?: 'user_takeover' | 'user_release' | 'agent_handover' | 'timeout_auto_release'
 }
 
-/** 仅用于 WS 上行文本帧。没有 POST /input 接口（2026-12-07 拍板：HTTP 只做控制面，键鼠全走 WS；HTTP 兜底通道会制造两套状态且自身扛不住事件频率） */
+/** 仅用于 WS 上行文本帧，没有 POST /input 接口（HTTP 只做控制面，键鼠全走 WS）。结构与文档《详细设计》§5.4 一致：外层带 type/version，内层 event 描述具体动作。 */
 export interface InputEvent {
-  /** text 用于直接插入文本（中文等无法用键码表达的输入） */
-  type: 'mouse' | 'key' | 'wheel' | 'text'
-  /** 视口坐标，M2 按截图等比换算到页面坐标 */
-  x?: number
-  y?: number
-  /** type=mouse 时必填；只给 click 会让拖拽和长按做不了 */
-  mouseAction?: 'move' | 'down' | 'up' | 'click' | 'double'
-  /** 默认 "left" */
-  button?: 'left' | 'right' | 'middle'
-  /** type=key 时的键名，如 Enter / Tab / Backspace */
-  key?: string
-  /** type=text 时要插入的内容 */
-  text?: string
-  deltaX?: number
-  deltaY?: number
-  /** 输入同样做 CAS；持有者不是 HUMAN 时整帧丢弃并回 error 帧，不排队 */
-  expectedVersion?: number
+  /** 固定为 input，用于与下行 frame/control/error 帧区分 */
+  type: 'input'
+  /** 必须是当前 control.version；服务端同时校验 holder==HUMAN，不符回 error(session-version-conflict) 并推一条 control 帧纠正前端，不排队 */
+  version: number
+  event: InputEventPayload
 }
 
 export interface SessionResponse {
@@ -166,7 +154,7 @@ export interface Observation {
 }
 
 /** 截图失败时为 null（页面 hidden、渲染超时），不阻塞动作；调用方按无图继续 */
-export interface Screenshot {
+export type Screenshot = {
   /** 临时对象 key，24h 生命周期，不等于证据 */
   key: string
   /** 预签名 URL，5 分钟有效；过期用 /snapshots 或重新观察 */
@@ -176,7 +164,7 @@ export interface Screenshot {
   height: number
   format?: 'jpeg'
   capturedAt: number
-}
+} | null
 
 export interface ObservationNode {
   /** 本次观察元素表的下标，从 0 开始；跨观察即失效。M2 只是给刚交出去的那张表编号，不代表元素身份、不做重要度判断 */
@@ -202,10 +190,10 @@ export interface Bounds {
 }
 
 /** 页面阻塞态；无阻塞时为 null */
-export interface DialogInfo {
+export type DialogInfo = {
   kind?: 'confirm' | 'alert' | 'prompt' | 'captcha' | 'auth'
   message?: string
-}
+} | null
 
 export interface ActRequest {
   /** wait 是唯一不作用于元素的动作，用于等异步渲染；不带业务判断 */
@@ -260,10 +248,10 @@ export interface ActResult {
   error?: ActError
 }
 
-export interface ActError {
+export type ActError = {
   code?: 'TARGET_NOT_FOUND' | 'TARGET_NOT_INTERACTABLE' | 'TIMEOUT' | 'NAVIGATION_BLOCKED' | 'EVALUATION_ERROR'
   message?: string
-}
+} | null
 
 export interface SnapshotRequest {
   /** 用途标签，如 step-7 / failure */
@@ -287,15 +275,15 @@ export interface WsTicket {
   expiresInSeconds: number
 }
 
-export interface FailReason {
+export type FailReason = {
   code?: 'WORKER_LOST' | 'BROWSER_CRASH' | 'LAUNCH_TIMEOUT' | 'RESOURCE_EXHAUSTED' | 'INTERNAL'
   message?: string
-}
+} | null
 
+/**  【2026-12-07 修订】projectId 改走 X-Project-Id 头，与 C1 一致，body 不再接受同名值。 */
 export interface RunTaskRequest {
   /** 自然语言任务目标 */
   goal: string
-  projectId: string
   profileId?: string
   /** 步骤上限，超限即失败 */
   maxSteps?: number
@@ -311,4 +299,25 @@ export interface TaskEvent {
   payload?: Record<string, unknown>
   /** C4 MinIO 对象 key */
   screenshotKey?: string
+}
+
+/** 一次人工输入的具体内容。坐标一律用视口 CSS 像素（0–1280 / 0–720），不是 canvas 像素，缩放由前端换算。 */
+export interface InputEventPayload {
+  /** text 用于直接插入文本（中文等无法用键码表达） */
+  kind: 'mouse' | 'key' | 'wheel' | 'text'
+  /** mouse 用 move/down/up/click/double；key 用 press/type；text 用 insert；wheel 用 scroll */
+  action?: 'move' | 'down' | 'up' | 'click' | 'double' | 'press' | 'type' | 'insert' | 'scroll'
+  x?: number
+  y?: number
+  /** 默认 "left" */
+  button?: 'left' | 'right' | 'middle'
+  /** double 等于 clickCount=2，但显式给 clickCount 可以表达三击；默认 1 */
+  clickCount?: number
+  /** 如 Enter / Tab / Backspace */
+  key?: string
+  /** action=type 或 insert 时的内容 */
+  text?: string
+  modifiers?: ('Alt' | 'Control' | 'Meta' | 'Shift')[]
+  deltaX?: number
+  deltaY?: number
 }
