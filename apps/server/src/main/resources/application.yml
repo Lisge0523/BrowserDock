@@ -10,9 +10,20 @@ spring:
     driver-class-name: org.h2.Driver
     username: sa
     password: ''
+  # 建表来源只有一个：classpath:db/schema.sql（按 COLLABORATION.md §3.3 放在 db/ 下）。
+  # H2 与 PostgreSQL 都走它，Hibernate 只负责校验。
+  # 这样开发机和验收库的表结构不可能分叉（实体类若与 schema.sql 不符，启动就报错，早于联调）。
+  # 代价：改实体类新增字段时，必须同步改 schema.sql，否则起不来。
+  sql:
+    init:
+      mode: always
+      schema-locations: classpath:db/schema.sql
+      continue-on-error: false
   jpa:
     hibernate:
-      ddl-auto: create-drop
+      # 原来是 create-drop（由实体类生成表）。改成 validate 是为了让两边同源，
+      # 若要临时回到"自动建表"图省事，改回 create-drop 并删掉上面 sql.init 即可。
+      ddl-auto: validate
     open-in-view: false
   data:
     redis:

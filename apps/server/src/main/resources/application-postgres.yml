@@ -6,6 +6,15 @@ spring:
     username: ${DB_USER:minibrowser}
     password: ${DB_PASSWORD:}
     driver-class-name: org.postgresql.Driver
+  # ddl-auto 默认 validate（只校验、不建表），所以表必须由 db/schema.sql 先建好。
+  # 脚本在 EntityManagerFactory 初始化之前执行（defer-datasource-initialization 保持默认 false），
+  # 顺序是：schema.sql 建表 → Hibernate validate 校验通过 → 应用启动。
+  # 若启动报 "missing table [browser_session]"，就是这一步没生效或脚本没被打进 jar。
+  sql:
+    init:
+      mode: always
+      schema-locations: classpath:db/schema.sql
+      continue-on-error: false
   jpa:
     hibernate:
       ddl-auto: ${JPA_DDL_AUTO:validate}
