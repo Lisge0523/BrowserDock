@@ -13,7 +13,7 @@ export interface ErrorBody {
 }
 
 /** 全组错误码，封闭枚举。规则见 packages/contracts/README.md「错误码规则」：只追加、不删除、不改名；kebab-case 且带域前缀；调用方按 code 分支，不要按 HTTP 状态猜。各模块在自己的前缀下追加。 */
-export type ErrorCode = 'invalid-argument' | 'unauthenticated' | 'project-mismatch' | 'session-not-found' | 'session-state-conflict' | 'session-version-conflict' | 'observation-stale' | 'worker-capacity-exhausted' | 'worker-unavailable' | 'internal'
+export type ErrorCode = 'invalid-argument' | 'unauthenticated' | 'project-mismatch' | 'session-not-found' | 'session-state-conflict' | 'session-version-conflict' | 'observation-stale' | 'worker-capacity-exhausted' | 'worker-unavailable' | 'internal' | 'auth-email-taken' | 'auth-invalid-credentials'
 
 export interface Viewport {
   /** 默认 1280 */
@@ -320,4 +320,48 @@ export interface InputEventPayload {
   modifiers?: ('Alt' | 'Control' | 'Meta' | 'Shift')[]
   deltaX?: number
   deltaY?: number
+}
+
+export interface RegisterRequest {
+  /** 登录邮箱，统一小写存储 */
+  email: string
+  /** 服务端按 UTF-8 字节校验 8–72 字节；BCrypt 只处理前 72 字节，中文密码按字节算会更短 */
+  password: string
+  /** 显示昵称，可选 */
+  displayName?: string
+}
+
+export interface LoginRequest {
+  email: string
+  /** 此处不做长度校验，由服务端比对哈希；校验失败一律 401 auth-invalid-credentials，不区分邮箱是否存在 */
+  password: string
+}
+
+export interface LoginResponse {
+  /** JWT，只含 sub/iat/exp */
+  token: string
+  tokenType: 'Bearer'
+  /** 有效期（秒），当前 7200，一期无 refresh token；默认 7200 */
+  expiresIn: number
+  user: UserSummary
+}
+
+export interface UserSummary {
+  /** 用户主键；只在 token 的 sub 里出现，不进 URL */
+  id: number
+  email: string
+  displayName?: string | null
+}
+
+export interface ProjectSummary {
+  /** 项目 ID，UUID v4。不可枚举 —— 自增整数会让 /projects/1 能猜别人项目 */
+  id: string
+  name: string
+  /** 一期只存不判权：所有成员权限相同，owner 仅用于展示与后续迭代 */
+  role: 'OWNER' | 'MEMBER'
+}
+
+export interface CreateProjectRequest {
+  /** 项目名称，去首尾空格后不能为空 */
+  name: string
 }

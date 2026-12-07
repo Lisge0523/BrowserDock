@@ -413,6 +413,227 @@
           }
         }
       }
+    },
+    "/auth/register": {
+      "post": {
+        "tags": ["C1 平台"],
+        "operationId": "register",
+        "summary": "C1 注册",
+        "description": "未注册邮箱自助注册。成功即返回用户摘要，不自动签发 token —— 前端注册成功后跳登录页。邮箱统一小写去重。",
+        "security": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": { "$ref": "#/components/schemas/RegisterRequest" }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "注册成功",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/UserSummary" }
+              }
+            }
+          },
+          "400": {
+            "description": "参数校验失败：邮箱格式非法、密码不足 8 字节或超 72 字节、昵称超长。错误码 invalid-argument",
+            "content": {
+              "application/problem+json": {
+                "schema": { "$ref": "#/components/schemas/ErrorBody" }
+              }
+            }
+          },
+          "409": {
+            "description": "邮箱已被注册。错误码 auth-email-taken",
+            "content": {
+              "application/problem+json": {
+                "schema": { "$ref": "#/components/schemas/ErrorBody" }
+              }
+            }
+          },
+          "500": {
+            "description": "未预期异常。错误码 internal",
+            "content": {
+              "application/problem+json": {
+                "schema": { "$ref": "#/components/schemas/ErrorBody" }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/auth/login": {
+      "post": {
+        "tags": ["C1 平台"],
+        "operationId": "login",
+        "summary": "C1 登录",
+        "description": "邮箱 + 密码换 JWT。token 只含 sub(userId)/iat/exp，不含 projectId、email、role —— 切换项目不用重登，移出项目立即失效。",
+        "security": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": { "$ref": "#/components/schemas/LoginRequest" }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "登录成功",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/LoginResponse" }
+              }
+            }
+          },
+          "400": {
+            "description": "请求体缺字段或格式非法。错误码 invalid-argument",
+            "content": {
+              "application/problem+json": {
+                "schema": { "$ref": "#/components/schemas/ErrorBody" }
+              }
+            }
+          },
+          "401": {
+            "description": "邮箱或密码错误。错误码 auth-invalid-credentials",
+            "content": {
+              "application/problem+json": {
+                "schema": { "$ref": "#/components/schemas/ErrorBody" }
+              }
+            }
+          },
+          "500": {
+            "description": "未预期异常。错误码 internal",
+            "content": {
+              "application/problem+json": {
+                "schema": { "$ref": "#/components/schemas/ErrorBody" }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/auth/me": {
+      "get": {
+        "tags": ["C1 平台"],
+        "operationId": "getCurrentUser",
+        "summary": "C1 当前登录用户",
+        "description": "前端刷新页面后恢复登录态用。不要求 X-Project-Id —— 用户跨项目，此接口与项目无关。",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/UserSummary" }
+              }
+            }
+          },
+          "401": {
+            "description": "JWT 缺失 / 过期 / 签名错误 / 主体不可解析。错误码 unauthenticated",
+            "content": {
+              "application/problem+json": {
+                "schema": { "$ref": "#/components/schemas/ErrorBody" }
+              }
+            }
+          },
+          "500": {
+            "description": "未预期异常。错误码 internal",
+            "content": {
+              "application/problem+json": {
+                "schema": { "$ref": "#/components/schemas/ErrorBody" }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/projects": {
+      "get": {
+        "tags": ["C1 平台"],
+        "operationId": "listProjects",
+        "summary": "C1 我加入的项目列表",
+        "description": "M3 项目选择器、M5/M6 项目上下文都靠它。只返回当前用户是成员的项目，跨用户不可见。不要求 X-Project-Id —— 这个接口本身就是用来选项目的，调用时还没有项目上下文。",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": { "$ref": "#/components/schemas/ProjectSummary" }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "JWT 缺失 / 过期 / 签名错误。错误码 unauthenticated",
+            "content": {
+              "application/problem+json": {
+                "schema": { "$ref": "#/components/schemas/ErrorBody" }
+              }
+            }
+          },
+          "500": {
+            "description": "未预期异常。错误码 internal",
+            "content": {
+              "application/problem+json": {
+                "schema": { "$ref": "#/components/schemas/ErrorBody" }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": ["C1 平台"],
+        "operationId": "createProject",
+        "summary": "C1 创建项目（创建者自动成为 OWNER）",
+        "description": "创建项目与写入 project_members(owner) 必须在同一事务里完成，否则创建者拿到项目 ID 后立刻调用其他接口会 403。",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": { "$ref": "#/components/schemas/CreateProjectRequest" }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "创建成功",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/ProjectSummary" }
+              }
+            }
+          },
+          "400": {
+            "description": "项目名为空（去首尾空格后）或超长。错误码 invalid-argument",
+            "content": {
+              "application/problem+json": {
+                "schema": { "$ref": "#/components/schemas/ErrorBody" }
+              }
+            }
+          },
+          "401": {
+            "description": "JWT 缺失 / 过期 / 签名错误。错误码 unauthenticated",
+            "content": {
+              "application/problem+json": {
+                "schema": { "$ref": "#/components/schemas/ErrorBody" }
+              }
+            }
+          },
+          "500": {
+            "description": "未预期异常。错误码 internal",
+            "content": {
+              "application/problem+json": {
+                "schema": { "$ref": "#/components/schemas/ErrorBody" }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
@@ -443,7 +664,7 @@
       "ErrorCode": {
         "type": "string",
         "description": "全组错误码，封闭枚举。规则见 packages/contracts/README.md「错误码规则」：只追加、不删除、不改名；kebab-case 且带域前缀；调用方按 code 分支，不要按 HTTP 状态猜。各模块在自己的前缀下追加。",
-        "enum": ["invalid-argument", "unauthenticated", "project-mismatch", "session-not-found", "session-state-conflict", "session-version-conflict", "observation-stale", "worker-capacity-exhausted", "worker-unavailable", "internal"]
+        "enum": ["invalid-argument", "unauthenticated", "project-mismatch", "session-not-found", "session-state-conflict", "session-version-conflict", "observation-stale", "worker-capacity-exhausted", "worker-unavailable", "internal", "auth-email-taken", "auth-invalid-credentials"]
       },
       "Viewport": {
         "type": "object",
@@ -822,7 +1043,78 @@
           "deltaX": { "type": "integer" },
           "deltaY": { "type": "integer" }
         }
+      },
+    "RegisterRequest": {
+      "type": "object",
+      "required": ["email", "password"],
+      "properties": {
+        "email": { "type": "string", "format": "email", "maxLength": 255, "description": "登录邮箱，统一小写存储" },
+        "password": {
+          "type": "string",
+          "minLength": 8,
+          "description": "服务端按 UTF-8 字节校验 8–72 字节；BCrypt 只处理前 72 字节，中文密码按字节算会更短"
+        },
+        "displayName": { "type": "string", "maxLength": 50, "description": "显示昵称，可选" }
       }
+    },
+    "LoginRequest": {
+      "type": "object",
+      "required": ["email", "password"],
+      "properties": {
+        "email": { "type": "string", "format": "email", "maxLength": 255 },
+        "password": {
+          "type": "string",
+          "description": "此处不做长度校验，由服务端比对哈希；校验失败一律 401 auth-invalid-credentials，不区分邮箱是否存在"
+        }
+      }
+    },
+    "LoginResponse": {
+      "type": "object",
+      "required": ["token", "tokenType", "expiresIn", "user"],
+      "properties": {
+        "token": { "type": "string", "description": "JWT，只含 sub/iat/exp" },
+        "tokenType": {
+          "type": "string",
+          "enum": ["Bearer"]
+        },
+        "expiresIn": {
+          "type": "integer",
+          "format": "int64",
+          "description": "有效期（秒），当前 7200，一期无 refresh token",
+          "default": 7200
+        },
+        "user": { "$ref": "#/components/schemas/UserSummary" }
+      }
+    },
+    "UserSummary": {
+      "type": "object",
+      "required": ["id", "email"],
+      "properties": {
+        "id": { "type": "integer", "format": "int64", "description": "用户主键；只在 token 的 sub 里出现，不进 URL" },
+        "email": { "type": "string", "format": "email" },
+        "displayName": { "type": "string", "nullable": true }
+      }
+    },
+    "ProjectSummary": {
+      "type": "object",
+      "required": ["id", "name", "role"],
+      "properties": {
+        "id": { "type": "string", "description": "项目 ID，UUID v4。不可枚举 —— 自增整数会让 /projects/1 能猜别人项目" },
+        "name": { "type": "string" },
+        "role": {
+          "type": "string",
+          "enum": ["OWNER", "MEMBER"],
+          "description": "一期只存不判权：所有成员权限相同，owner 仅用于展示与后续迭代"
+        }
+      }
+    },
+    "CreateProjectRequest": {
+      "type": "object",
+      "required": ["name"],
+      "properties": {
+        "name": { "type": "string", "minLength": 1, "maxLength": 100, "description": "项目名称，去首尾空格后不能为空" }
+      }
+    }
     },
     "securitySchemes": { "bearerAuth": { "type": "http", "scheme": "bearer", "bearerFormat": "JWT" } }
   },
