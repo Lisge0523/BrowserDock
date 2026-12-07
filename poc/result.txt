@@ -1,0 +1,31 @@
+POC 配置: model=deepseek-v4.1-flash, rounds=3
+测试页: file:///D:/MiniBrowserUseAgent/code/poc/test-page.html
+
+=== 第 1 轮 ===
+
+=== 第 2 轮 ===
+
+=== 第 3 轮 ===
+
+========== POC 实测汇总 ==========
+轮    动作         模型输出         耗时ms     token      结果       错误
+1    点击         click        1411     195        PASS     
+1    输入         fill         745      183        PASS     
+1    选择         select       797      202        PASS     
+1    读文本        read         892      196        PASS     
+1    判断结束       finish       882      198        PASS     
+2    点击         click        789      175        PASS     
+2    输入         fill         754      197        PASS     
+2    选择         select       726      181        PASS     
+2    读文本        read         693      184        PASS     
+2    判断结束       finish       805      181        PASS     
+3    点击         click        2075     175        PASS     
+3    输入         fill         794      189        PASS     
+3    选择         select       779      180        PASS     
+3    读文本        read         1028     205        PASS     
+3    判断结束       finish       786      190        PASS     
+----------------------------------
+成功率: 15/15 = 100.0%
+平均耗时: 930 ms/步
+总 token: 2831, 平均 189 token/步
+判定: GO - 模型能稳定输出可执行动作
