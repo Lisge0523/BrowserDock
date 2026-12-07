@@ -1,19 +1,19 @@
 // 自动生成，请勿手改。真源：packages/contracts/openapi/v0.1.json
 // 重新生成：npm run gen:types
 
-/** RFC 9457 ProblemDetail，与 M1/M3 已确认的口径一致 */
+/** RFC 9457 ProblemDetail。全组统一错误体，所有 4xx/5xx 一律用 application/problem+json 返回本 schema，禁止 inline 字符串。 */
 export interface ErrorBody {
-  /** urn:minibrowser:error:<code>，如 session-version-conflict */
+  /** urn:minibrowser:error:<code>，必须与 code 严格一致，如 urn:minibrowser:error:session-version-conflict */
   type: string
   title: string
   status: number
   detail?: string
   instance?: string
-  code?: M2ErrorCode
+  code: ErrorCode
 }
 
-/** M2 只出这些码，不扩散。调用方按码分支，不要按 HTTP 状态猜 */
-export type M2ErrorCode = 'invalid-argument' | 'unauthenticated' | 'project-mismatch' | 'session-not-found' | 'session-state-conflict' | 'session-version-conflict' | 'observation-stale' | 'worker-capacity-exhausted' | 'worker-unavailable' | 'internal'
+/** 全组错误码，封闭枚举。规则见 packages/contracts/README.md「错误码规则」：只追加、不删除、不改名；kebab-case 且带域前缀；调用方按 code 分支，不要按 HTTP 状态猜。各模块在自己的前缀下追加。 */
+export type ErrorCode = 'invalid-argument' | 'unauthenticated' | 'project-mismatch' | 'session-not-found' | 'session-state-conflict' | 'session-version-conflict' | 'observation-stale' | 'worker-capacity-exhausted' | 'worker-unavailable' | 'internal'
 
 export interface Viewport {
   /** 默认 1280 */

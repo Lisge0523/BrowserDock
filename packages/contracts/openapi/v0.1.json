@@ -429,20 +429,20 @@
     "schemas": {
       "ErrorBody": {
         "type": "object",
-        "description": "RFC 9457 ProblemDetail，与 M1/M3 已确认的口径一致",
-        "required": ["type", "title", "status"],
+        "description": "RFC 9457 ProblemDetail。全组统一错误体，所有 4xx/5xx 一律用 application/problem+json 返回本 schema，禁止 inline 字符串。",
+        "required": ["type", "title", "status", "code"],
         "properties": {
-          "type": { "type": "string", "description": "urn:minibrowser:error:<code>，如 session-version-conflict" },
+          "type": { "type": "string", "description": "urn:minibrowser:error:<code>，必须与 code 严格一致，如 urn:minibrowser:error:session-version-conflict" },
           "title": { "type": "string" },
           "status": { "type": "integer" },
           "detail": { "type": "string" },
           "instance": { "type": "string" },
-          "code": { "$ref": "#/components/schemas/M2ErrorCode" }
+          "code": { "$ref": "#/components/schemas/ErrorCode" }
         }
       },
-      "M2ErrorCode": {
+      "ErrorCode": {
         "type": "string",
-        "description": "M2 只出这些码，不扩散。调用方按码分支，不要按 HTTP 状态猜",
+        "description": "全组错误码，封闭枚举。规则见 packages/contracts/README.md「错误码规则」：只追加、不删除、不改名；kebab-case 且带域前缀；调用方按 code 分支，不要按 HTTP 状态猜。各模块在自己的前缀下追加。",
         "enum": ["invalid-argument", "unauthenticated", "project-mismatch", "session-not-found", "session-state-conflict", "session-version-conflict", "observation-stale", "worker-capacity-exhausted", "worker-unavailable", "internal"]
       },
       "Viewport": {

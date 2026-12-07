@@ -8,12 +8,54 @@
 2. Week 1 冻结后，改字段必须改本文件 + 提 PR + 全员 review，不允许在各自分支私改。
 3. 改完真源后运行 `npm run gen:types` 重新生成前端类型。
 
+## 错误码规则（2026-12-07 冻结）
+
+错误码**不占 C1~C6 中任何一条**，它是 `components.schemas` 下的公共结构，由维护真源的人冻结「容器 + 规则」，各模块在自己的前缀下追加具体码。
+
+### 六条硬规则
+
+1. **只追加，不删除、不改名。** `ErrorCode` 会生成为前端字面量联合类型，删一个值等于删掉接口的破坏性变更。
+2. **kebab-case + 域前缀。** 格式 `^[a-z][a-z0-9]*(-[a-z0-9]+)*$`，通用码不带前缀。
+3. **`code` 必填，`type` 与 `code` 严格一致**：`type === 'urn:minibrowser:error:' + code`。两处各写各的等于没有约束。
+4. **每个码必须在本 README 的码表里有一行**，写清「什么情况下出现 + 客户端该做什么」。`npm run check:contracts` 会断言枚举值与码表一一对得上。
+5. **通用码锁死，不许自造同义词。** 参数错误用 `invalid-argument`，缺 token 用 `unauthenticated`，未预期异常用 `internal`。不许出现 `bad-request` / `param-error` / `unauthorized` / `server-error`。
+6. **一个码固定一个 HTTP status**，不同客户端动作才允许拆成两个码（例：`profile-not-verified` 与 `profile-login-required` 都是 409，但前者是"去验证"、后者是"去重登"，动作不同所以分开）。
+
+废弃码不删值，在码表里标 `DEPRECATED since x.y`。
+
+### 前缀分配
+
+| 前缀 | 归属 | 备注 |
+|---|---|---|
+| 无前缀（通用，锁死） | 组长 | 只有 4 个，见下表 |
+| `session-` `control-` `worker-` `observation-` | M2 | 会话与浏览器执行 |
+| `run-` `event-` | M3 | 任务与事件流 |
+| `profile-` `storage-` `eval-` | M6 | Profile / 产物引用 / 评测 |
+| `auth-` `project-` | M1 | JWT 与项目归属 |
+
+**已知错位（待 M1 网关上线后迁移）**：`unauthenticated` 与 `project-mismatch` 语义上属 M1，目前由 M2 的接口输出。M1 网关接入后由 M1 统一产，M2 不再自产 401/403 的这两个码。
+
+### 码表
+
+| code | HTTP | 什么时候出现 | 客户端该做什么 |
+|---|---|---|---|
+| `invalid-argument` | 400 | 参数校验失败：长度、格式、范围、必填缺失 | 修参数，不重试 |
+| `unauthenticated` | 401 | JWT 缺失 / 过期 / 签名错误 / 主体不可解析 | 刷新 token 或跳登录，重试一次；仍失败则放弃 |
+| `project-mismatch` | 403 | `X-Project-Id` 与 token 主体不一致，或访问了不属于本项目的资源 | 放弃，不打重试；记安全日志 |
+| `session-not-found` | 404 | sessionId 不存在，或已被 GC 回收 | 重新建会话，不要拿旧 id 重试 |
+| `session-state-conflict` | 409 | 当前状态不允许该动作（如对 STOPPED 会话 act） | 重新拉 `GET /sessions/{id}` 再用新状态决定 |
+| `session-version-conflict` | 409 | 控制权 CAS 的 `expectedVersion` 与实际不符 | 重新拉状态，让用户或调度器重新决定；**禁止**盲目用新版本重放动作 |
+| `observation-stale` | 409 | 上报的 observation 基于已过期的快照（`staleRef`） | 重新拉一次 `GET /observation` 再上报，重试上限 2 次 |
+| `worker-capacity-exhausted` | 429 | 项目并发会话数已达上限 | 退避重试（指数退避，≥30s）；UI 提示"排队中"，不要当成故障 |
+| `worker-unavailable` | 503 | 无可用 worker / 容器池为空 / 调度失败 | 退避重试 3 次；仍失败则告知用户稍后再试 |
+| `internal` | 500 | 未预期异常 | 不重试，上报 `instance` 给后端排查 |
+
 ## 当前状态
 
-- ✅ 契约自检脚本（零依赖）：`npm run check:contracts` —— 6 条契约声明齐全，12 个 operationId 唯一
-- ✅ TS 类型生成：`npm run gen:types` —— 支持 `$ref` / `enum`（生成字面量联合）/ `array` / `nullable` / `oneOf`，30 个 schema
-- ✅ C2（会话生命周期 9 个操作）+ C4（证据帧 / 回放清单）已合入真源，2026-12-07
-- ✅ 与 M3 的对接结论已落库：`observationId` / `ref`（下标语义）/ `staleRef` / `wait` / `InputEvent`（WS 上行）/ `M2ErrorCode`
+- ✅ 契约自检脚本（零依赖）：`npm run check:contracts` —— 6 条契约声明齐全，12 个 operationId 唯一，全部 4xx/5xx 均引用 `ErrorBody`，`ErrorCode` 与本文码表一致
+- ✅ TS 类型生成：`npm run gen:types` —— 支持 `$ref` / `enum`（生成字面量联合）/ `array` / `nullable` / `oneOf`，31 个 schema
+- ✅ C2（会话生命周期 8 个操作）+ C4（证据帧 / 回放清单）已合入真源，2026-12-07
+- ✅ 与 M3 的对接结论已落库：`observationId` / `ref`（下标语义）/ `staleRef` / `wait` / `InputEvent`（WS 上行）/ `ErrorCode`
 - ⚠️ Java DTO 生成：骨架阶段未接入，Week 1 由 M2/M3 认领人补 `openapi-generator-maven-plugin`
 - ⚠️ WebSocket 帧协议（C2 的 screencast 部分）无法用 OpenAPI 表达，真源另立 `ws/v0.1.md`，本文件只留指针
 
