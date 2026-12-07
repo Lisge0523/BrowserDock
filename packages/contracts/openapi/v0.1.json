@@ -439,7 +439,7 @@
             }
           },
           "400": {
-            "description": "参数校验失败：邮箱格式非法、密码不足 8 字节或超 72 字节、昵称超长。错误码 invalid-argument",
+            "description": "参数非法（邮箱格式、密码 8–72 字符、昵称超长）",
             "content": {
               "application/problem+json": {
                 "schema": { "$ref": "#/components/schemas/ErrorBody" }
@@ -447,7 +447,7 @@
             }
           },
           "409": {
-            "description": "邮箱已被注册。错误码 auth-email-taken",
+            "description": "邮箱已被注册",
             "content": {
               "application/problem+json": {
                 "schema": { "$ref": "#/components/schemas/ErrorBody" }
@@ -455,7 +455,7 @@
             }
           },
           "500": {
-            "description": "未预期异常。错误码 internal",
+            "description": "未预期错误；请记录 instance 报给 M1",
             "content": {
               "application/problem+json": {
                 "schema": { "$ref": "#/components/schemas/ErrorBody" }
@@ -490,7 +490,7 @@
             }
           },
           "400": {
-            "description": "请求体缺字段或格式非法。错误码 invalid-argument",
+            "description": "参数非法（缺 email 或 password）",
             "content": {
               "application/problem+json": {
                 "schema": { "$ref": "#/components/schemas/ErrorBody" }
@@ -498,7 +498,7 @@
             }
           },
           "401": {
-            "description": "邮箱或密码错误。错误码 auth-invalid-credentials",
+            "description": "邮箱或密码错误",
             "content": {
               "application/problem+json": {
                 "schema": { "$ref": "#/components/schemas/ErrorBody" }
@@ -506,7 +506,7 @@
             }
           },
           "500": {
-            "description": "未预期异常。错误码 internal",
+            "description": "未预期错误；请记录 instance 报给 M1",
             "content": {
               "application/problem+json": {
                 "schema": { "$ref": "#/components/schemas/ErrorBody" }
@@ -532,7 +532,7 @@
             }
           },
           "401": {
-            "description": "JWT 缺失 / 过期 / 签名错误 / 主体不可解析。错误码 unauthenticated",
+            "description": "JWT 缺失或过期",
             "content": {
               "application/problem+json": {
                 "schema": { "$ref": "#/components/schemas/ErrorBody" }
@@ -540,7 +540,7 @@
             }
           },
           "500": {
-            "description": "未预期异常。错误码 internal",
+            "description": "未预期错误；请记录 instance 报给 M1",
             "content": {
               "application/problem+json": {
                 "schema": { "$ref": "#/components/schemas/ErrorBody" }
@@ -566,7 +566,7 @@
             }
           },
           "401": {
-            "description": "JWT 缺失 / 过期 / 签名错误。错误码 unauthenticated",
+            "description": "JWT 缺失或过期",
             "content": {
               "application/problem+json": {
                 "schema": { "$ref": "#/components/schemas/ErrorBody" }
@@ -574,7 +574,7 @@
             }
           },
           "500": {
-            "description": "未预期异常。错误码 internal",
+            "description": "未预期错误；请记录 instance 报给 M1",
             "content": {
               "application/problem+json": {
                 "schema": { "$ref": "#/components/schemas/ErrorBody" }
@@ -606,7 +606,7 @@
             }
           },
           "400": {
-            "description": "项目名为空（去首尾空格后）或超长。错误码 invalid-argument",
+            "description": "参数非法（项目名为空或超长）",
             "content": {
               "application/problem+json": {
                 "schema": { "$ref": "#/components/schemas/ErrorBody" }
@@ -614,7 +614,7 @@
             }
           },
           "401": {
-            "description": "JWT 缺失 / 过期 / 签名错误。错误码 unauthenticated",
+            "description": "JWT 缺失或过期",
             "content": {
               "application/problem+json": {
                 "schema": { "$ref": "#/components/schemas/ErrorBody" }
@@ -622,7 +622,7 @@
             }
           },
           "500": {
-            "description": "未预期异常。错误码 internal",
+            "description": "未预期错误；请记录 instance 报给 M1",
             "content": {
               "application/problem+json": {
                 "schema": { "$ref": "#/components/schemas/ErrorBody" }
