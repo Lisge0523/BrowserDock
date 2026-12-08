@@ -13,7 +13,7 @@ export interface ErrorBody {
 }
 
 /** 全组错误码，封闭枚举。规则见 packages/contracts/README.md「错误码规则」：只追加、不删除、不改名；kebab-case 且带域前缀；调用方按 code 分支，不要按 HTTP 状态猜。各模块在自己的前缀下追加。 */
-export type ErrorCode = 'invalid-argument' | 'unauthenticated' | 'project-mismatch' | 'session-not-found' | 'session-state-conflict' | 'session-version-conflict' | 'observation-stale' | 'worker-capacity-exhausted' | 'worker-unavailable' | 'internal'
+export type ErrorCode = 'invalid-argument' | 'unauthenticated' | 'project-mismatch' | 'session-not-found' | 'session-state-conflict' | 'session-version-conflict' | 'observation-stale' | 'worker-capacity-exhausted' | 'worker-unavailable' | 'queue-full' | 'internal'
 
 export interface Viewport {
   /** 默认 1280 */
@@ -291,14 +291,54 @@ export interface RunTaskRequest {
   maxBudget?: number
 }
 
+/** run 状态（9 值闭合）。WAITING_HUMAN＝锁在人手上（页面人工接管）；WAITING_CONFIG＝锁已释放，等用户重选 Profile 配置（版本冲突/未验证/登录失效），二者必须分开；WAITING_CONFIRM＝锁仍在 Agent 手上但循环已 park */
+export type RunStatus = 'CREATED' | 'QUEUED' | 'RUNNING' | 'WAITING_HUMAN' | 'WAITING_CONFIG' | 'WAITING_CONFIRM' | 'SUCCEEDED' | 'FAILED' | 'STOPPED'
+
+/** C3 事件类型（11 值闭合）。一期不做 SSE，M4 用 GET /runs/{runId}/events 轮询拉增量 */
+export type RunEventType = 'run.created' | 'run.step.start' | 'agent.action' | 'agent.observe' | 'human.takeover' | 'human.return' | 'confirm.request' | 'confirm.resolved' | 'artifact.screenshot' | 'run.waiting_config' | 'run.finished'
+
+/** run 终态失败码（12 值闭合），只出现在 run.finished 的 errorCode。SESSION_EXPIRED＝会话被 M2 空闲回收（600s 无控制方动作，用户可直接重试），与 SESSION_LOST（会话状态冲突/异常）分开：前者是「等太久」，后者是「出问题」，文案与重试策略不同。LOGIN_REQUIRED 对齐 C5：stepIndex=0 的登录态失效计入评测 invalidTasks，不进成功率分母 */
+export type RunFailReason = 'LIMIT_STEPS' | 'LIMIT_TIME' | 'LIMIT_BUDGET' | 'MODEL_ERROR' | 'MODEL_OUTPUT_INVALID' | 'MODEL_THROTTLED' | 'SESSION_LOST' | 'SESSION_EXPIRED' | 'REJECTED_TWICE' | 'USER_STOP' | 'LOGIN_REQUIRED' | 'INTERNAL'
+
+/** 单步失败码（5 值闭合），只出现在 agent.observe 的 errorCode。OBSERVATION_STALE＝act 前 observationId 过期（409，动作未执行，可重取观察重试）；SESSION_STATE_CONFLICT＝session 已停/销毁中（409，转终态）；STALE_REF＝动作已执行但元素消失未命中；ACTION_FAILED＝其他执行失败；OBSERVE_FAILED＝观察/截图失败但可继续。**STALE_REF 不并入 OBSERVATION_STALE**：「执行了没打中」与「没执行」的重试策略完全不同 */
+export type StepErrorCode = 'OBSERVATION_STALE' | 'SESSION_STATE_CONFLICT' | 'STALE_REF' | 'ACTION_FAILED' | 'OBSERVE_FAILED'
+
+/** Agent 动作类型（9 类）。仅 agent.action 事件的 action 字段使用 */
+export type ActionType = 'click' | 'type' | 'select' | 'scroll' | 'navigate' | 'wait' | 'extract' | 'ask_human' | 'finish'
+
+/** C3 事件流单条（GET /runs/{runId}/events 的 items 元素）。铁律：只追加不修改、同 run 内 seq 严格递增、ts 用服务器 UTC 毫秒。errorCode/errorMessage/screenshotKey 只在顶层出现一次，payload 里不留副本 */
 export interface TaskEvent {
-  /** 服务器 UTC 毫秒 */
+  /** 所属 run。逐事件冗余，防 M4 拼接多 run 时串数据 */
+  runId: string
+  /** run 内单调递增，从 1 起。M4 的 failureSeq 指向它，用于「跳到失败那一步」 */
+  seq: number
+  /** 服务器 UTC 毫秒。**点击定位必须用 agent.action 的 ts**（先写后执行，等于下发时刻）；agent.observe 是完成后才写，天然晚一个 durationMs（200–2000ms），拿它定位会直接把 M4 的 1s 预算花光 */
   ts: number
-  type: string
+  type: RunEventType
   actor: 'AGENT' | 'HUMAN' | 'SYSTEM'
+  /** 步序号，从 1 起；run 级事件（run.created / run.finished / run.waiting_config）为 null。字段名就叫 step，不带 Id 后缀——它是序号不是实体主键 */
+  step?: number | null
+  /** 仅 agent.action 非空 */
+  action?: ActionType | null
+  /** 仅 run.finished 非空，是本次 run 的终态 */
+  status?: RunStatus | null
+  /** 值域由 type 决定，三套不同：agent.observe→StepErrorCode(5)；run.finished→RunFailReason(12)；run.waiting_config→C5 的 code(profile-version-conflict / profile-not-verified / profile-login-required)。消费方用 switch(type) 解析，不要一套枚举吃三处 */
+  errorCode?: string | null
+  /** 已脱敏的人话说明；与 errorCode 同现同缺 */
+  errorMessage?: string | null
+  /** C4 MinIO 对象 key（证据帧，来自 M2 createSnapshot） */
+  screenshotKey?: string | null
+  /** 按 type 区分结构：agent.action 带 args/latencyMs/usage{inputTokens,cachedTokens,outputTokens}；agent.observe 带 ok/tempScreenshotKey/pageChanged；run.finished 带 result/steps/durationMs/tokensUsed/failureSeq。**不得在此重复 errorCode/errorMessage/screenshotKey** */
   payload?: Record<string, unknown>
-  /** C4 MinIO 对象 key */
-  screenshotKey?: string
+}
+
+/** POST /runs 的 202 响应体。**提交即返回、不等执行**；进入 QUEUED 后由 M3 自己的队列调度 */
+export interface RunTaskResponse {
+  taskId: string
+  /** 后续所有 run 相关操作都用它 */
+  runId: string
+  status: RunStatus
+  createdAt?: number
 }
 
 /** 一次人工输入的具体内容。坐标一律用视口 CSS 像素（0–1280 / 0–720），不是 canvas 像素，缩放由前端换算。 */
@@ -320,4 +360,191 @@ export interface InputEventPayload {
   modifiers?: ('Alt' | 'Control' | 'Meta' | 'Shift')[]
   deltaX?: number
   deltaY?: number
+}
+
+export interface RunDetail {
+  runId: string
+  taskId: string
+  status: RunStatus
+  /** 终态后永久保留，M4 回放页据它取 C4 录像；QUEUED 阶段尚未建会话时为 null */
+  sessionId?: string | null
+  sessionStatus?: SessionStatus
+  /** 控制锁 CAS 版本，接管/确认/归还都拿它比对，不符 409 */
+  controlVersion: number
+  stepsUsed?: number
+  maxSteps?: number
+  budgetTokens?: number
+  /** = inputTokens + outputTokens；cachedTokens 是 input 的子集，不重复加 */
+  tokensUsed?: number
+  inputTokens?: number
+  cachedTokens?: number
+  outputTokens?: number
+  durationMs?: number | null
+  /** Agent 产出的结构化结果 */
+  result?: Record<string, unknown> | null
+  /** 终态失败码，值域 RunFailReason（12 值）；成功为 null */
+  errorCode?: string | null
+  errorMessage?: string | null
+  /** 失败发生在哪个事件 seq，M4 免解事件流即可定位；成功为 null */
+  failureSeq?: number | null
+  /** 只放永久证据帧（createSnapshot 产出），不放 24h 过期的临时帧 */
+  evidenceScreenshots?: ({ step: number; objectKey: string })[]
+  /** 真正拿到 session 并起跑的时刻；QUEUED 期间为 null */
+  startedAt?: number | null
+  /** createdAt + deadlineSeconds。与 M2 的 idleTimeoutSeconds 是两个概念 */
+  deadlineAt?: number | null
+  /** 终态时刻（=M4 口径里的 completedAt，同一个值，不再另立字段）；非终态为 null */
+  finishedAt?: number | null
+  /** 本 run 证据保留截止（毫秒时间戳）。终态时写入 = max(finishedAt + EVIDENCE_RETENTION_DAYS(默认 30 天), 该 run 全部产物 retentionUntil 的最大值)；非终态为 null。终态写入后不再变（后续产物补录也不回改，避免保留窗口漂移）。M4 回放/下载按此判断证据是否还在，不做本地推算 */
+  evidenceRetentionUntil?: number | null
+  createdAt: number
+}
+
+export interface TaskEventPage {
+  /** 外层也带一份，M4 校验整批归属 */
+  runId: string
+  items: TaskEvent[]
+  /** 本页最后一项的 seq；空列表时等于请求的 afterSeq */
+  nextAfterSeq: number
+  hasMore: boolean
+}
+
+export interface StopRunRequest {
+  /** 谁停的，用于事件 actor 判定与统计区分；默认 "user" */
+  reason?: 'user' | 'system' | 'deadline'
+}
+
+export interface RunStatusResponse {
+  runId: string
+  status: RunStatus
+  controlVersion?: number
+  /** true 表示状态已受理但当前步还没跑完，最终态以 run.finished 事件为准 */
+  asyncPending?: boolean
+}
+
+export interface TakeoverResponse {
+  runId: string
+  status: RunStatus
+  /** 接管后的新版本，前端 WS 上行帧必须带它 */
+  controlVersion: number
+  sessionId: string
+  /** M2 的帧订阅 WS 相对路径 /ws/sessions/{id}/frames，握手用 C2 的 ws-ticket（一次一票） */
+  frameWsUrl: string
+}
+
+export interface ConfirmRequest {
+  decision: 'approve' | 'reject'
+  /** decision=reject 时必填，回灌下一轮 prompt */
+  note?: string
+  /** 防误点，不匹配返 409 */
+  controlVersion: number
+}
+
+export interface ConfirmResponse {
+  runId: string
+  status: RunStatus
+  /** 本次 run 累计驳回次数；超过 maxRejects 直接 FAILED */
+  rejectCount?: number
+}
+
+export interface CaseParam {
+  key: string
+  label: string
+  type: 'text' | 'number' | 'select'
+  defaultValue?: string
+  /** 默认 false */
+  required?: boolean
+  /** type=select 时非空 */
+  options?: string[]
+}
+
+export interface CaseItem {
+  caseId: string
+  code: string
+  title: string
+  description?: string
+  startUrl: string
+  /** {{key}} 占位由前端替换 */
+  goalTemplate: string
+  params?: CaseParam[]
+}
+
+export interface CaseList {
+  items: CaseItem[]
+}
+
+export interface TaskSummary {
+  taskId: string
+  title: string
+  currentRunId?: string | null
+  status: RunStatus
+  stepsUsed?: number
+  maxSteps?: number
+  tokensUsed?: number
+  durationMs?: number | null
+  /** 列表页一行摘要，长结果只给前 120 字 */
+  resultSummary?: string | null
+  createdAt: number
+}
+
+export interface TaskList {
+  items: TaskSummary[]
+  total: number
+  page: number
+  size: number
+}
+
+export interface TaskHistoryItem {
+  runId: string
+  status: RunStatus
+  errorCode?: string | null
+  createdAt: number
+}
+
+export interface TaskDetail {
+  taskId: string
+  title: string
+  goal: string
+  startUrl: string
+  caseId?: string | null
+  /** 创建时从 RunTaskRequest 快照下来的 Profile ID，此后不随 Profile 变化；未带 Profile（匿名）的任务为 null。与 profileVersion 成对，要么都有要么都无 */
+  profileId?: string | null
+  /** 创建时的 Profile 版本快照，创建后固定；同一 taskId 重跑不改本字段（重跑换版本另行记录在 run 上）。M4 回放只用这一对值定位当时用的登录态，不回读当前版本 */
+  profileVersion?: number | null
+  createdAt: number
+  /** 最近一次 run 的完整详情；没有 run 时为 null。M3 直接复用 RunDetail，不另立 RunSummary 造成两套字段 */
+  currentRun?: RunDetail | null
+  /** 只带 runId/status/errorCode/createdAt 四个字段，最多 20 条 */
+  history?: TaskHistoryItem[]
+}
+
+export interface RunArtifact {
+  /** 与事件 screenshotKey 同源同值（createSnapshot 返回的 key）；永不等于 manifest.frameKey——那是 C4 回放帧，语义不同 */
+  artifactKey: string
+  /** 一期只有 SCREENSHOT；VIDEO 恒空、Week4 预留。KEYFRAME 永不进本枚举 */
+  kind: 'SCREENSHOT' | 'VIDEO'
+  /** 步序号 */
+  step?: number | null
+  /** 对应事件 seq，作分页游标 */
+  seq: number
+  ts: number
+  /** 下载建议文件名，step-{step}-{seq}.jpg */
+  fileName: string
+  /** 一期恒 image/jpeg；显式给，M4 不做扩展名推断 */
+  mimeType: string
+  sizeBytes: number
+  width?: number
+  height?: number
+  /** M3 相对路径 /api/runs/{runId}/artifacts/content?seq=N，永久有效。不给预签名直链（会过期且泄露存储拓扑） */
+  contentPath: string
+  /** 该产物对象（MinIO）的保留截止（毫秒时间戳）。与 RunDetail.evidenceRetentionUntil 同源：run 终态时后者取本 run 所有产物此值的最大值。产物早于 run 证据窗口被回收即视为不一致，M4 按 run 级字段展示、按本字段校验单帧 */
+  retentionUntil?: number | null
+}
+
+export interface RunArtifactPage {
+  runId: string
+  items: RunArtifact[]
+  /** 与事件流同名同语义；空列表时等于请求的 afterSeq */
+  nextAfterSeq: number
+  hasMore: boolean
 }

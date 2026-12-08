@@ -48,13 +48,16 @@
 | `observation-stale` | 409 | 上报的 observation 基于已过期的快照（`staleRef`） | 重新拉一次 `GET /observation` 再上报，重试上限 2 次 |
 | `worker-capacity-exhausted` | 429 | 项目并发会话数已达上限 | 退避重试（指数退避，≥30s）；UI 提示"排队中"，不要当成故障 |
 | `worker-unavailable` | 503 | 无可用 worker / 容器池为空 / 调度失败 | 退避重试 3 次；仍失败则告知用户稍后再试 |
+| `queue-full` | 429 | M3 自己的任务队列已满（还没轮到建会话；与 M2 的 `worker-capacity-exhausted` 不是一回事——后者是并发 4 已占满） | 退避重试（≥10s）；UI 提示「排队中，稍后自动开始」，不要重提任务 |
 | `internal` | 500 | 未预期异常 | 不重试，上报 `instance` 给后端排查 |
 
 ## 当前状态
 
 - ✅ 契约自检脚本（零依赖）：`npm run check:contracts` —— 6 条契约声明齐全，12 个 operationId 唯一，全部 4xx/5xx 均引用 `ErrorBody`，`ErrorCode` 与本文码表一致
-- ✅ TS 类型生成：`npm run gen:types` —— 支持 `$ref` / `enum`（生成字面量联合）/ `array` / `nullable` / `oneOf`，31 个 schema
+- ✅ TS 类型生成：`npm run gen:types` —— 支持 `$ref` / `enum`（生成字面量联合）/ `array` / `nullable` / `oneOf` / `allOf`，53 个 schema
 - ✅ C2（会话生命周期 8 个操作）+ C4（证据帧 / 回放清单）已合入真源，2026-12-07
+- ✅ C3 事件模型（`RunStatus`/`RunEventType`/`RunFailReason`/`StepErrorCode`/`ActionType`/`TaskEvent`/`RunTaskResponse`）已合入真源，2026-12-08
+- ✅ C3 读取侧 11 个 path（`getRun`/`listRunEvents`/`stopRun`/`takeoverRun`/`returnRun`/`confirmRun`/`listCases`/`listTasks`/`getTask`/`listRunArtifacts`/`getRunArtifactContent`）已合入真源，2026-12-08：**22 path / 23 operation / 53 schema**
 - ✅ 与 M3 的对接结论已落库：`observationId` / `ref`（下标语义）/ `staleRef` / `wait` / `InputEvent`（WS 上行）/ `ErrorCode`
 - ⚠️ Java DTO 生成：骨架阶段未接入，Week 1 由 M2/M3 认领人补 `openapi-generator-maven-plugin`
 - ⚠️ WebSocket 帧协议（C2 的 screencast 部分）无法用 OpenAPI 表达，真源另立 `ws/v0.1.md`，本文件只留指针
