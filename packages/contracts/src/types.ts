@@ -280,15 +280,26 @@ export type FailReason = {
   message?: string
 } | null
 
-/**  【2026-12-07 修订】projectId 改走 X-Project-Id 头，与 C1 一致，body 不再接受同名值。 */
+/**  【2026-12-08 定稿·M3】projectId 走 X-Project-Id 头（12-07 M1 已从本 schema 删除）；12-08 新增 startUrl(必填)/title/caseId/profileVersion/deadlineSeconds/budgetTokens，删除 maxBudget。本 schema 为共享 schema，C5 等分支不得整份替换，需改请出字段请求单（G-02 ⑤）。 */
 export interface RunTaskRequest {
   /** 自然语言任务目标 */
   goal: string
+  /** 起始页，必须 http/https */
+  startUrl: string
+  /** 任务标题，不传则取 goal 前 40 字符 */
+  title?: string
+  /** 来源案例 ID，必须存在且 enabled=true；从案例库带入时传 */
+  caseId?: string
+  /** C5 Profile 资源 ID，不透明，M3 只透传不解析 */
   profileId?: string
-  /** 步骤上限，超限即失败 */
+  /** C5 Profile 版本快照（整数 revision，不用时间戳）；与 profileId 成对出现，缺一返 400 PROFILE_VERSION_INVALID，不自动补最新 */
+  profileVersion?: number
+  /** 步骤上限，超限即失败；默认 30 */
   maxSteps?: number
-  /** 预算上限 */
-  maxBudget?: number
+  /** run 总时长上限，超时即失败。注意与 C2 会话的 idleTimeoutSeconds(600) 是两个概念：前者是 run 寿命，后者是 session 空闲回收；默认 600 */
+  deadlineSeconds?: number
+  /** 预算上限，按 token 计不按钱；取代已删除的 maxBudget；默认 200000 */
+  budgetTokens?: number
 }
 
 export interface TaskEvent {
