@@ -42,8 +42,40 @@ if (!requiredFields.includes('code')) {
   fail('ErrorBody.required 必须包含 code，否则生成的 TS 是 code?: ErrorCode，调用方只能按 HTTP 状态猜')
 }
 
-// 所有 4xx/5xx 必须 application/problem+json + $ref ErrorBody，禁止 inline
+// 所有 4xx/5xx 必须 application/problem+json，且 body 必须是 ErrorBody 或其扩展，禁止 inline。
+//
+// 允许且只允许两种写法：
+//   1) `$ref ErrorBody`               —— 普通错误，绝大多数接口用这个
+//   2) `allOf[0] = $ref ErrorBody`    —— 扩展错误体，例如
+//        ProfileConflictError = allOf[ ErrorBody, { profileId/currentVersion/profileStatus... } ]
+//      这是"不污染公共 ErrorBody 又必须带码"的唯一合规解（M1 锁死 ErrorBody 字段，
+//      而 C5/C2 的 409 需要额外字段；若把 Profile 字段塞进 ErrorBody，M1/M2/M4 全跟着变胖）。
+//
+// 为什么必须认第二种：C5 的 createSession / loadProfile / updateProfileStorage 三个 409
+// 都用 ProfileConflictError。只认第一种的话，C5 一合进 main 就会把 main 的 CI 打红，
+// 而红的原因不是 C5 写错了，是本脚本规则过窄。2026-12-08 七审实测踩到。
+//
+// 为什么 allOf 必须 >= 2 项：只有一项就是纯包装，应该直接 `$ref ErrorBody`；
+// 挡住"包一层 allOf 绕过检查"的写法。allOf 是交集，ErrorBody.required=[code] 在任何
+// 情况下都仍然生效，所以放宽到 allOf 不会让"code 可选"混进来。
 const badErrors = []
+// 从 `#/components/schemas/X` 取回 X 的定义；不是内部引用则返回 null
+const derefLocal = (schema) => {
+  const ref = schema?.$ref ?? ''
+  const m = ref.match(/^#\/components\/schemas\/([^/]+)$/)
+  return m ? (schemas[m[1]] ?? null) : null
+}
+// 判定：ErrorBody 本身，或"以 ErrorBody 为首项的多项 allOf"扩展体
+const errorBodyExt = (schema) => {
+  if ((schema?.$ref ?? '').endsWith('/ErrorBody')) return true
+  // 解引用一层：`$ref ProfileConflictError` → 看 ProfileConflictError 的形状
+  const target = derefLocal(schema) ?? schema
+  const allOf = target?.allOf
+  if (Array.isArray(allOf) && allOf.length >= 2) {
+    return (allOf[0]?.$ref ?? '').endsWith('/ErrorBody')
+  }
+  return false
+}
 for (const item of Object.values(spec.paths ?? {})) {
   for (const [method, op] of Object.entries(item)) {
     if (!['get', 'post', 'put', 'patch', 'delete'].includes(method)) continue
@@ -54,9 +86,10 @@ for (const item of Object.values(spec.paths ?? {})) {
         badErrors.push(`${op.operationId} ${status} 未使用 application/problem+json`)
         continue
       }
-      const ref = media.schema?.$ref ?? ''
-      if (!ref.endsWith('/ErrorBody')) {
-        badErrors.push(`${op.operationId} ${status} 的 schema 不是 $ref ErrorBody（禁止 inline）`)
+      if (!errorBodyExt(media.schema)) {
+        badErrors.push(
+          `${op.operationId} ${status} 的 schema 既不是 $ref ErrorBody，也不是 allOf[0]=ErrorBody 的扩展体（禁止 inline）`,
+        )
       }
     }
   }

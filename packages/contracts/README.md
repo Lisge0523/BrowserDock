@@ -53,7 +53,7 @@
 
 ## 当前状态
 
-- ✅ 契约自检脚本（零依赖）：`npm run check:contracts` —— 6 条契约声明齐全，12 个 operationId 唯一，全部 4xx/5xx 均引用 `ErrorBody`，`ErrorCode` 与本文码表一致
+- ✅ 契约自检脚本（零依赖）：`npm run check:contracts` —— 6 条契约声明齐全，operationId 唯一，全部 4xx/5xx 使用 `application/problem+json` 且 schema 为 `$ref ErrorBody` 或其 `allOf` 扩展体（如 `ProfileConflictError`，`allOf[0]=ErrorBody` 且 ≥2 项），`ErrorCode` 与本文码表一致
 - ✅ TS 类型生成：`npm run gen:types` —— 支持 `$ref` / `enum`（生成字面量联合）/ `array` / `nullable` / `oneOf` / `allOf`，53 个 schema
 - ✅ C2（会话生命周期 8 个操作）+ C4（证据帧 / 回放清单）已合入真源，2026-12-07
 - ✅ C3 事件模型（`RunStatus`/`RunEventType`/`RunFailReason`/`StepErrorCode`/`ActionType`/`TaskEvent`/`RunTaskResponse`）已合入真源，2026-12-08
