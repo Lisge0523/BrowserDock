@@ -428,6 +428,950 @@
           }
         }
       }
+    },
+    "/runs/{runId}": {
+      "get": {
+        "tags": [
+          "C3 任务"
+        ],
+        "operationId": "getRun",
+        "summary": "run 详情（WS 断线轮询兜底；回放页靠它取 sessionId）",
+        "description": "C3 由 M3 拥有。sessionId 在终态后永久保留，M4 回放页据它取 C4 录像。controlVersion 是接管/确认/归还的 CAS 版本，不匹配返 409。",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ProjectId"
+          },
+          {
+            "$ref": "#/components/parameters/RunIdPath"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "run 详情",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RunDetail"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "JWT 缺失或过期",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "project-mismatch：非该 X-Project-Id 成员，或该 run/task 属别的项目（M1 锁定：跨项目统一 403，不返 404）",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "本项目内查无该 run/task",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "未预期错误；响应体带 traceId，请记录后报给 M3",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/runs/{runId}/events": {
+      "get": {
+        "tags": [
+          "C3 任务"
+        ],
+        "operationId": "listRunEvents",
+        "summary": "事件增量拉取（C3 主入口，M4 回放与失败定位都用它）",
+        "description": "按 seq 升序，只追加不修改。运行中前端每 1s 轮询一次（一期不做 SSE）。hasMore=false 时停止拉取。errorCode/errorMessage 在顶层、payload 里不留副本；frameKey（C4 回放帧）永不出现于本接口。",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ProjectId"
+          },
+          {
+            "$ref": "#/components/parameters/RunIdPath"
+          },
+          {
+            "name": "afterSeq",
+            "in": "query",
+            "required": false,
+            "description": "只返回 seq > afterSeq",
+            "schema": {
+              "type": "integer",
+              "format": "int64",
+              "default": 0,
+              "minimum": 0
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "description": "上限 500",
+            "schema": {
+              "type": "integer",
+              "default": 200,
+              "minimum": 1,
+              "maximum": 500
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "事件分页",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TaskEventPage"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "JWT 缺失或过期",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "project-mismatch：非该 X-Project-Id 成员，或该 run/task 属别的项目（M1 锁定：跨项目统一 403，不返 404）",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "本项目内查无该 run/task",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "未预期错误；响应体带 traceId，请记录后报给 M3",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/runs/{runId}/stop": {
+      "post": {
+        "tags": [
+          "C3 任务"
+        ],
+        "operationId": "stopRun",
+        "summary": "停止 run，保留全部轨迹",
+        "description": "循环在下一步开头检测到状态变化后退出，当前步不强行中断（避免半执行状态）。STOPPED 不清理任何数据。",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ProjectId"
+          },
+          {
+            "$ref": "#/components/parameters/RunIdPath"
+          }
+        ],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StopRunRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "description": "已受理停止，异步生效（当前步跑完才真正停）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RunStatusResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "JWT 缺失或过期",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "project-mismatch：非该 X-Project-Id 成员，或该 run/task 属别的项目（M1 锁定：跨项目统一 403，不返 404）",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "本项目内查无该 run/task",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "run 已终态（SUCCEEDED / FAILED / STOPPED）",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "未预期错误；响应体带 traceId，请记录后报给 M3",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/runs/{runId}/takeover": {
+      "post": {
+        "tags": [
+          "C3 任务"
+        ],
+        "operationId": "takeoverRun",
+        "summary": "人工接管（run 转 WAITING_HUMAN，控制锁转 HUMAN）",
+        "description": "三步顺序不可反：① 置 WAITING_HUMAN 并 park 循环 ② 等循环确认已停（内存信号，超时 3s）③ 调 M2 transferControl(holder=HUMAN, expectedVersion=N)。三步全成功才返 202；M2 返 409 则整体回滚为 RUNNING 并返 409。",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ProjectId"
+          },
+          {
+            "$ref": "#/components/parameters/RunIdPath"
+          }
+        ],
+        "responses": {
+          "202": {
+            "description": "已接管，返回帧流地址",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TakeoverResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "JWT 缺失或过期",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "project-mismatch：非该 X-Project-Id 成员，或该 run/task 属别的项目（M1 锁定：跨项目统一 403，不返 404）",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "本项目内查无该 run/task",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "run 已是 WAITING_HUMAN / 已终态 / M2 控制锁 CAS 冲突（session-version-conflict）",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "未预期错误；响应体带 traceId，请记录后报给 M3",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/runs/{runId}/return": {
+      "post": {
+        "tags": [
+          "C3 任务"
+        ],
+        "operationId": "returnRun",
+        "summary": "归还控制权给 Agent（WAITING_HUMAN → RUNNING）",
+        "description": "先调 M2 transferControl(holder=AGENT, expectedVersion=N)，成功后再置 RUNNING 并唤醒循环。M2 失败则不唤醒——宁可不跑，也不做双控。",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ProjectId"
+          },
+          {
+            "$ref": "#/components/parameters/RunIdPath"
+          }
+        ],
+        "responses": {
+          "202": {
+            "description": "已归还并重新起跑",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RunStatusResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "JWT 缺失或过期",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "project-mismatch：非该 X-Project-Id 成员，或该 run/task 属别的项目（M1 锁定：跨项目统一 403，不返 404）",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "本项目内查无该 run/task",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "run 不在 WAITING_HUMAN / 已终态 / M2 控制锁 CAS 冲突",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "未预期错误；响应体带 traceId，请记录后报给 M3",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/runs/{runId}/confirm": {
+      "post": {
+        "tags": [
+          "C3 任务"
+        ],
+        "operationId": "confirmRun",
+        "summary": "批准 / 驳回（WAITING_CONFIRM → RUNNING）",
+        "description": "decision=reject 时 note 必填，note 回灌下一轮 prompt。controlVersion 防误点：页面停留过久、状态已变时必须返 409，不能静默接受。",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ProjectId"
+          },
+          {
+            "$ref": "#/components/parameters/RunIdPath"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ConfirmRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "description": "已受理，run 继续（approve）或带驳回意见重试（reject）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConfirmResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "invalid-argument：decision 非法，或 reject 未带 note",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "JWT 缺失或过期",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "project-mismatch：非该 X-Project-Id 成员，或该 run/task 属别的项目（M1 锁定：跨项目统一 403，不返 404）",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "本项目内查无该 run/task",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "run 不在 WAITING_CONFIRM / controlVersion 不匹配",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "未预期错误；响应体带 traceId，请记录后报给 M3",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/cases": {
+      "get": {
+        "tags": [
+          "C3 任务"
+        ],
+        "operationId": "listCases",
+        "summary": "案例库（首页模板，params 由前端替换进 goalTemplate）",
+        "description": "只返回 enabled=true 的案例。goalTemplate 里的 {{key}} 占位与 params[].key 一一对应。总数 < 50，不分页。",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ProjectId"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "案例列表",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CaseList"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "JWT 缺失或过期",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "project-mismatch：非该 X-Project-Id 成员，或该 run/task 属别的项目（M1 锁定：跨项目统一 403，不返 404）",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "未预期错误；响应体带 traceId，请记录后报给 M3",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/tasks": {
+      "get": {
+        "tags": [
+          "C3 任务"
+        ],
+        "operationId": "listTasks",
+        "summary": "任务列表（status 取最近一次 run 的状态）",
+        "description": "创建即起跑，不存在无 run 的 task。status 支持逗号分隔多值。",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ProjectId"
+          },
+          {
+            "name": "page",
+            "in": "query",
+            "required": false,
+            "description": "从 0 开始",
+            "schema": {
+              "type": "integer",
+              "default": 0,
+              "minimum": 0
+            }
+          },
+          {
+            "name": "size",
+            "in": "query",
+            "required": false,
+            "description": "上限 100",
+            "schema": {
+              "type": "integer",
+              "default": 20,
+              "minimum": 1,
+              "maximum": 100
+            }
+          },
+          {
+            "name": "status",
+            "in": "query",
+            "required": false,
+            "description": "逗号分隔多值，如 RUNNING,WAITING_CONFIRM",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "keyword",
+            "in": "query",
+            "required": false,
+            "description": "模糊匹配 title，≤100 字符",
+            "schema": {
+              "type": "string",
+              "maxLength": 100
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "任务分页",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TaskList"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "JWT 缺失或过期",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "project-mismatch：非该 X-Project-Id 成员，或该 run/task 属别的项目（M1 锁定：跨项目统一 403，不返 404）",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "未预期错误；响应体带 traceId，请记录后报给 M3",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/tasks/{taskId}": {
+      "get": {
+        "tags": [
+          "C3 任务"
+        ],
+        "operationId": "getTask",
+        "summary": "任务详情（聚合 currentRun + 最多 20 条 history）",
+        "description": "回放页取 runId 的规则写死：URL 带 runId 就用它，服务端校验该 run 属于该 task 且属于当前项目——跨项目 403 project-mismatch，同项目内 run 与 task 不配对返 404；不带则用 currentRunId。不允许前端用 taskId 自己猜 runId。",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ProjectId"
+          },
+          {
+            "$ref": "#/components/parameters/TaskIdPath"
+          },
+          {
+            "name": "runId",
+            "in": "query",
+            "required": false,
+            "description": "指定历史 run；须属于该 task 与当前项目",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "任务详情",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TaskDetail"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "JWT 缺失或过期",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "project-mismatch：非该 X-Project-Id 成员，或该 run/task 属别的项目（M1 锁定：跨项目统一 403，不返 404）",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "本项目内查无该 run/task",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "未预期错误；响应体带 traceId，请记录后报给 M3",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/runs/{runId}/artifacts": {
+      "get": {
+        "tags": [
+          "C3 任务"
+        ],
+        "operationId": "listRunArtifacts",
+        "summary": "产物清单（M4 回放取图；按 runId 不按 taskId）",
+        "description": "artifactKey 与事件里的 screenshotKey 同源同值，M4 可直接对账。本接口只读 run_event，不新建产物表。KEYFRAME 永不进本接口——那是 C4 recording manifest 的东西，语义不同（永久证据 vs 回放帧）。",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ProjectId"
+          },
+          {
+            "$ref": "#/components/parameters/RunIdPath"
+          },
+          {
+            "name": "kind",
+            "in": "query",
+            "required": false,
+            "description": "不传为全部；一期只有 SCREENSHOT，VIDEO 恒返空数组",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "SCREENSHOT",
+                "VIDEO"
+              ]
+            }
+          },
+          {
+            "name": "afterSeq",
+            "in": "query",
+            "required": false,
+            "description": "只返回 seq > afterSeq，与事件流分页口径一致",
+            "schema": {
+              "type": "integer",
+              "format": "int64",
+              "default": 0,
+              "minimum": 0
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "description": "上限 500",
+            "schema": {
+              "type": "integer",
+              "default": 200,
+              "minimum": 1,
+              "maximum": 500
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "产物分页",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RunArtifactPage"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "JWT 缺失或过期",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "project-mismatch：非该 X-Project-Id 成员，或该 run/task 属别的项目（M1 锁定：跨项目统一 403，不返 404）",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "本项目内查无该 run/task",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "未预期错误；响应体带 traceId，请记录后报给 M3",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/runs/{runId}/artifacts/content": {
+      "get": {
+        "tags": [
+          "C3 任务"
+        ],
+        "operationId": "getRunArtifactContent",
+        "summary": "产物内容代理，302 到对象存储预签名 URL",
+        "description": "用 seq 而不是 artifactKey 定位：key 含 / 会被编码成一串 %2F，且太长。越权 403、本项目内无产物 404（先按 seq + run_id 取，取到再比 project_id）。注意浏览器 <img src> 不能带 Authorization 头，前端必须 fetch 取 blob 再 createObjectURL，禁止直接把 contentPath 塞进 img。",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ProjectId"
+          },
+          {
+            "$ref": "#/components/parameters/RunIdPath"
+          },
+          {
+            "name": "seq",
+            "in": "query",
+            "required": true,
+            "description": "事件 seq，该事件对应的证据帧",
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "302": {
+            "description": "重定向到对象存储预签名 URL",
+            "headers": {
+              "Location": {
+                "description": "预签名 URL（5-15 分钟有效，不要缓存转发）",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "example": "private, max-age=300"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "JWT 缺失或过期",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "project-mismatch：非该 X-Project-Id 成员，或该 run/task 属别的项目（M1 锁定：跨项目统一 403，不返 404）",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "该 seq 无产物 / run 在本项目内不存在",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "未预期错误；响应体带 traceId，请记录后报给 M3",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
@@ -439,7 +1383,9 @@
         "description": "C1 项目隔离标识。服务端按此过滤，body 中同名值一律忽略；与 token 不匹配返回 403。",
         "schema": { "type": "string" }
       },
-      "SessionIdPath": { "name": "sessionId", "in": "path", "required": true, "schema": { "type": "string" } }
+      "SessionIdPath": { "name": "sessionId", "in": "path", "required": true, "schema": { "type": "string" } },
+      "RunIdPath": { "name": "runId", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } },
+      "TaskIdPath": { "name": "taskId", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } }
     },
     "schemas": {
       "ErrorBody": {
@@ -880,6 +1826,627 @@
           "modifiers": { "type": "array", "items": { "type": "string", "enum": ["Alt", "Control", "Meta", "Shift"] } },
           "deltaX": { "type": "integer" },
           "deltaY": { "type": "integer" }
+        }
+      },
+      "RunDetail": {
+        "type": "object",
+        "required": [
+          "runId",
+          "taskId",
+          "status",
+          "controlVersion",
+          "createdAt"
+        ],
+        "properties": {
+          "runId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "taskId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "status": {
+            "$ref": "#/components/schemas/RunStatus"
+          },
+          "sessionId": {
+            "type": "string",
+            "nullable": true,
+            "description": "终态后永久保留，M4 回放页据它取 C4 录像；QUEUED 阶段尚未建会话时为 null"
+          },
+          "sessionStatus": {
+            "$ref": "#/components/schemas/SessionStatus"
+          },
+          "controlVersion": {
+            "type": "integer",
+            "description": "控制锁 CAS 版本，接管/确认/归还都拿它比对，不符 409"
+          },
+          "stepsUsed": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "maxSteps": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 60
+          },
+          "budgetTokens": {
+            "type": "integer",
+            "minimum": 10000,
+            "maximum": 2000000
+          },
+          "tokensUsed": {
+            "type": "integer",
+            "description": "= inputTokens + outputTokens；cachedTokens 是 input 的子集，不重复加"
+          },
+          "inputTokens": {
+            "type": "integer"
+          },
+          "cachedTokens": {
+            "type": "integer"
+          },
+          "outputTokens": {
+            "type": "integer"
+          },
+          "durationMs": {
+            "type": "integer",
+            "nullable": true
+          },
+          "result": {
+            "type": "object",
+            "nullable": true,
+            "additionalProperties": true,
+            "description": "Agent 产出的结构化结果"
+          },
+          "errorCode": {
+            "type": "string",
+            "nullable": true,
+            "description": "终态失败码，值域 RunFailReason（12 值）；成功为 null"
+          },
+          "errorMessage": {
+            "type": "string",
+            "maxLength": 512,
+            "nullable": true
+          },
+          "failureSeq": {
+            "type": "integer",
+            "format": "int64",
+            "nullable": true,
+            "description": "失败发生在哪个事件 seq，M4 免解事件流即可定位；成功为 null"
+          },
+          "evidenceScreenshots": {
+            "type": "array",
+            "description": "只放永久证据帧（createSnapshot 产出），不放 24h 过期的临时帧",
+            "items": {
+              "type": "object",
+              "required": [
+                "step",
+                "objectKey"
+              ],
+              "properties": {
+                "step": {
+                  "type": "integer"
+                },
+                "objectKey": {
+                  "type": "string",
+                  "maxLength": 512
+                }
+              }
+            }
+          },
+          "startedAt": {
+            "type": "integer",
+            "format": "int64",
+            "nullable": true,
+            "description": "真正拿到 session 并起跑的时刻；QUEUED 期间为 null"
+          },
+          "deadlineAt": {
+            "type": "integer",
+            "format": "int64",
+            "nullable": true,
+            "description": "createdAt + deadlineSeconds。与 M2 的 idleTimeoutSeconds 是两个概念"
+          },
+          "finishedAt": {
+            "type": "integer",
+            "format": "int64",
+            "nullable": true
+          },
+          "createdAt": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
+      "TaskEventPage": {
+        "type": "object",
+        "required": [
+          "runId",
+          "items",
+          "nextAfterSeq",
+          "hasMore"
+        ],
+        "properties": {
+          "runId": {
+            "type": "string",
+            "format": "uuid",
+            "description": "外层也带一份，M4 校验整批归属"
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TaskEvent"
+            }
+          },
+          "nextAfterSeq": {
+            "type": "integer",
+            "format": "int64",
+            "description": "本页最后一项的 seq；空列表时等于请求的 afterSeq"
+          },
+          "hasMore": {
+            "type": "boolean"
+          }
+        }
+      },
+      "StopRunRequest": {
+        "type": "object",
+        "properties": {
+          "reason": {
+            "type": "string",
+            "enum": [
+              "user",
+              "system",
+              "deadline"
+            ],
+            "default": "user",
+            "description": "谁停的，用于事件 actor 判定与统计区分"
+          }
+        }
+      },
+      "RunStatusResponse": {
+        "type": "object",
+        "required": [
+          "runId",
+          "status"
+        ],
+        "properties": {
+          "runId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "status": {
+            "$ref": "#/components/schemas/RunStatus"
+          },
+          "controlVersion": {
+            "type": "integer"
+          },
+          "asyncPending": {
+            "type": "boolean",
+            "description": "true 表示状态已受理但当前步还没跑完，最终态以 run.finished 事件为准"
+          }
+        }
+      },
+      "TakeoverResponse": {
+        "type": "object",
+        "required": [
+          "runId",
+          "status",
+          "controlVersion",
+          "sessionId",
+          "frameWsUrl"
+        ],
+        "properties": {
+          "runId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "status": {
+            "$ref": "#/components/schemas/RunStatus"
+          },
+          "controlVersion": {
+            "type": "integer",
+            "description": "接管后的新版本，前端 WS 上行帧必须带它"
+          },
+          "sessionId": {
+            "type": "string"
+          },
+          "frameWsUrl": {
+            "type": "string",
+            "description": "M2 的帧订阅 WS 相对路径 /ws/sessions/{id}/frames，握手用 C2 的 ws-ticket（一次一票）"
+          }
+        }
+      },
+      "ConfirmRequest": {
+        "type": "object",
+        "required": [
+          "decision",
+          "controlVersion"
+        ],
+        "properties": {
+          "decision": {
+            "type": "string",
+            "enum": [
+              "approve",
+              "reject"
+            ]
+          },
+          "note": {
+            "type": "string",
+            "maxLength": 500,
+            "description": "decision=reject 时必填，回灌下一轮 prompt"
+          },
+          "controlVersion": {
+            "type": "integer",
+            "description": "防误点，不匹配返 409"
+          }
+        }
+      },
+      "ConfirmResponse": {
+        "type": "object",
+        "required": [
+          "runId",
+          "status"
+        ],
+        "properties": {
+          "runId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "status": {
+            "$ref": "#/components/schemas/RunStatus"
+          },
+          "rejectCount": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "本次 run 累计驳回次数；超过 maxRejects 直接 FAILED"
+          }
+        }
+      },
+      "CaseParam": {
+        "type": "object",
+        "required": [
+          "key",
+          "label",
+          "type"
+        ],
+        "properties": {
+          "key": {
+            "type": "string"
+          },
+          "label": {
+            "type": "string"
+          },
+          "type": {
+            "type": "string",
+            "enum": [
+              "text",
+              "number",
+              "select"
+            ]
+          },
+          "defaultValue": {
+            "type": "string"
+          },
+          "required": {
+            "type": "boolean",
+            "default": false
+          },
+          "options": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "type=select 时非空"
+          }
+        }
+      },
+      "CaseItem": {
+        "type": "object",
+        "required": [
+          "caseId",
+          "code",
+          "title",
+          "goalTemplate",
+          "startUrl"
+        ],
+        "properties": {
+          "caseId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "code": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          },
+          "startUrl": {
+            "type": "string"
+          },
+          "goalTemplate": {
+            "type": "string",
+            "description": "{{key}} 占位由前端替换"
+          },
+          "params": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CaseParam"
+            }
+          }
+        }
+      },
+      "CaseList": {
+        "type": "object",
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CaseItem"
+            }
+          }
+        }
+      },
+      "TaskSummary": {
+        "type": "object",
+        "required": [
+          "taskId",
+          "title",
+          "status",
+          "createdAt"
+        ],
+        "properties": {
+          "taskId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "title": {
+            "type": "string"
+          },
+          "currentRunId": {
+            "type": "string",
+            "format": "uuid",
+            "nullable": true
+          },
+          "status": {
+            "$ref": "#/components/schemas/RunStatus"
+          },
+          "stepsUsed": {
+            "type": "integer"
+          },
+          "maxSteps": {
+            "type": "integer"
+          },
+          "tokensUsed": {
+            "type": "integer"
+          },
+          "durationMs": {
+            "type": "integer",
+            "nullable": true
+          },
+          "resultSummary": {
+            "type": "string",
+            "nullable": true,
+            "description": "列表页一行摘要，长结果只给前 120 字"
+          },
+          "createdAt": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
+      "TaskList": {
+        "type": "object",
+        "required": [
+          "items",
+          "total",
+          "page",
+          "size"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TaskSummary"
+            }
+          },
+          "total": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "page": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "size": {
+            "type": "integer",
+            "minimum": 1
+          }
+        }
+      },
+      "TaskHistoryItem": {
+        "type": "object",
+        "required": [
+          "runId",
+          "status",
+          "createdAt"
+        ],
+        "properties": {
+          "runId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "status": {
+            "$ref": "#/components/schemas/RunStatus"
+          },
+          "errorCode": {
+            "type": "string",
+            "nullable": true
+          },
+          "createdAt": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
+      "TaskDetail": {
+        "type": "object",
+        "required": [
+          "taskId",
+          "title",
+          "goal",
+          "startUrl",
+          "createdAt"
+        ],
+        "properties": {
+          "taskId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "title": {
+            "type": "string"
+          },
+          "goal": {
+            "type": "string"
+          },
+          "startUrl": {
+            "type": "string"
+          },
+          "caseId": {
+            "type": "string",
+            "format": "uuid",
+            "nullable": true
+          },
+          "profileId": {
+            "type": "string",
+            "nullable": true
+          },
+          "profileVersion": {
+            "type": "integer",
+            "nullable": true
+          },
+          "createdAt": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "currentRun": {
+            "description": "最近一次 run 的完整详情；没有 run 时为 null。M3 直接复用 RunDetail，不另立 RunSummary 造成两套字段",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/RunDetail"
+              }
+            ],
+            "nullable": true
+          },
+          "history": {
+            "type": "array",
+            "maxItems": 20,
+            "items": {
+              "$ref": "#/components/schemas/TaskHistoryItem"
+            },
+            "description": "只带 runId/status/errorCode/createdAt 四个字段，最多 20 条"
+          }
+        }
+      },
+      "RunArtifact": {
+        "type": "object",
+        "required": [
+          "artifactKey",
+          "kind",
+          "seq",
+          "ts",
+          "fileName",
+          "mimeType",
+          "sizeBytes",
+          "contentPath"
+        ],
+        "properties": {
+          "artifactKey": {
+            "type": "string",
+            "maxLength": 512,
+            "description": "与事件 screenshotKey 同源同值（createSnapshot 返回的 key）；永不等于 manifest.frameKey——那是 C4 回放帧，语义不同"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "SCREENSHOT",
+              "VIDEO"
+            ],
+            "description": "一期只有 SCREENSHOT；VIDEO 恒空、Week4 预留。KEYFRAME 永不进本枚举"
+          },
+          "step": {
+            "type": "integer",
+            "nullable": true,
+            "description": "步序号"
+          },
+          "seq": {
+            "type": "integer",
+            "format": "int64",
+            "description": "对应事件 seq，作分页游标"
+          },
+          "ts": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "fileName": {
+            "type": "string",
+            "maxLength": 256,
+            "description": "下载建议文件名，step-{step}-{seq}.jpg"
+          },
+          "mimeType": {
+            "type": "string",
+            "maxLength": 64,
+            "description": "一期恒 image/jpeg；显式给，M4 不做扩展名推断"
+          },
+          "sizeBytes": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "width": {
+            "type": "integer"
+          },
+          "height": {
+            "type": "integer"
+          },
+          "contentPath": {
+            "type": "string",
+            "maxLength": 512,
+            "description": "M3 相对路径 /api/runs/{runId}/artifacts/content?seq=N，永久有效。不给预签名直链（会过期且泄露存储拓扑）"
+          }
+        }
+      },
+      "RunArtifactPage": {
+        "type": "object",
+        "required": [
+          "runId",
+          "items",
+          "nextAfterSeq",
+          "hasMore"
+        ],
+        "properties": {
+          "runId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RunArtifact"
+            }
+          },
+          "nextAfterSeq": {
+            "type": "integer",
+            "format": "int64",
+            "description": "与事件流同名同语义；空列表时等于请求的 afterSeq"
+          },
+          "hasMore": {
+            "type": "boolean"
+          }
         }
       }
     },

@@ -361,3 +361,183 @@ export interface InputEventPayload {
   deltaX?: number
   deltaY?: number
 }
+
+export interface RunDetail {
+  runId: string
+  taskId: string
+  status: RunStatus
+  /** 终态后永久保留，M4 回放页据它取 C4 录像；QUEUED 阶段尚未建会话时为 null */
+  sessionId?: string | null
+  sessionStatus?: SessionStatus
+  /** 控制锁 CAS 版本，接管/确认/归还都拿它比对，不符 409 */
+  controlVersion: number
+  stepsUsed?: number
+  maxSteps?: number
+  budgetTokens?: number
+  /** = inputTokens + outputTokens；cachedTokens 是 input 的子集，不重复加 */
+  tokensUsed?: number
+  inputTokens?: number
+  cachedTokens?: number
+  outputTokens?: number
+  durationMs?: number | null
+  /** Agent 产出的结构化结果 */
+  result?: Record<string, unknown> | null
+  /** 终态失败码，值域 RunFailReason（12 值）；成功为 null */
+  errorCode?: string | null
+  errorMessage?: string | null
+  /** 失败发生在哪个事件 seq，M4 免解事件流即可定位；成功为 null */
+  failureSeq?: number | null
+  /** 只放永久证据帧（createSnapshot 产出），不放 24h 过期的临时帧 */
+  evidenceScreenshots?: ({ step: number; objectKey: string })[]
+  /** 真正拿到 session 并起跑的时刻；QUEUED 期间为 null */
+  startedAt?: number | null
+  /** createdAt + deadlineSeconds。与 M2 的 idleTimeoutSeconds 是两个概念 */
+  deadlineAt?: number | null
+  finishedAt?: number | null
+  createdAt: number
+}
+
+export interface TaskEventPage {
+  /** 外层也带一份，M4 校验整批归属 */
+  runId: string
+  items: TaskEvent[]
+  /** 本页最后一项的 seq；空列表时等于请求的 afterSeq */
+  nextAfterSeq: number
+  hasMore: boolean
+}
+
+export interface StopRunRequest {
+  /** 谁停的，用于事件 actor 判定与统计区分；默认 "user" */
+  reason?: 'user' | 'system' | 'deadline'
+}
+
+export interface RunStatusResponse {
+  runId: string
+  status: RunStatus
+  controlVersion?: number
+  /** true 表示状态已受理但当前步还没跑完，最终态以 run.finished 事件为准 */
+  asyncPending?: boolean
+}
+
+export interface TakeoverResponse {
+  runId: string
+  status: RunStatus
+  /** 接管后的新版本，前端 WS 上行帧必须带它 */
+  controlVersion: number
+  sessionId: string
+  /** M2 的帧订阅 WS 相对路径 /ws/sessions/{id}/frames，握手用 C2 的 ws-ticket（一次一票） */
+  frameWsUrl: string
+}
+
+export interface ConfirmRequest {
+  decision: 'approve' | 'reject'
+  /** decision=reject 时必填，回灌下一轮 prompt */
+  note?: string
+  /** 防误点，不匹配返 409 */
+  controlVersion: number
+}
+
+export interface ConfirmResponse {
+  runId: string
+  status: RunStatus
+  /** 本次 run 累计驳回次数；超过 maxRejects 直接 FAILED */
+  rejectCount?: number
+}
+
+export interface CaseParam {
+  key: string
+  label: string
+  type: 'text' | 'number' | 'select'
+  defaultValue?: string
+  /** 默认 false */
+  required?: boolean
+  /** type=select 时非空 */
+  options?: string[]
+}
+
+export interface CaseItem {
+  caseId: string
+  code: string
+  title: string
+  description?: string
+  startUrl: string
+  /** {{key}} 占位由前端替换 */
+  goalTemplate: string
+  params?: CaseParam[]
+}
+
+export interface CaseList {
+  items: CaseItem[]
+}
+
+export interface TaskSummary {
+  taskId: string
+  title: string
+  currentRunId?: string | null
+  status: RunStatus
+  stepsUsed?: number
+  maxSteps?: number
+  tokensUsed?: number
+  durationMs?: number | null
+  /** 列表页一行摘要，长结果只给前 120 字 */
+  resultSummary?: string | null
+  createdAt: number
+}
+
+export interface TaskList {
+  items: TaskSummary[]
+  total: number
+  page: number
+  size: number
+}
+
+export interface TaskHistoryItem {
+  runId: string
+  status: RunStatus
+  errorCode?: string | null
+  createdAt: number
+}
+
+export interface TaskDetail {
+  taskId: string
+  title: string
+  goal: string
+  startUrl: string
+  caseId?: string | null
+  profileId?: string | null
+  profileVersion?: number | null
+  createdAt: number
+  /** 最近一次 run 的完整详情；没有 run 时为 null。M3 直接复用 RunDetail，不另立 RunSummary 造成两套字段 */
+  currentRun?: RunDetail | null
+  /** 只带 runId/status/errorCode/createdAt 四个字段，最多 20 条 */
+  history?: TaskHistoryItem[]
+}
+
+export interface RunArtifact {
+  /** 与事件 screenshotKey 同源同值（createSnapshot 返回的 key）；永不等于 manifest.frameKey——那是 C4 回放帧，语义不同 */
+  artifactKey: string
+  /** 一期只有 SCREENSHOT；VIDEO 恒空、Week4 预留。KEYFRAME 永不进本枚举 */
+  kind: 'SCREENSHOT' | 'VIDEO'
+  /** 步序号 */
+  step?: number | null
+  /** 对应事件 seq，作分页游标 */
+  seq: number
+  ts: number
+  /** 下载建议文件名，step-{step}-{seq}.jpg */
+  fileName: string
+  /** 一期恒 image/jpeg；显式给，M4 不做扩展名推断 */
+  mimeType: string
+  sizeBytes: number
+  width?: number
+  height?: number
+  /** M3 相对路径 /api/runs/{runId}/artifacts/content?seq=N，永久有效。不给预签名直链（会过期且泄露存储拓扑） */
+  contentPath: string
+}
+
+export interface RunArtifactPage {
+  runId: string
+  items: RunArtifact[]
+  /** 与事件流同名同语义；空列表时等于请求的 afterSeq */
+  nextAfterSeq: number
+  hasMore: boolean
+}
