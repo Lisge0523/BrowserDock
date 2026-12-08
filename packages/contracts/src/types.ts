@@ -393,7 +393,10 @@ export interface RunDetail {
   startedAt?: number | null
   /** createdAt + deadlineSeconds。与 M2 的 idleTimeoutSeconds 是两个概念 */
   deadlineAt?: number | null
+  /** 终态时刻（=M4 口径里的 completedAt，同一个值，不再另立字段）；非终态为 null */
   finishedAt?: number | null
+  /** 本 run 证据保留截止（毫秒时间戳）。终态时写入 = max(finishedAt + EVIDENCE_RETENTION_DAYS(默认 30 天), 该 run 全部产物 retentionUntil 的最大值)；非终态为 null。终态写入后不再变（后续产物补录也不回改，避免保留窗口漂移）。M4 回放/下载按此判断证据是否还在，不做本地推算 */
+  evidenceRetentionUntil?: number | null
   createdAt: number
 }
 
@@ -504,7 +507,9 @@ export interface TaskDetail {
   goal: string
   startUrl: string
   caseId?: string | null
+  /** 创建时从 RunTaskRequest 快照下来的 Profile ID，此后不随 Profile 变化；未带 Profile（匿名）的任务为 null。与 profileVersion 成对，要么都有要么都无 */
   profileId?: string | null
+  /** 创建时的 Profile 版本快照，创建后固定；同一 taskId 重跑不改本字段（重跑换版本另行记录在 run 上）。M4 回放只用这一对值定位当时用的登录态，不回读当前版本 */
   profileVersion?: number | null
   createdAt: number
   /** 最近一次 run 的完整详情；没有 run 时为 null。M3 直接复用 RunDetail，不另立 RunSummary 造成两套字段 */
@@ -532,6 +537,8 @@ export interface RunArtifact {
   height?: number
   /** M3 相对路径 /api/runs/{runId}/artifacts/content?seq=N，永久有效。不给预签名直链（会过期且泄露存储拓扑） */
   contentPath: string
+  /** 该产物对象（MinIO）的保留截止（毫秒时间戳）。与 RunDetail.evidenceRetentionUntil 同源：run 终态时后者取本 run 所有产物此值的最大值。产物早于 run 证据窗口被回收即视为不一致，M4 按 run 级字段展示、按本字段校验单帧 */
+  retentionUntil?: number | null
 }
 
 export interface RunArtifactPage {
