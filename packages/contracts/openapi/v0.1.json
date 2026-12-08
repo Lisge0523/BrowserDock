@@ -3,7 +3,7 @@
   "info": {
     "title": "Mini Browser Use Agent API",
     "version": "0.1.0",
-    "description": "跨模块契约 C1-C6 的单一真源。所有 TS 类型与 Java DTO 由本文件生成，禁止手写副本。项目隔离一律走 X-Project-Id 请求头，body 中同名值服务端忽略。"
+    "description": "跨模块契约 C1-C6 的单一真源。所有 TS 类型与 Java DTO 由本文件生成，禁止手写副本。项目隔离一律走 X-Project-Id 请求头，body 中同名值服务端忽略。成员校验与 JWT 验签由平台鉴权层（M1）统一完成；各模块 Controller 不重复校验，也不直接访问 project_members 表。"
   },
   "servers": [{ "url": "http://localhost:8080/api" }],
   "tags": [
@@ -1050,7 +1050,8 @@
           "type": "string",
           "minLength": 8,
           "maxLength": 72,
-          "description": "长度按【字符】计，8–72。服务端另按 UTF-8 字节校验上限 72（BCrypt 只处理前 72 字节），超限返回 400 invalid-argument。注意中文一个字符占 3 字节，同样 72 字节上限下中文能写的字符更少"
+          "pattern": "^[!-~]{8,72}$",
+          "description": "仅允许 ASCII 可见字符（0x21–0x7E，不含空格），8–72 位。每字符占 1 字节，故字符数 = 字节数，与 BCrypt 的 72 字节上限一致。含空格、中文等非 ASCII 字符或长度越界返回 400 invalid-argument"
         },
         "displayName": { "type": "string", "maxLength": 50, "description": "显示昵称，可选" }
       }
@@ -1070,7 +1071,7 @@
       "type": "object",
       "required": ["token", "tokenType", "expiresIn", "user"],
       "properties": {
-        "token": { "type": "string", "description": "JWT，只含 sub/iat/exp" },
+        "token": { "type": "string", "description": "JWT，HS256 签名，只含 sub/iat/exp" },
         "tokenType": {
           "type": "string",
           "enum": ["Bearer"]
@@ -1126,7 +1127,14 @@
       }
     }
     },
-    "securitySchemes": { "bearerAuth": { "type": "http", "scheme": "bearer", "bearerFormat": "JWT" } }
+    "securitySchemes": {
+      "bearerAuth": {
+        "type": "http",
+        "scheme": "bearer",
+        "bearerFormat": "JWT",
+        "description": "HS256 对称签名。密钥由 server 从环境变量 JWT_SECRET 注入，长度不少于 32 字节；仓库内的默认值仅供本机开发，禁止用于任何共享环境。一期不做自动轮换：更换 secret 需重启 server，所有已签发 token 立即失效，用户需重新登录。"
+      }
+    }
   },
   "security": [{ "bearerAuth": [] }],
   "x-contracts": {

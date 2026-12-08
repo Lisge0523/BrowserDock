@@ -325,7 +325,7 @@ export interface InputEventPayload {
 export interface RegisterRequest {
   /** 登录邮箱，统一小写存储 */
   email: string
-  /** 长度按【字符】计，8–72。服务端另按 UTF-8 字节校验上限 72（BCrypt 只处理前 72 字节），超限返回 400 invalid-argument。注意中文一个字符占 3 字节，同样 72 字节上限下中文能写的字符更少 */
+  /** 仅允许 ASCII 可见字符（0x21–0x7E，不含空格），8–72 位。每字符占 1 字节，故字符数 = 字节数，与 BCrypt 的 72 字节上限一致。含空格、中文等非 ASCII 字符或长度越界返回 400 invalid-argument */
   password: string
   /** 显示昵称，可选 */
   displayName?: string
@@ -338,7 +338,7 @@ export interface LoginRequest {
 }
 
 export interface LoginResponse {
-  /** JWT，只含 sub/iat/exp */
+  /** JWT，HS256 签名，只含 sub/iat/exp */
   token: string
   tokenType: 'Bearer'
   /** 有效期（秒），当前 7200，一期无 refresh token；默认 7200 */
