@@ -3,7 +3,7 @@
   "info": {
     "title": "Mini Browser Use Agent API",
     "version": "0.1.0",
-    "description": "跨模块契约 C1-C6 的单一真源。所有 TS 类型与 Java DTO 由本文件生成，禁止手写副本。项目隔离一律走 X-Project-Id 请求头，body 中同名值服务端忽略。"
+    "description": "跨模块契约 C1-C6 的单一真源。所有 TS 类型与 Java DTO 由本文件生成，禁止手写副本。项目隔离一律走 X-Project-Id 请求头，body 中同名值服务端忽略。成员校验与 JWT 验签由平台鉴权层（M1）统一完成；各模块 Controller 不重复校验，也不直接访问 project_members 表。"
   },
   "servers": [{ "url": "http://localhost:8080/api" }],
   "tags": [
@@ -1372,6 +1372,232 @@
           }
         }
       }
+    },
+    "/auth/register": {
+      "post": {
+        "tags": ["C1 平台"],
+        "operationId": "register",
+        "summary": "C1 注册",
+        "description": "未注册邮箱自助注册。成功即返回用户摘要，不自动签发 token —— 前端注册成功后跳登录页。邮箱统一小写去重。",
+        "security": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": { "$ref": "#/components/schemas/RegisterRequest" }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "注册成功",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/UserSummary" }
+              }
+            }
+          },
+          "400": {
+            "description": "参数非法（邮箱格式、密码 8–72 字符、昵称超长）",
+            "content": {
+              "application/problem+json": {
+                "schema": { "$ref": "#/components/schemas/ErrorBody" }
+              }
+            }
+          },
+          "409": {
+            "description": "邮箱已被注册",
+            "content": {
+              "application/problem+json": {
+                "schema": { "$ref": "#/components/schemas/ErrorBody" }
+              }
+            }
+          },
+          "500": {
+            "description": "未预期错误；请记录 instance 报给 M1",
+            "content": {
+              "application/problem+json": {
+                "schema": { "$ref": "#/components/schemas/ErrorBody" }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/auth/login": {
+      "post": {
+        "tags": ["C1 平台"],
+        "operationId": "login",
+        "summary": "C1 登录",
+        "description": "邮箱 + 密码换 JWT。token 只含 sub(userId)/iat/exp，不含 projectId、email、role —— 切换项目不用重登，移出项目立即失效。",
+        "security": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": { "$ref": "#/components/schemas/LoginRequest" }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "登录成功",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/LoginResponse" }
+              }
+            }
+          },
+          "400": {
+            "description": "参数非法（缺 email 或 password）",
+            "content": {
+              "application/problem+json": {
+                "schema": { "$ref": "#/components/schemas/ErrorBody" }
+              }
+            }
+          },
+          "401": {
+            "description": "邮箱或密码错误。注意：此 401 不代表 token 失效，前端在登录请求上应跳过 401 拦截器，不要触发刷新或跳登录",
+            "content": {
+              "application/problem+json": {
+                "schema": { "$ref": "#/components/schemas/ErrorBody" }
+              }
+            }
+          },
+          "429": {
+            "description": "同一来源（IP 或账号）在统计窗口内登录失败次数过多，已被临时限制",
+            "content": {
+              "application/problem+json": {
+                "schema": { "$ref": "#/components/schemas/ErrorBody" }
+              }
+            }
+          },
+          "500": {
+            "description": "未预期错误；请记录 instance 报给 M1",
+            "content": {
+              "application/problem+json": {
+                "schema": { "$ref": "#/components/schemas/ErrorBody" }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/auth/me": {
+      "get": {
+        "tags": ["C1 平台"],
+        "operationId": "getCurrentUser",
+        "summary": "C1 当前登录用户",
+        "description": "前端刷新页面后恢复登录态用。不要求 X-Project-Id —— 用户跨项目，此接口与项目无关。",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/UserSummary" }
+              }
+            }
+          },
+          "401": {
+            "description": "JWT 缺失或过期",
+            "content": {
+              "application/problem+json": {
+                "schema": { "$ref": "#/components/schemas/ErrorBody" }
+              }
+            }
+          },
+          "500": {
+            "description": "未预期错误；请记录 instance 报给 M1",
+            "content": {
+              "application/problem+json": {
+                "schema": { "$ref": "#/components/schemas/ErrorBody" }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/projects": {
+      "get": {
+        "tags": ["C1 平台"],
+        "operationId": "listProjects",
+        "summary": "C1 我加入的项目列表",
+        "description": "M3 项目选择器、M5/M6 项目上下文都靠它。只返回当前用户是成员的项目，跨用户不可见。不要求 X-Project-Id —— 这个接口本身就是用来选项目的，调用时还没有项目上下文。",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/ProjectList" }
+              }
+            }
+          },
+          "401": {
+            "description": "JWT 缺失或过期",
+            "content": {
+              "application/problem+json": {
+                "schema": { "$ref": "#/components/schemas/ErrorBody" }
+              }
+            }
+          },
+          "500": {
+            "description": "未预期错误；请记录 instance 报给 M1",
+            "content": {
+              "application/problem+json": {
+                "schema": { "$ref": "#/components/schemas/ErrorBody" }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": ["C1 平台"],
+        "operationId": "createProject",
+        "summary": "C1 创建项目（创建者自动成为 OWNER）",
+        "description": "创建项目与写入 project_members(owner) 必须在同一事务里完成，否则创建者拿到项目 ID 后立刻调用其他接口会 403。 一期不限制单个用户可建项目数，无配额校验。",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": { "$ref": "#/components/schemas/CreateProjectRequest" }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "创建成功",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/ProjectSummary" }
+              }
+            }
+          },
+          "400": {
+            "description": "参数非法（项目名为空或超长）",
+            "content": {
+              "application/problem+json": {
+                "schema": { "$ref": "#/components/schemas/ErrorBody" }
+              }
+            }
+          },
+          "401": {
+            "description": "JWT 缺失或过期",
+            "content": {
+              "application/problem+json": {
+                "schema": { "$ref": "#/components/schemas/ErrorBody" }
+              }
+            }
+          },
+          "500": {
+            "description": "未预期错误；请记录 instance 报给 M1",
+            "content": {
+              "application/problem+json": {
+                "schema": { "$ref": "#/components/schemas/ErrorBody" }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
@@ -1404,7 +1630,7 @@
       "ErrorCode": {
         "type": "string",
         "description": "全组错误码，封闭枚举。规则见 packages/contracts/README.md「错误码规则」：只追加、不删除、不改名；kebab-case 且带域前缀；调用方按 code 分支，不要按 HTTP 状态猜。各模块在自己的前缀下追加。",
-        "enum": ["invalid-argument", "unauthenticated", "project-mismatch", "session-not-found", "session-state-conflict", "session-version-conflict", "observation-stale", "worker-capacity-exhausted", "worker-unavailable", "queue-full", "internal"]
+        "enum": ["invalid-argument", "unauthenticated", "project-mismatch", "session-not-found", "session-state-conflict", "session-version-conflict", "observation-stale", "worker-capacity-exhausted", "worker-unavailable", "queue-full", "internal", "auth-email-taken", "auth-invalid-credentials", "auth-too-many-attempts"]
       },
       "Viewport": {
         "type": "object",
@@ -2468,9 +2694,105 @@
             "type": "boolean"
           }
         }
+      },
+    "RegisterRequest": {
+      "type": "object",
+      "required": ["email", "password"],
+      "properties": {
+        "email": { "type": "string", "format": "email", "maxLength": 255, "description": "登录邮箱，统一小写存储" },
+        "password": {
+          "type": "string",
+          "minLength": 8,
+          "maxLength": 72,
+          "pattern": "^[!-~]{8,72}$",
+          "description": "仅允许 ASCII 可见字符（0x21–0x7E，不含空格），8–72 位。每字符占 1 字节，故字符数 = 字节数，与 BCrypt 的 72 字节上限一致。含空格、中文等非 ASCII 字符或长度越界返回 400 invalid-argument"
+        },
+        "displayName": { "type": "string", "maxLength": 50, "description": "显示昵称，可选" }
       }
     },
-    "securitySchemes": { "bearerAuth": { "type": "http", "scheme": "bearer", "bearerFormat": "JWT" } }
+    "LoginRequest": {
+      "type": "object",
+      "required": ["email", "password"],
+      "properties": {
+        "email": {
+          "type": "string",
+          "format": "email",
+          "maxLength": 255,
+          "description": "登录邮箱；比对时服务端统一转小写再比对，避免大小写不同导致查不到人（注册侧为统一小写存储）"
+        },
+        "password": {
+          "type": "string",
+          "description": "此处不做长度校验，由服务端比对哈希；校验失败一律 401 auth-invalid-credentials，不区分邮箱是否存在"
+        }
+      }
+    },
+    "LoginResponse": {
+      "type": "object",
+      "required": ["token", "tokenType", "expiresIn", "user"],
+      "properties": {
+        "token": { "type": "string", "description": "JWT，HS256 签名，只含 sub/iat/exp" },
+        "tokenType": {
+          "type": "string",
+          "enum": ["Bearer"]
+        },
+        "expiresIn": {
+          "type": "integer",
+          "format": "int64",
+          "description": "有效期（秒），当前 7200，可配置；一期无 refresh token"
+        },
+        "user": { "$ref": "#/components/schemas/UserSummary" }
+      }
+    },
+    "UserSummary": {
+      "type": "object",
+      "required": ["id", "email", "displayName"],
+      "properties": {
+        "id": { "type": "integer", "format": "int64", "description": "用户主键；只在 token 的 sub 里出现，不进 URL" },
+        "email": { "type": "string", "format": "email" },
+        "displayName": { "type": "string", "nullable": true }
+      }
+    },
+    "ProjectSummary": {
+      "type": "object",
+      "required": ["id", "name", "role"],
+      "properties": {
+        "id": { "type": "string", "description": "项目 ID，UUID v4。不可枚举 —— 自增整数会让 /projects/1 能猜别人项目" },
+        "name": { "type": "string" },
+        "role": {
+          "type": "string",
+          "enum": ["OWNER", "MEMBER"],
+          "description": "仅用于界面展示。服务端不基于 role 做任何鉴权判断 —— 一期所有成员权限完全相同（方案 §9：细粒度权限与完整审计日志留迭代）"
+        }
+      }
+    },
+    "ProjectList": {
+      "type": "object",
+      "required": ["items"],
+      "description": "列表统一包装。与 SessionList 风格一致，后续加分页字段不破坏调用方。",
+      "properties": {
+        "items": {
+          "type": "array",
+          "items": { "$ref": "#/components/schemas/ProjectSummary" },
+          "description": "当前用户是成员的项目；跨用户不可见"
+        }
+      }
+    },
+    "CreateProjectRequest": {
+      "type": "object",
+      "required": ["name"],
+      "properties": {
+        "name": { "type": "string", "minLength": 1, "maxLength": 100, "description": "项目名称，去首尾空格后不能为空" }
+      }
+    }
+    },
+    "securitySchemes": {
+      "bearerAuth": {
+        "type": "http",
+        "scheme": "bearer",
+        "bearerFormat": "JWT",
+        "description": "HS256 对称签名。密钥由 server 从环境变量 JWT_SECRET 注入，长度不少于 32 字节；仓库内的默认值仅供本机开发，禁止用于任何共享环境。一期不做自动轮换：更换 secret 需重启 server，所有已签发 token 立即失效，用户需重新登录。M1 与各模块部署于同一个 Spring Boot 应用（apps/server），JWT_SECRET 是同一进程共享的一份环境变量，无需跨服务分发；若后续拆分为独立服务，须改为各自配置同名环境变量或由部署平台统一注入。"
+      }
+    }
   },
   "security": [{ "bearerAuth": [] }],
   "x-contracts": {
