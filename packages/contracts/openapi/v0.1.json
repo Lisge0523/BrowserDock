@@ -378,13 +378,28 @@
           "content": { "application/json": { "schema": { "$ref": "#/components/schemas/RunTaskRequest" } } }
         },
         "responses": {
-          "202": { "description": "Accepted" },
+          "202": {
+            "description": "已受理并进入 M3 自己的队列（QUEUED）。**提交即返回，不等执行**；后续用 runId 轮询 GET /runs/{runId}",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/RunTaskResponse" } } }
+          },
+          "400": {
+            "description": "参数校验失败：invalid-argument。含 profileId/profileVersion 只给一个的成对校验（profile-version-invalid）、startUrl 非 http/https、maxSteps/budgetTokens 越界",
+            "content": { "application/problem+json": { "schema": { "$ref": "#/components/schemas/ErrorBody" } } }
+          },
           "401": {
             "description": "JWT 缺失或过期",
             "content": { "application/problem+json": { "schema": { "$ref": "#/components/schemas/ErrorBody" } } }
           },
+          "403": {
+            "description": "project-mismatch：用户不是该 X-Project-Id 的成员，或资源不属当前项目（M1 锁定：跨项目统一 403，不返 404）",
+            "content": { "application/problem+json": { "schema": { "$ref": "#/components/schemas/ErrorBody" } } }
+          },
+          "429": {
+            "description": "queue-full：M3 自己的任务队列已满（与 M2 的 worker-capacity-exhausted 是两个码：前者还没轮到建会话，后者是并发 4 已占满）。响应带 X-RateLimit-Remaining",
+            "content": { "application/problem+json": { "schema": { "$ref": "#/components/schemas/ErrorBody" } } }
+          },
           "500": {
-            "description": "未预期错误；响应体带 sessionId，请记录后报给 M2",
+            "description": "未预期错误；响应体带 traceId，请记录后报给 M3",
             "content": { "application/problem+json": { "schema": { "$ref": "#/components/schemas/ErrorBody" } } }
           }
         },
@@ -443,7 +458,7 @@
       "ErrorCode": {
         "type": "string",
         "description": "全组错误码，封闭枚举。规则见 packages/contracts/README.md「错误码规则」：只追加、不删除、不改名；kebab-case 且带域前缀；调用方按 code 分支，不要按 HTTP 状态猜。各模块在自己的前缀下追加。",
-        "enum": ["invalid-argument", "unauthenticated", "project-mismatch", "session-not-found", "session-state-conflict", "session-version-conflict", "observation-stale", "worker-capacity-exhausted", "worker-unavailable", "internal"]
+        "enum": ["invalid-argument", "unauthenticated", "project-mismatch", "session-not-found", "session-state-conflict", "session-version-conflict", "observation-stale", "worker-capacity-exhausted", "worker-unavailable", "queue-full", "internal"]
       },
       "Viewport": {
         "type": "object",
@@ -786,16 +801,60 @@
         },
         "description": " 【2026-12-07 修订】projectId 改走 X-Project-Id 头，与 C1 一致，body 不再接受同名值。"
       },
+      "RunStatus": {
+        "type": "string",
+        "enum": ["CREATED", "QUEUED", "RUNNING", "WAITING_HUMAN", "WAITING_CONFIG", "WAITING_CONFIRM", "SUCCEEDED", "FAILED", "STOPPED"],
+        "description": "run 状态（9 值闭合）。WAITING_HUMAN＝锁在人手上（页面人工接管）；WAITING_CONFIG＝锁已释放，等用户重选 Profile 配置（版本冲突/未验证/登录失效），二者必须分开；WAITING_CONFIRM＝锁仍在 Agent 手上但循环已 park"
+      },
+      "RunEventType": {
+        "type": "string",
+        "enum": ["run.created", "run.step.start", "agent.action", "agent.observe", "human.takeover", "human.return", "confirm.request", "confirm.resolved", "artifact.screenshot", "run.waiting_config", "run.finished"],
+        "description": "C3 事件类型（11 值闭合）。一期不做 SSE，M4 用 GET /runs/{runId}/events 轮询拉增量"
+      },
+      "RunFailReason": {
+        "type": "string",
+        "enum": ["LIMIT_STEPS", "LIMIT_TIME", "LIMIT_BUDGET", "MODEL_ERROR", "MODEL_OUTPUT_INVALID", "MODEL_THROTTLED", "SESSION_LOST", "SESSION_EXPIRED", "REJECTED_TWICE", "USER_STOP", "LOGIN_REQUIRED", "INTERNAL"],
+        "description": "run 终态失败码（12 值闭合），只出现在 run.finished 的 errorCode。SESSION_EXPIRED＝会话被 M2 空闲回收（600s 无控制方动作，用户可直接重试），与 SESSION_LOST（会话状态冲突/异常）分开：前者是「等太久」，后者是「出问题」，文案与重试策略不同。LOGIN_REQUIRED 对齐 C5：stepIndex=0 的登录态失效计入评测 invalidTasks，不进成功率分母"
+      },
+      "StepErrorCode": {
+        "type": "string",
+        "enum": ["OBSERVATION_STALE", "SESSION_STATE_CONFLICT", "STALE_REF", "ACTION_FAILED", "OBSERVE_FAILED"],
+        "description": "单步失败码（5 值闭合），只出现在 agent.observe 的 errorCode。OBSERVATION_STALE＝act 前 observationId 过期（409，动作未执行，可重取观察重试）；SESSION_STATE_CONFLICT＝session 已停/销毁中（409，转终态）；STALE_REF＝动作已执行但元素消失未命中；ACTION_FAILED＝其他执行失败；OBSERVE_FAILED＝观察/截图失败但可继续。**STALE_REF 不并入 OBSERVATION_STALE**：「执行了没打中」与「没执行」的重试策略完全不同"
+      },
+      "ActionType": {
+        "type": "string",
+        "enum": ["click", "type", "select", "scroll", "navigate", "wait", "extract", "ask_human", "finish"],
+        "description": "Agent 动作类型（9 类）。仅 agent.action 事件的 action 字段使用"
+      },
       "TaskEvent": {
         "type": "object",
-        "required": ["ts", "type", "actor"],
+        "description": "C3 事件流单条（GET /runs/{runId}/events 的 items 元素）。铁律：只追加不修改、同 run 内 seq 严格递增、ts 用服务器 UTC 毫秒。errorCode/errorMessage/screenshotKey 只在顶层出现一次，payload 里不留副本",
+        "required": ["runId", "seq", "ts", "type", "actor"],
         "properties": {
-          "ts": { "type": "integer", "format": "int64", "description": "服务器 UTC 毫秒" },
-          "type": { "type": "string" },
+          "runId": { "type": "string", "description": "所属 run。逐事件冗余，防 M4 拼接多 run 时串数据" },
+          "seq": { "type": "integer", "format": "int64", "description": "run 内单调递增，从 1 起。M4 的 failureSeq 指向它，用于「跳到失败那一步」" },
+          "ts": { "type": "integer", "format": "int64", "description": "服务器 UTC 毫秒。**点击定位必须用 agent.action 的 ts**（先写后执行，等于下发时刻）；agent.observe 是完成后才写，天然晚一个 durationMs（200–2000ms），拿它定位会直接把 M4 的 1s 预算花光" },
+          "type": { "$ref": "#/components/schemas/RunEventType" },
           "actor": { "type": "string", "enum": ["AGENT", "HUMAN", "SYSTEM"] },
-          "payload": { "type": "object" },
-          "screenshotKey": { "type": "string", "description": "C4 MinIO 对象 key" }
+          "step": { "type": "integer", "nullable": true, "description": "步序号，从 1 起；run 级事件（run.created / run.finished / run.waiting_config）为 null。字段名就叫 step，不带 Id 后缀——它是序号不是实体主键" },
+          "action": { "allOf": [{ "$ref": "#/components/schemas/ActionType" }], "nullable": true, "description": "仅 agent.action 非空" },
+          "status": { "allOf": [{ "$ref": "#/components/schemas/RunStatus" }], "nullable": true, "description": "仅 run.finished 非空，是本次 run 的终态" },
+          "errorCode": { "type": "string", "nullable": true, "description": "值域由 type 决定，三套不同：agent.observe→StepErrorCode(5)；run.finished→RunFailReason(12)；run.waiting_config→C5 的 code(profile-version-conflict / profile-not-verified / profile-login-required)。消费方用 switch(type) 解析，不要一套枚举吃三处" },
+          "errorMessage": { "type": "string", "nullable": true, "maxLength": 512, "description": "已脱敏的人话说明；与 errorCode 同现同缺" },
+          "screenshotKey": { "type": "string", "nullable": true, "description": "C4 MinIO 对象 key（证据帧，来自 M2 createSnapshot）" },
+          "payload": { "type": "object", "additionalProperties": true, "description": "按 type 区分结构：agent.action 带 args/latencyMs/usage{inputTokens,cachedTokens,outputTokens}；agent.observe 带 ok/tempScreenshotKey/pageChanged；run.finished 带 result/steps/durationMs/tokensUsed/failureSeq。**不得在此重复 errorCode/errorMessage/screenshotKey**" }
         }
+      },
+      "RunTaskResponse": {
+        "type": "object",
+        "required": ["taskId", "runId", "status"],
+        "properties": {
+          "taskId": { "type": "string", "format": "uuid" },
+          "runId": { "type": "string", "format": "uuid", "description": "后续所有 run 相关操作都用它" },
+          "status": { "$ref": "#/components/schemas/RunStatus" },
+          "createdAt": { "type": "integer", "format": "int64" }
+        },
+        "description": "POST /runs 的 202 响应体。**提交即返回、不等执行**；进入 QUEUED 后由 M3 自己的队列调度"
       },
       "InputEventPayload": {
         "type": "object",

@@ -13,7 +13,7 @@ export interface ErrorBody {
 }
 
 /** 全组错误码，封闭枚举。规则见 packages/contracts/README.md「错误码规则」：只追加、不删除、不改名；kebab-case 且带域前缀；调用方按 code 分支，不要按 HTTP 状态猜。各模块在自己的前缀下追加。 */
-export type ErrorCode = 'invalid-argument' | 'unauthenticated' | 'project-mismatch' | 'session-not-found' | 'session-state-conflict' | 'session-version-conflict' | 'observation-stale' | 'worker-capacity-exhausted' | 'worker-unavailable' | 'internal'
+export type ErrorCode = 'invalid-argument' | 'unauthenticated' | 'project-mismatch' | 'session-not-found' | 'session-state-conflict' | 'session-version-conflict' | 'observation-stale' | 'worker-capacity-exhausted' | 'worker-unavailable' | 'queue-full' | 'internal'
 
 export interface Viewport {
   /** 默认 1280 */
@@ -291,14 +291,54 @@ export interface RunTaskRequest {
   maxBudget?: number
 }
 
+/** run 状态（9 值闭合）。WAITING_HUMAN＝锁在人手上（页面人工接管）；WAITING_CONFIG＝锁已释放，等用户重选 Profile 配置（版本冲突/未验证/登录失效），二者必须分开；WAITING_CONFIRM＝锁仍在 Agent 手上但循环已 park */
+export type RunStatus = 'CREATED' | 'QUEUED' | 'RUNNING' | 'WAITING_HUMAN' | 'WAITING_CONFIG' | 'WAITING_CONFIRM' | 'SUCCEEDED' | 'FAILED' | 'STOPPED'
+
+/** C3 事件类型（11 值闭合）。一期不做 SSE，M4 用 GET /runs/{runId}/events 轮询拉增量 */
+export type RunEventType = 'run.created' | 'run.step.start' | 'agent.action' | 'agent.observe' | 'human.takeover' | 'human.return' | 'confirm.request' | 'confirm.resolved' | 'artifact.screenshot' | 'run.waiting_config' | 'run.finished'
+
+/** run 终态失败码（12 值闭合），只出现在 run.finished 的 errorCode。SESSION_EXPIRED＝会话被 M2 空闲回收（600s 无控制方动作，用户可直接重试），与 SESSION_LOST（会话状态冲突/异常）分开：前者是「等太久」，后者是「出问题」，文案与重试策略不同。LOGIN_REQUIRED 对齐 C5：stepIndex=0 的登录态失效计入评测 invalidTasks，不进成功率分母 */
+export type RunFailReason = 'LIMIT_STEPS' | 'LIMIT_TIME' | 'LIMIT_BUDGET' | 'MODEL_ERROR' | 'MODEL_OUTPUT_INVALID' | 'MODEL_THROTTLED' | 'SESSION_LOST' | 'SESSION_EXPIRED' | 'REJECTED_TWICE' | 'USER_STOP' | 'LOGIN_REQUIRED' | 'INTERNAL'
+
+/** 单步失败码（5 值闭合），只出现在 agent.observe 的 errorCode。OBSERVATION_STALE＝act 前 observationId 过期（409，动作未执行，可重取观察重试）；SESSION_STATE_CONFLICT＝session 已停/销毁中（409，转终态）；STALE_REF＝动作已执行但元素消失未命中；ACTION_FAILED＝其他执行失败；OBSERVE_FAILED＝观察/截图失败但可继续。**STALE_REF 不并入 OBSERVATION_STALE**：「执行了没打中」与「没执行」的重试策略完全不同 */
+export type StepErrorCode = 'OBSERVATION_STALE' | 'SESSION_STATE_CONFLICT' | 'STALE_REF' | 'ACTION_FAILED' | 'OBSERVE_FAILED'
+
+/** Agent 动作类型（9 类）。仅 agent.action 事件的 action 字段使用 */
+export type ActionType = 'click' | 'type' | 'select' | 'scroll' | 'navigate' | 'wait' | 'extract' | 'ask_human' | 'finish'
+
+/** C3 事件流单条（GET /runs/{runId}/events 的 items 元素）。铁律：只追加不修改、同 run 内 seq 严格递增、ts 用服务器 UTC 毫秒。errorCode/errorMessage/screenshotKey 只在顶层出现一次，payload 里不留副本 */
 export interface TaskEvent {
-  /** 服务器 UTC 毫秒 */
+  /** 所属 run。逐事件冗余，防 M4 拼接多 run 时串数据 */
+  runId: string
+  /** run 内单调递增，从 1 起。M4 的 failureSeq 指向它，用于「跳到失败那一步」 */
+  seq: number
+  /** 服务器 UTC 毫秒。**点击定位必须用 agent.action 的 ts**（先写后执行，等于下发时刻）；agent.observe 是完成后才写，天然晚一个 durationMs（200–2000ms），拿它定位会直接把 M4 的 1s 预算花光 */
   ts: number
-  type: string
+  type: RunEventType
   actor: 'AGENT' | 'HUMAN' | 'SYSTEM'
+  /** 步序号，从 1 起；run 级事件（run.created / run.finished / run.waiting_config）为 null。字段名就叫 step，不带 Id 后缀——它是序号不是实体主键 */
+  step?: number | null
+  /** 仅 agent.action 非空 */
+  action?: ActionType | null
+  /** 仅 run.finished 非空，是本次 run 的终态 */
+  status?: RunStatus | null
+  /** 值域由 type 决定，三套不同：agent.observe→StepErrorCode(5)；run.finished→RunFailReason(12)；run.waiting_config→C5 的 code(profile-version-conflict / profile-not-verified / profile-login-required)。消费方用 switch(type) 解析，不要一套枚举吃三处 */
+  errorCode?: string | null
+  /** 已脱敏的人话说明；与 errorCode 同现同缺 */
+  errorMessage?: string | null
+  /** C4 MinIO 对象 key（证据帧，来自 M2 createSnapshot） */
+  screenshotKey?: string | null
+  /** 按 type 区分结构：agent.action 带 args/latencyMs/usage{inputTokens,cachedTokens,outputTokens}；agent.observe 带 ok/tempScreenshotKey/pageChanged；run.finished 带 result/steps/durationMs/tokensUsed/failureSeq。**不得在此重复 errorCode/errorMessage/screenshotKey** */
   payload?: Record<string, unknown>
-  /** C4 MinIO 对象 key */
-  screenshotKey?: string
+}
+
+/** POST /runs 的 202 响应体。**提交即返回、不等执行**；进入 QUEUED 后由 M3 自己的队列调度 */
+export interface RunTaskResponse {
+  taskId: string
+  /** 后续所有 run 相关操作都用它 */
+  runId: string
+  status: RunStatus
+  createdAt?: number
 }
 
 /** 一次人工输入的具体内容。坐标一律用视口 CSS 像素（0–1280 / 0–720），不是 canvas 像素，缩放由前端换算。 */
