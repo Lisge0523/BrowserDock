@@ -26,6 +26,8 @@
 | 12-09 17:10 | #17 | 新增 path `GET /media/{key}`（`getMediaObject`，`security: []`，签名即凭证）。一期没有可用对象存储服务，`Screenshot.url` 由 M2 自己签发带 `exp`+`sig` 的地址指到这里；Week2 切 MinIO 后 url 变预签名直连，本路径保留但不再被引用 | **M3 / M4 / M5**：**不需要写任何代码**——`Screenshot.url` 的语义完全没变（5 分钟有效、过期重新观察），照旧塞进 `<img src>` 即可。**唯一要记住的一条：不要硬编码 `/media/` 这个路径**，一律用响应里的 `url` 字段；硬编码的后果是 Week2 换存储那天图全裂，而且错误只在生产才出现 |
 | 12-09 18:05 | #17（补） | **修一处契约自相矛盾**：`/media/{key}` 的 403/404 实际吐的是 `media-url-invalid` / `media-not-found`，两个码却不在 `ErrorCode` 里（`ErrorBody.code` 是 `$ref ErrorCode`，封闭枚举）——`src/types.ts` 的 `code` 因此是 24 项字面量联合，前端 `switch` 必掉 `default`。现已把这两个码追加进枚举 + README 码表。同时把 `observeSession` 非 READY 时**自造**的 `session-not-ready` 改回复用已有的 `session-state-conflict`（§4 文档本来就是这么写的） | **M4 / M5 前端**：`ErrorCode` 多 2 个字面量，重跑 `gen:types` 后 TS 会提示 `switch` 未覆盖——补上两个分支即可，行为无变化。**M3 / M6**：观察一个非 READY 会话，409 的 `code` 从 `session-not-ready` 变成 `session-state-conflict`；如果你已经按旧码写了分支，改一处即可（旧码从未进过契约，属于我方 bug） |
 
+| 12-09 21:27 | #17（补） | **`LoadProfileRequest` 收回 C2 真源**：base 那份只有 `profileRef`/`sessionId`，缺 `purpose`；C5 原本打算在自己的 overlay 里定义同名列去覆盖，但同名 schema 合并是**整份替换、不是字段合并**——这次恰好写全，下次任一方单独改字段就会静默吞掉对方的修改，而 `check.mjs` 不比对同名 schema 的字段差异，CI 全程绿。现已在 base 补 `purpose`（`enum[run,verify]`，`default:run`，不进 `required`），并在 description 里写明本 schema 唯一所有者是 C2 真源 | **M6（C5）**：把 overlay 里的 `LoadProfileRequest` **整段删掉、只引用 base**，不要再输出同名列；同时请复核 patch 里的 `ErrorCode` 是脚本从 base 动态生成还是固化字符串——若是后者，会连带抹掉本月新加的 `media-url-invalid`/`media-not-found`。**M2**：调 `POST /profiles/load` 必须带 `purpose`（verify 场景），C5 的幂等键是 `(sessionId, profileRef, purpose)` 三元组，漏传会让 verify 与 run 复用同一个 ref。**M3 不涉及** |
+
 ---
 
 ## 加一行的判断标准

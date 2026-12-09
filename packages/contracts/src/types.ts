@@ -628,12 +628,14 @@ export interface CreateProjectRequest {
 /** Profile 冲突（409）。allOf ErrorBody，额外带回版本上下文，供调用方决定「重新拉最新版本再建会话」。code 只能取三个值（已在本 schema 内用 enum 收窄）：profile-version-conflict（profileRef 的版本已不是最新）/ profile-login-required（profile 需要人工重新登录）/ profile-not-verified（登录态未通过校验）。M2 返此错误时未创建可执行会话、不占用并发额度，响应体不含 sessionId，调用方不需要调 stopSession。**本 schema 的唯一所有者是 C2 真源**；C5 契约里的同名列必须与本定义逐键一致，不得各自演化。**透传规则**：M2 把 C5 的 409 原样映射过来时，只允许改 status，type / title / detail / code / profileId / currentVersion / profileStatus 一律保留，不重新生成 type、不重写 detail。 */
 export type ProfileConflictError = ErrorBody & { code?: 'profile-version-conflict' | 'profile-not-verified' | 'profile-login-required'; profileId: string; requestedVersion?: number; currentVersion: number; profileStatus: 'UNVERIFIED' | 'VALID' | 'EXPIRED' | 'LOGGED_OUT' }
 
-/** C5 加载登录态的入参。profileRef 不透明，任何一方都不解析内容、不落库、不打日志。 */
+/** M2 调 C5 `POST /profiles/load` 的请求体。**本 schema 的唯一所有者是 C2 真源**：C5 overlay 不得再定义同名列（同名会整份覆盖，不是字段合并，反向漂移会被静默吞掉），只能引用。profileRef 不透明，任何一方都不解析内容、不落库、不打日志。 */
 export interface LoadProfileRequest {
   /** 不透明引用，形如 prf_<profileId>@v<N>，约束与 CreateSessionRequest.profileRef 一致。C5 内部解析版本并校验是否仍为最新 */
   profileRef: string
-  /** 目标会话：加载完成后该会话的浏览器携带此登录态 */
+  /** 目标会话：加载完成后该会话的浏览器携带此登录态。C5 只把它当幂等键，不校验该 session 是否已落库——M2 在收到 409 前尚未落会话，ID 是内存预生成、失败即弃 */
   sessionId: string
+  /** 加载用途，与 CreateSessionRequest.purpose 同一枚举、同一语义。run=正常执行任务，C5 只对 status=VALID 签发 ref；verify=M6 验证登录态的唯一通道，C5 对 UNVERIFIED 放行一次、ref 只用于加载页面、不进 run 记录。不传按 run 处理。**M2 原样透传，不自行改写、也不因 profileRef 为空而省略**。C5 的幂等键是 (sessionId, profileRef, purpose) 三元组，漏传 purpose 会让 verify 与 run 复用同一个 ref；默认 "run" */
+  purpose?: 'run' | 'verify'
 }
 
 export interface RecordingFrame {
