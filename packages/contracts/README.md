@@ -25,13 +25,26 @@
 
 ### 前缀分配
 
-| 前缀 | 归属 | 备注 |
+前缀决定「这个码归谁定」，**一个码只能落在自己的前缀下**。表里列出了全部在用和已预留的前缀，新增前缀要在这里加一行，别自己发明。
+
+| 前缀 | 归属 | 现有码 / 预留 |
 |---|---|---|
-| 无前缀（通用，锁死） | 组长 | 只有 4 个，见下表 |
-| `session-` `control-` `worker-` `observation-` | M2 | 会话与浏览器执行 |
-| `run-` `event-` | M3 | 任务与事件流 |
-| `profile-` `storage-` `eval-` | M6 | Profile / 产物引用 / 评测 |
-| `auth-` `project-` | M1 | JWT 与项目归属 |
+| `invalid-` | 组长（通用，锁死） | `invalid-argument` |
+| 无前缀 | 组长（通用，锁死） | 只有 2 个：`unauthenticated`、`internal` |
+| `project-` | M1 | `project-mismatch` |
+| `auth-` | M1 | `auth-email-taken`、`auth-invalid-credentials`、`auth-too-many-attempts` |
+| `session-` | M2 | `session-not-found`、`session-state-conflict`、`session-version-conflict` |
+| `observation-` | M2 | `observation-stale` |
+| `worker-` | M2 | `worker-capacity-exhausted`、`worker-unavailable` |
+| `control-` | M2 | 预留（控制权转移的专用码），暂无 |
+| `run-` | M3 | `run-not-found` |
+| `queue-` | M3 | `queue-full` |
+| `task-` | M3 | `task-not-found` |
+| `event-` | M3 | 预留（事件校验类），暂无 |
+| `artifact-` | M4 | `artifact-not-found` |
+| `recording-` | M4 | `recording-not-found` |
+| `profile-` | M6 产出；其中 409 的三个码由 **C2 真源**定义 | `profile-version-invalid`、`profile-not-found`、`profile-deleted`、`profile-version-conflict`、`profile-login-required`、`profile-not-verified` |
+| `storage-` `eval-` | M6 | 预留（产物引用 / 评测），暂无 |
 
 **已知错位（待 M1 网关上线后迁移）**：`unauthenticated` 与 `project-mismatch` 语义上属 M1，目前由 M2 的接口输出。M1 网关接入后由 M1 统一产，M2 不再自产 401/403 的这两个码。
 
