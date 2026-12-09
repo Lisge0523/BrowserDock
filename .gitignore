@@ -28,6 +28,9 @@ Thumbs.db
 # ===== 运行时数据 =====
 logs/
 *.log
+# compose 的数据卷落在 deploy/data/ 下；不带前缀的 data/ 只匹配仓库根目录，
+# 曾经因此让 deploy/data/postgres 显示为未跟踪——差点把几百 MB 数据提交上去。
+deploy/data/
 data/postgres/
 data/redis/
 data/minio/
