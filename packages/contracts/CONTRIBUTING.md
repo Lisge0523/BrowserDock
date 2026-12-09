@@ -31,7 +31,7 @@ npm run check:contracts
 
 ---
 
-## 1. 五个文件各是什么
+## 1. 六个文件各是什么
 
 | 文件 | 角色 | 能手改吗 |
 |---|---|---|
@@ -40,20 +40,24 @@ npm run check:contracts
 | `scripts/generate.mjs` | 生成器（零依赖，Node 18+） | ⚠️ 改它等于改全员类型，单独提 PR |
 | `scripts/check.mjs` | 自检脚本（零依赖） | ⚠️ 同上，且要同步改本文 |
 | `README.md` | 码表 + 规则说明。**`check.mjs` 会来读它** | ✅ 加错误码时必须改 |
+| `CHANGELOG.md` | 每次改动一行：改了什么 / 影响谁 / 对方动什么手 | ✅ 每个改契约的 PR 都要加一行 |
 
-当前规模：**27 path / 29 operation / 64 schema / 24 错误码**。
+当前规模：**跑一次 `npm run check:contracts` 就有**——它会打 `6 条契约，29 个操作，64 个 schema，24 个错误码`。
+
+> ⚠️ **不要在文档、汇报、PR 正文里手抄这几个数。** base 一动就过期。2026-12-09 一天内 base 变了两轮（`1b441f7` → `7dd185c`），对外的 `28/30/64/22`、`schema + 12`、`README 补 7 行` 全部作废，靠口头补了两轮。要写数字就写「以 `check:contracts` 输出为准」。
 
 > ⚠️ 已知缺口：`README.md` 末尾指向 `ws/v0.1.md`（WebSocket 帧协议），该文件**尚未落库**。在它落库前，screencast 相关帧格式以 M2 的实现为准，别照 README 的指针去找。
 
 ---
 
-## 2. 一次改动要走完的五步
+## 2. 一次改动要走完的六步
 
 1. **改真源**。加 path、加 schema 字段、加错误码，都在 `openapi/v0.1.json`。
 2. **跑 `npm run gen:types`**。产出 `src/types.ts`。
 3. **跑 `npm run check:contracts`**。红了就按报错改，别 `--force` 绕。
 4. **读 diff**。`git diff packages/contracts/` 只有两个文件该变：`v0.1.json` 和 `src/types.ts`。
-5. **提 PR**。标题写清模块与影响面，正文里 @ 到会被影响的人。
+5. **在 `CHANGELOG.md` 加一行**。写清「改了什么 / 影响谁 / 对方要动什么手」。这一行是给别人看的，不是给你自己看的。
+6. **提 PR**。标题写清模块与影响面，正文里 @ 到会被影响的人。
 
 ### 一个 operation 只能有一个定义方
 
@@ -235,11 +239,13 @@ npm run check:contracts
 [ ] npm run gen:types 跑过，git status 里 src/types.ts 是最新的
 [ ] npm run check:contracts 输出 OK
 [ ] git diff 只动了 v0.1.json / src/types.ts / README.md（没动 scripts/）
+[ ] CHANGELOG.md 加了一行，写清了「影响谁 / 对方动什么手」
 [ ] 新加的 path 没和别人的重复（同一 path+method 只有一份定义）
 [ ] 新增的 4xx/5xx 用了 $ref ErrorBody 或 allOf 扩展体，没有 inline
 [ ] 新增的码在 README 码表写了「什么时候出现 + 客户端该做什么」
 [ ] 新增的字段想清楚了 required / nullable（没有第三种写法）
 [ ] PR 正文写了「谁提供 / 谁消费 / 缺了会怎样」，@ 到了被影响的人
+[ ] 对外文档里没手抄计数（写「以 check 输出为准」）
 ```
 
 ---

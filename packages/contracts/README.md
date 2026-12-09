@@ -80,13 +80,14 @@
 ## 当前状态
 
 - ✅ 契约自检脚本（零依赖）：`npm run check:contracts` —— 6 条契约声明齐全，operationId 唯一，全部 4xx/5xx 使用 `application/problem+json` 且 schema 为 `$ref ErrorBody` 或其 `allOf` 扩展体（如 `ProfileConflictError`，`allOf[0]=ErrorBody` 且 ≥2 项），`ErrorCode` 与本文码表一致
-- ✅ TS 类型生成：`npm run gen:types` —— 支持 `$ref` / `enum`（生成字面量联合）/ `array` / `nullable` / `oneOf` / `allOf`，64 个 schema
+- ✅ TS 类型生成：`npm run gen:types` —— 支持 `$ref` / `enum`（生成字面量联合）/ `array` / `nullable` / `oneOf` / `allOf`
 - ✅ C2（会话生命周期 8 个操作）+ C4（证据帧 / 回放清单）已合入真源，2026-12-07
 - ✅ C3 事件模型（`RunStatus`/`RunEventType`/`RunFailReason`/`StepErrorCode`/`ActionType`/`TaskEvent`/`RunTaskResponse`）已合入真源，2026-12-08
 - ✅ C3 读取侧 11 个 path（`getRun`/`listRunEvents`/`stopRun`/`takeoverRun`/`returnRun`/`confirmRun`/`listCases`/`listTasks`/`getTask`/`listRunArtifacts`/`getRunArtifactContent`）已合入真源，2026-12-08
 - ✅ C4 录像读取侧 2 个 path（`getRecording` / `listRecordingFrames`）已合入真源，2026-12-08：**录像与 session 解耦**——会话 GC 后 30 天内仍可查，故这两个接口只返 `recording-not-found`，永不返 `session-not-found`
 - ✅ C5 Profile 对接面：**`/profiles/*` 与 `/storage-refs/*` 归 C5 契约（overlay），M2 真源不再定义**。2026-12-09 修正：PR #6 曾把 `POST /profiles/load` 放进真源，与 C5 overlay 重复，现已移除——同一 operation 两份定义会变成静默覆盖源，谁后合谁生效。M2 真源只保留两个双方共用的 schema：`LoadProfileRequest`（M2 作为调用方的请求体）与 `ProfileConflictError`（M2 的 409 响应体，**唯一所有者是 C2 真源**）
-- 📊 合计：**27 path / 29 operation / 64 schema / 24 错误码**（main@1b441f7 合入 PR #6 后再改，2026-12-09 实算）。C5 契约合入后预期 **34 / 38 / 74 / 29**（C5 带来 7 path / 9 op / 10 新增 schema / 5 个新码，其余与真源重叠）
+- 📊 规模：**以 `npm run check:contracts` 的输出为准**（当前 `6 条契约，29 个操作，64 个 schema，24 个错误码`，锚点 `main@cddb721`）。**不要在文档里手抄这几个数**——2026-12-09 一天内 base 变了两轮，手抄的 `28/30/64/22`、`schema = base + 12` 全部作废。
+- 📋 变更记录：`CHANGELOG.md`——每次改契约加一行「改了什么 / 影响谁 / 对方动什么手」。别人 pull 之前看这个就知道自己那份 patch 还成不成立。
 - ✅ 与 M3 的对接结论已落库：`observationId` / `ref`（下标语义）/ `staleRef` / `wait` / `InputEvent`（WS 上行）/ `ErrorCode`
 - ⚠️ Java DTO 生成：骨架阶段未接入，Week 1 由 M2/M3 认领人补 `openapi-generator-maven-plugin`
 - ⚠️ WebSocket 帧协议（C2 的 screencast 部分）无法用 OpenAPI 表达，真源另立 `ws/v0.1.md`，本文件只留指针
