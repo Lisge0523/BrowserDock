@@ -62,6 +62,9 @@ services:
     build:
       context: ..
       dockerfile: apps/server/Dockerfile
+      # 同 browser-worker：宿主 Maven 仓库当种子，避免容器内慢速下载依赖。见 deploy/.env 的 M2_REPO。
+      additional_contexts:
+        m2repo: ${M2_REPO:-../deploy/.m2}
     ports:
       - '${SERVER_HOST_PORT:-8080}:8080'
     environment:
@@ -72,6 +75,9 @@ services:
       # 容器内走服务名，不受宿主机端口覆盖影响
       REDIS_HOST: redis
       REDIS_PORT: 6379
+      # 容器内必须显式指到 worker 服务名。application.yml 的默认值是 localhost:8081，
+      # 在容器里那个 localhost 是 server 自己，会话会一路报 worker-unavailable（2026-12-09 实测）。
+      WORKER_BASE_URL: http://browser-worker:8081
       # 下面四个只有切到 MinIO 实现时才读，一期用本地文件 ObjectStore 时是死配置，
       # 留着是为了 `--profile minio` 一开就能用，不必再回来改这个文件。
       MINIO_ENDPOINT: http://minio:9000
@@ -100,6 +106,12 @@ services:
     build:
       context: ..
       dockerfile: apps/browser-worker/Dockerfile
+      # 把宿主机的 ~/.m2/repository 作为额外构建上下文传进去（maven 阶段当种子用）。
+      # 起因：driver-bundle 是 165MB 单文件，容器内直连 Maven Central 会在 13MB 断流。
+      # 路径写在 deploy/.env 的 M2_REPO（Windows 形如 C:/Users/<你>/.m2/repository）；
+      # 不写就落到空的 deploy/.m2，退化成联网下载——能跑通，只是慢，不会盖死构建。
+      additional_contexts:
+        m2repo: ${M2_REPO:-../deploy/.m2}
     ports:
       - '${WORKER_HOST_PORT:-8081}:8081'
     environment:

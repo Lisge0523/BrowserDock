@@ -35,7 +35,8 @@ docker -v        # 可选；起基础设施或 Worker 时才需要，且 Docker 
 > ./mvnw -pl apps/browser-worker exec:java \
 >   -Dexec.mainClass=com.microsoft.playwright.CLI -Dexec.args="install chromium"
 > ```
-> 用 Docker 起 Worker 时镜像已内置浏览器，不需要手动装。
+> 用 Docker 起 Worker 时镜像已内置浏览器，不需要手动装。首次构建镜像前，建议在
+> `deploy/.env` 写一行 `M2_REPO=<本机 ~/.m2/repository 绝对路径>`（原因见文末「已知边界」）。
 
 ### 模型 Key 怎么申请（要跑真实任务时才需要）
 
@@ -97,5 +98,7 @@ java -jar apps/server/target/server-0.1.0-SNAPSHOT.jar
 - **Worker 会话是内存 Map**：进程重启即丢失，控制权锁未实现；M2 认领人需用 Redis 改造。
 - **WebSocket 帧协议未纳入 OpenAPI**：screencast 的帧格式需在 Worker 实现时补 schema。
 - **前端页面都是占位**：路由与 meta.module 已固定，认领后只替换 component，别改路径。
-- **Docker 镜像构建未在本机实测**：本机 Docker 守护进程未启动，仅完成 `docker compose config` 语法校验；2026-12-02 已修正两个 Dockerfile 的构建上下文（原 `COPY ../../pom.xml` 会越界失败）并给 Worker 镜像补上 Chromium，首次在有 Docker 的机器上跑 `npm run dev:infra` 时请留意构建日志。
+- **Docker 镜像已实测可构建**（2026-12-09）：`deploy-server`（540MB）与 `deploy-browser-worker`（2.05GB）都能在本机构建；worker 镜像内 Chromium 实跑通过（headless 渲染正常、依赖无缺失、应用 2.2s 起在 8081）。
+  构建 worker 前**建议**在 `deploy/.env` 写 `M2_REPO=<本机 ~/.m2/repository 绝对路径>`：`driver-bundle` 是 165MB 单文件，容器内直连 Maven Central 会在 13MB 处断流；配了就走宿主缓存，实测 maven 阶段 0 下载。不配也能构建，只是要联网硬拉。
+  另：`eclipse-temurin:17-jre` 是浮动 tag，2026-12-09 已指向 Ubuntu 25.10，`libasound2` 改名 `libasound2t64`；Dockerfile 里改成了「固定名先装、改过名的逐个试」，发行版换代不用再动它。
 - **docker-compose 密码是开发默认值**：部署到公网前必须换掉。
