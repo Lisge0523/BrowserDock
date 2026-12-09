@@ -44,11 +44,11 @@
             }
           },
           "403": {
-            "description": "签名不匹配或地址已过期",
+            "description": "签名不匹配、缺少 exp/sig、或地址已过期。code = media-url-invalid",
             "content": { "application/problem+json": { "schema": { "$ref": "#/components/schemas/ErrorBody" } } }
           },
           "404": {
-            "description": "对象不存在或已过 24h 生命周期被清理",
+            "description": "对象不存在或已过 24h 生命周期被清理。code = media-not-found",
             "content": { "application/problem+json": { "schema": { "$ref": "#/components/schemas/ErrorBody" } } }
           }
         }
@@ -1736,7 +1736,7 @@
       "ErrorCode": {
         "type": "string",
         "description": "全组错误码，封闭枚举。规则见 packages/contracts/README.md「错误码规则」：只追加、不删除、不改名；kebab-case 且带域前缀；调用方按 code 分支，不要按 HTTP 状态猜。各模块在自己的前缀下追加。",
-        "enum": ["invalid-argument", "unauthenticated", "project-mismatch", "session-not-found", "session-state-conflict", "session-version-conflict", "observation-stale", "worker-capacity-exhausted", "worker-unavailable", "queue-full", "internal", "auth-email-taken", "auth-invalid-credentials", "auth-too-many-attempts", "profile-version-invalid", "profile-not-found", "profile-deleted", "run-not-found", "task-not-found", "artifact-not-found", "profile-version-conflict", "profile-login-required", "profile-not-verified", "recording-not-found"]
+        "enum": ["invalid-argument", "unauthenticated", "project-mismatch", "session-not-found", "session-state-conflict", "session-version-conflict", "observation-stale", "worker-capacity-exhausted", "worker-unavailable", "queue-full", "media-url-invalid", "media-not-found", "internal", "auth-email-taken", "auth-invalid-credentials", "auth-too-many-attempts", "profile-version-invalid", "profile-not-found", "profile-deleted", "run-not-found", "task-not-found", "artifact-not-found", "profile-version-conflict", "profile-login-required", "profile-not-verified", "recording-not-found"]
       },
       "Viewport": {
         "type": "object",

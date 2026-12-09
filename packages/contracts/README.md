@@ -36,6 +36,7 @@
 | `session-` | M2 | `session-not-found`、`session-state-conflict`、`session-version-conflict` |
 | `observation-` | M2 | `observation-stale` |
 | `worker-` | M2 | `worker-capacity-exhausted`、`worker-unavailable` |
+| `media-` | M2 | `media-url-invalid`、`media-not-found` |
 | `control-` | M2 | 预留（控制权转移的专用码），暂无 |
 | `run-` | M3 | `run-not-found` |
 | `queue-` | M3 | `queue-full` |
@@ -71,6 +72,8 @@
 | `profile-deleted` | 410 | `profileRef` 指向的 Profile 已删除（墓碑，`profileId` 永不复用）。已 pin 的 in-flight 会话不受影响，只阻止新建 | 回 `/profiles` 重选；不要重建同 id 的 Profile |
 | `worker-capacity-exhausted` | 429 | 项目并发会话数已达上限 | 退避重试（指数退避，≥30s）；UI 提示"排队中"，不要当成故障 |
 | `worker-unavailable` | 503 | 无可用 worker / 容器池为空 / 调度失败 | 退避重试 3 次；仍失败则告知用户稍后再试 |
+| `media-url-invalid` | 403 | 对象地址的 `sig` 不匹配、`exp` 已过、或两者没带齐。**不是给人手敲的地址**，只该用 `Screenshot.url` 原样去 GET | 重新调 `GET /observation` 取一份新地址；**不要**自己拼 `exp`/`sig`，也不必重试同一个地址 |
+| `media-not-found` | 404 | 地址签名有效，但对象不在（超过 24h 已被清理，或会话已重建） | 重新观察该会话；如果会话本身也没了，回列表重建 |
 | `queue-full` | 429 | M3 自己的任务队列已满（还没轮到建会话；与 M2 的 `worker-capacity-exhausted` 不是一回事——后者是并发 4 已占满） | 退避重试（≥10s）；UI 提示「排队中，稍后自动开始」，不要重提任务 |
 | `internal` | 500 | 未预期异常 | 不重试，上报 `instance` 给后端排查 |
 | `auth-email-taken` | 409 | 注册时邮箱已被占用（已注册用户又点了一次注册） | 改邮箱重试，或引导去登录页；不自动重试 |

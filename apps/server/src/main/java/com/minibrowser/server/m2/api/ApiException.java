@@ -68,6 +68,8 @@ public class ApiException extends RuntimeException {
             case "session-version-conflict" -> "控制权版本已变化";
             case "worker-capacity-exhausted" -> "没有可用的浏览器容量";
             case "worker-unavailable" -> "浏览器 worker 不可用";
+            case "media-url-invalid" -> "对象地址无效或已过期";
+            case "media-not-found" -> "对象不存在或已被清理";
             case "internal" -> "服务内部错误";
             default -> code;
         };

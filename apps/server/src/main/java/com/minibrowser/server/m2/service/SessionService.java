@@ -169,7 +169,9 @@ public class SessionService {
         if (!"READY".equals(e.getStatus())) {
             // 409 而不是 400：请求本身没毛病，是当前状态不允许。调用方该做的是
             // "别急，等会儿再来 / 去把会话停掉重开"，不是一个字段一个字段地改请求。
-            throw new ApiException(409, "session-not-ready",
+            // 用 session-state-conflict 而不是自造 session-not-ready：ErrorCode 是封闭枚举，
+            // 现编的码在 types.ts 里落不成字面量，前端 switch 只会掉进 default。
+            throw new ApiException(409, "session-state-conflict",
                     "会话当前状态是 " + e.getStatus() + "，只有 READY 才能观察");
         }
 
