@@ -43,9 +43,13 @@
 | `unauthenticated` | 401 | JWT 缺失 / 过期 / 签名错误 / 主体不可解析 | 刷新 token 或跳登录，重试一次；仍失败则放弃 |
 | `project-mismatch` | 403 | `X-Project-Id` 与 token 主体不一致，或访问了不属于本项目的资源 | 放弃，不打重试；记安全日志 |
 | `session-not-found` | 404 | sessionId 不存在，或已被 GC 回收 | 重新建会话，不要拿旧 id 重试 |
+| `run-not-found` | 404 | runId 在本项目内不存在，或已过保留期被清理。**不用 `session-not-found` 代替**——run 是 C3 的实体，与会话不是一回事 | 回任务列表重新进入；不要拿旧 runId 重试 |
+| `task-not-found` | 404 | taskId 在本项目内不存在，或已过保留期被清理 | 回任务列表刷新；不要用旧 taskId 重试 |
+| `artifact-not-found` | 404 | 该 seq 在**该 run 内**没有产物（run 本身存在） | 显示占位图并跳过该帧；**不要**当成 run 消失而退出回放 |
 | `session-state-conflict` | 409 | 当前状态不允许该动作（如对 STOPPED 会话 act） | 重新拉 `GET /sessions/{id}` 再用新状态决定 |
 | `session-version-conflict` | 409 | 控制权 CAS 的 `expectedVersion` 与实际不符 | 重新拉状态，让用户或调度器重新决定；**禁止**盲目用新版本重放动作 |
 | `observation-stale` | 409 | 上报的 observation 基于已过期的快照（`staleRef`） | 重新拉一次 `GET /observation` 再上报，重试上限 2 次 |
+| `profile-version-invalid` | 400 | `profileVersion` 指向的 Profile 版本不存在（版本号本身合法、成对参数也齐，只是该版本查不到）。**与 `invalid-argument` 分开**：成对校验缺失属参数结构错，改参数重提即可；版本不存在要用户重新选 Profile，客户端动作不同 | 提示「该版本不存在，请重新选择 Profile」并重开选择器；**不要**当作参数错误自动重试 |
 | `worker-capacity-exhausted` | 429 | 项目并发会话数已达上限 | 退避重试（指数退避，≥30s）；UI 提示"排队中"，不要当成故障 |
 | `worker-unavailable` | 503 | 无可用 worker / 容器池为空 / 调度失败 | 退避重试 3 次；仍失败则告知用户稍后再试 |
 | `queue-full` | 429 | M3 自己的任务队列已满（还没轮到建会话；与 M2 的 `worker-capacity-exhausted` 不是一回事——后者是并发 4 已占满） | 退避重试（≥10s）；UI 提示「排队中，稍后自动开始」，不要重提任务 |
@@ -57,7 +61,7 @@
 ## 当前状态
 
 - ✅ 契约自检脚本（零依赖）：`npm run check:contracts` —— 6 条契约声明齐全，operationId 唯一，全部 4xx/5xx 使用 `application/problem+json` 且 schema 为 `$ref ErrorBody` 或其 `allOf` 扩展体（如 `ProfileConflictError`，`allOf[0]=ErrorBody` 且 ≥2 项），`ErrorCode` 与本文码表一致
-- ✅ TS 类型生成：`npm run gen:types` —— 支持 `$ref` / `enum`（生成字面量联合）/ `array` / `nullable` / `oneOf` / `allOf`，53 个 schema
+- ✅ TS 类型生成：`npm run gen:types` —— 支持 `$ref` / `enum`（生成字面量联合）/ `array` / `nullable` / `oneOf` / `allOf`，60 个 schema
 - ✅ C2（会话生命周期 8 个操作）+ C4（证据帧 / 回放清单）已合入真源，2026-12-07
 - ✅ C3 事件模型（`RunStatus`/`RunEventType`/`RunFailReason`/`StepErrorCode`/`ActionType`/`TaskEvent`/`RunTaskResponse`）已合入真源，2026-12-08
 - ✅ C3 读取侧 11 个 path（`getRun`/`listRunEvents`/`stopRun`/`takeoverRun`/`returnRun`/`confirmRun`/`listCases`/`listTasks`/`getTask`/`listRunArtifacts`/`getRunArtifactContent`）已合入真源，2026-12-08：**22 path / 23 operation / 53 schema**
