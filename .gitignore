@@ -34,6 +34,10 @@ deploy/data/
 data/postgres/
 data/redis/
 data/minio/
+# 一期对象存储落盘位置（minio 拉不下来时的本地实现）。这些是运行时截图，
+# 24h 就该没的东西，绝不能进仓库；路径跟着 app.m2.objectstore.root 走。
+data/objects/
+apps/server/data/
 recordings/
 screenshots/
 

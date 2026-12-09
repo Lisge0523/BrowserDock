@@ -49,3 +49,19 @@ app:
     worker-stop-timeout-ms: ${WORKER_STOP_TIMEOUT_MS:5000}
     # 一期硬上限：一个 worker 跑 4 个 720p 大约吃 1.5GB，够验收用
     max-sessions: ${M2_MAX_SESSIONS:4}
+    # 一次观察最多交回多少节点。超了截断并置 truncated=true——截断只发生在体积保护，
+    # 绝不改变顺序，ref 永远等于它在 nodes 数组里的下标。
+    observation-max-nodes: ${M2_OBSERVATION_MAX_NODES:300}
+    # 截图 JPEG 质量。70 对应一张 720p 页面约 50~70KB，肉眼够看清文字。
+    screenshot-quality: ${M2_SCREENSHOT_QUALITY:70}
+    # 对象存储。一期没有可用的 MinIO（镜像源全拒），所以先落到本地磁盘。
+    # 切回 MinIO 时只换 ObjectStore 的实现类，这个配置段整体换掉即可，契约不用动。
+    objectstore:
+      root: ${OBJECT_STORE_ROOT:./data/objects}
+      # 必须带 /api：契约 servers 就是 http://localhost:8080/api，Screenshot.url 是给
+      # 客户端直接用的绝对地址，少一段就是 404。容器里要写成宿主机能访问到的地址。
+      public-base-url: ${OBJECT_STORE_PUBLIC_BASE:http://localhost:8080/api}
+      url-ttl-seconds: ${OBJECT_STORE_URL_TTL:300}
+      # 给对象地址签名的密钥。**刻意不复用 JWT_SECRET**：一个是会话凭证、一个是静态资源地址，
+      # 泄露其一不该连带另一个；而且对象地址会出现在浏览器 <img src> 和日志里，暴露面更大。
+      secret: ${OBJECT_STORE_SECRET:dev-only-not-for-production}

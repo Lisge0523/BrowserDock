@@ -1,0 +1,62 @@
+package com.minibrowser.server.m2.api;
+
+import com.minibrowser.server.m2.storage.ObjectStore;
+import org.springframework.http.MediaType;
+import org.springframework.http.ResponseEntity;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
+import org.springframework.web.bind.annotation.RestController;
+
+/**
+ * 本地对象存储的读取口子。**只在用本地实现时有人访问**：切到 MinIO 后
+ * {@code Screenshot.url} 变成桶的预签名直连，这个路径就没人调了（留着不碍事）。
+ *
+ * <p>**为什么这个接口不需要 X-Project-Id**：预签名 URL 的本质就是"地址本身即凭证"，
+ * 拿到地址的人不需要再证明自己是谁——MinIO 的预签名也是这样，浏览器 {@code <img src>}
+ * 直接就能加载。要是这里再要求一个请求头，前端就得为每张图拼一次 fetch + blob，
+ * 而契约里明明写的是一句 {@code url}。
+ *
+ * <p>**没有签名就没有授权，且不可续**：签名里绑定了 key 和过期时刻，改 key、改时间都会 403。
+ * 过期了怎么办？契约已经写好了——重新观察，或调 {@code /snapshots}，拿一条新地址。
+ */
+@RestController
+@RequestMapping("/api/media")
+public class MediaController {
+
+    private final ObjectStore store;
+
+    public MediaController(ObjectStore store) {
+        this.store = store;
+    }
+
+    /**
+     * key 是**单段**的（如 {@code obs-s-1-<uuid>.jpg}），所以这里用普通 {@code @PathVariable} 就够。
+     * 对象存储的 key 特意不含 {@code /}，就是为了让这个路径在契约里能写成规规矩矩的
+     * {@code /media/{key}}，而不是一个含糊的"后面整段都算 key"——后者各家的客户端生成器
+     * 支持程度不一样，M3 用错了只会看到 404，还以为是文件丢了。
+     */
+    @GetMapping("/{key}")
+    public ResponseEntity<byte[]> get(@PathVariable String key,
+                                      @RequestParam long exp,
+                                      @RequestParam String sig) {
+        if (!store.verify(key, exp, sig)) {
+            // 403 而不是 401：这不是"你没登录"，是"这个地址无效或已过期"。
+            // 客户端看到 401 会去刷新 token 重试，而这里重试多少次都一样，必须重新观察。
+            throw new ApiException(403, "media-url-invalid",
+                    "对象地址无效或已过期。重新观察会话即可拿到新地址");
+        }
+        byte[] body = store.read(key);
+        if (body == null) {
+            throw new ApiException(404, "media-not-found", "对象不存在或已被清理");
+        }
+        return ResponseEntity.ok()
+                .contentType(MediaType.parseMediaType(store.contentType(key)))
+                // private：这是会话截图，不许任何中间缓存留存。
+                // no-transform：别让代理"顺手"转码或压缩，字节必须原样。
+                .header("Cache-Control", "private, max-age=" + store.urlTtlSeconds() + ", no-transform")
+                .header("Content-Disposition", "inline")
+                .body(body);
+    }
+}

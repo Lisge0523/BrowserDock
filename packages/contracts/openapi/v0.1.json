@@ -23,6 +23,37 @@
         "responses": { "200": { "description": "OK" } }
       }
     },
+    "/media/{key}": {
+      "get": {
+        "tags": ["C2 会话"],
+        "operationId": "getMediaObject",
+        "summary": "C2 读取对象（签名即凭证，一期本地存储）",
+        "description": "Screenshot.url 指向的就是这里。**这个地址本身就是凭证**：exp 与 sig 由服务端签发，绑定 key 与过期时刻，所以调它不需要 X-Project-Id，也不需要 JWT——浏览器 <img src> 能直接加载。改 key 或过期都返回 403，且不可续期，只能重新观察或调 /snapshots 换一条新地址。\n\n一期没有对象存储服务（MinIO 镜像源不可用），url 由 M2 自己签发；Week2 切到 MinIO 后 url 变成桶的预签名直连，**本路径保留但不再被任何响应引用**。调用方不要硬编码这个路径，一律用响应里的 url 字段。",
+        "security": [],
+        "parameters": [
+          { "name": "key", "in": "path", "required": true, "schema": { "type": "string" }, "description": "对象 key，单段，不含斜杠（如 obs-<sessionId>-<uuid>.jpg）。由服务端生成，调用方从 Screenshot.key 取，不要自己拼" },
+          { "name": "exp", "in": "query", "required": true, "schema": { "type": "integer", "format": "int64" }, "description": "过期时刻，Unix 秒。由签名覆盖，改了必然验签失败" },
+          { "name": "sig", "in": "query", "required": true, "schema": { "type": "string" }, "description": "HMAC-SHA256 十六进制签名" }
+        ],
+        "responses": {
+          "200": {
+            "description": "对象字节",
+            "content": {
+              "image/jpeg": { "schema": { "type": "string", "format": "binary" } },
+              "application/octet-stream": { "schema": { "type": "string", "format": "binary" } }
+            }
+          },
+          "403": {
+            "description": "签名不匹配或地址已过期",
+            "content": { "application/problem+json": { "schema": { "$ref": "#/components/schemas/ErrorBody" } } }
+          },
+          "404": {
+            "description": "对象不存在或已过 24h 生命周期被清理",
+            "content": { "application/problem+json": { "schema": { "$ref": "#/components/schemas/ErrorBody" } } }
+          }
+        }
+      }
+    },
     "/sessions": {
       "post": {
         "tags": ["C2 会话"],

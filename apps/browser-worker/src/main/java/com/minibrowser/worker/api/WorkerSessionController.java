@@ -1,6 +1,7 @@
 package com.minibrowser.worker.api;
 
 import com.minibrowser.worker.service.BrowserSessionService;
+import com.minibrowser.worker.service.PageProbe;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
@@ -88,6 +89,30 @@ public class WorkerSessionController {
         } catch (BrowserSessionService.SessionNotFound e) {
             return ResponseEntity.notFound().build();
         } catch (IllegalStateException e) {
+            return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE).build();
+        }
+    }
+
+    /**
+     * 一次观察：节点表 + 截图，同一帧。
+     *
+     * <p>和 {@code /screenshot} 的区别：那个只给图，给"我就要看一眼"的场景；
+     * 这个给 server 的 C2 observation 用，图是附件、节点表才是主体。
+     * 两个都留着是有意的——只截图的路径更短（无 evaluate 开销），
+     * 用在后续 snapshot/录像关键帧上。
+     */
+    @GetMapping("/{sessionId}/observation")
+    public ResponseEntity<WorkerObservation> observation(
+            @PathVariable String sessionId,
+            @RequestParam(defaultValue = "70") int quality) {
+        try {
+            return ResponseEntity.ok(WorkerObservation.from(
+                    sessions.observe(sessionId, quality, PageProbe.MAX_NODES)));
+        } catch (BrowserSessionService.SessionNotFound e) {
+            return ResponseEntity.notFound().build();
+        } catch (IllegalStateException e) {
+            // 500 与 503 的分界：页面读不到（导航中、脚本崩）是 503，可重试；
+            // worker 代码 bug 是 500。这里只有前者会走到，所以统一 503。
             return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE).build();
         }
     }

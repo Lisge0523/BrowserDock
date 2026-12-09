@@ -6,7 +6,7 @@
 
 **计数以 `npm run check:contracts` 的输出为准，不要在文档里手抄。**
 
-当前：`6 条契约，29 个操作，64 个 schema，24 个错误码`
+当前：`6 条契约，30 个操作，64 个 schema，24 个错误码`
 
 ---
 
@@ -23,6 +23,7 @@
 | 12-09 15:47 | #13 | **纯 description，无结构调整**：`idleTimeoutSeconds` 写清「什么算活跃」——只有 act / WS input / control / snapshot 续期，GET 类一律不续期；`lastActiveAt` 写明它是唯一计时锚点且不能用 `lastFrameAt` 代替；`observeSession` 标注不续期 | **M6 / M4**：轮询 `observation` 或 `getSession` **不能保活**，想留住会话必须发 act 或 input；顺带写明它与「WS 断开 30s 交还控制权」是两套独立计时器，别混为一谈；**代码无需改**——`src/types.ts` 无 diff |
 | 12-09 16:05 | #14 | **新增 `ws/v0.1.md`（250 行，WebSocket 帧协议真源）**：13 字节头 + JPEG 的二进制帧、6 种下行 / 3 种上行文本帧、背压四条、`44xx` close code 映射、重连语义、什么算活跃。OpenAPI 不动，`src/types.ts` 无 diff | **M5 / M4（前端）**：① 断开后**必须重新换 ticket** 才能重连，旧票已随上次握手作废；② `4401`＝换票重连、`4404`＝会话没了别重连，两个不能混；③ **WS 连着不保活**，`ack`/`pong` 都不续期空闲计时；④ `ack` 要在**渲染完成后**回，收到就回会让背压失效；**M3**：`input` 字段仍以 OpenAPI `InputEvent` 为准，别照 WS 文档抄，那份不重复定义 |
 | 12-09 15:57 | #15 | 新增可选字段 `correlationId`（`CreateSessionRequest` 写入，`SessionResponse` / `SessionListItem` 回显，`maxLength: 64`）；DDL 加 `correlation_id VARCHAR(64)` + `idx_bs_correlation`，`browser_session` 由 30 列变 31 列。顺带把 #13 的 `description` 重新生成进 `src/types.ts`——**上次漏跑了 `gen:types`，注释是旧的**（`description` 确实会进 `types.ts`，只是不进类型结构） | **M3**：`createSession` 时把 `runId` 传进来，M4/M6 才能反查「这个会话是哪个任务跑的」；不传也完全正常。**M2 不保证唯一**，别指望拿它做幂等键；**M5 / M4**：`SessionListItem.correlationId` 可以直接用来把会话挂回任务。**建表脚本变了一列，谁的本地库是持久化的要重建或手工 `ALTER TABLE ADD COLUMN correlation_id VARCHAR(64)`** |
+| 12-09 17:10 | #17 | 新增 path `GET /media/{key}`（`getMediaObject`，`security: []`，签名即凭证）。一期没有可用对象存储服务，`Screenshot.url` 由 M2 自己签发带 `exp`+`sig` 的地址指到这里；Week2 切 MinIO 后 url 变预签名直连，本路径保留但不再被引用 | **M3 / M4 / M5**：**不需要写任何代码**——`Screenshot.url` 的语义完全没变（5 分钟有效、过期重新观察），照旧塞进 `<img src>` 即可。**唯一要记住的一条：不要硬编码 `/media/` 这个路径**，一律用响应里的 `url` 字段；硬编码的后果是 Week2 换存储那天图全裂，而且错误只在生产才出现 |
 
 ---
 
