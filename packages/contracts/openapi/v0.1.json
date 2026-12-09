@@ -236,7 +236,7 @@
         "tags": ["C2 会话"],
         "operationId": "observeSession",
         "summary": "C2 取一次观察（截图 + 可交互节点原始列表）",
-        "description": "M2 不排序、不编号、不裁剪业务语义，只把页面上真实存在的东西交出去； 截断只发生在体积保护，用 truncated 标明。调用方必须是当前控制方。",
+        "description": "M2 不排序、不编号、不裁剪业务语义，只把页面上真实存在的东西交出去； 截断只发生在体积保护，用 truncated 标明。调用方必须是当前控制方。本接口**不续期**空闲计时：轮询 observation 不等于会话活跃，别靠它保活。",
         "parameters": [{ "$ref": "#/components/parameters/SessionIdPath" }, { "$ref": "#/components/parameters/ProjectId" }],
         "responses": {
           "200": {
@@ -1734,7 +1734,7 @@
             "minimum": 60,
             "maximum": 3600,
             "default": 600,
-            "description": "空闲回收阈值（秒）；到期由服务端自动转 STOPPING"
+            "description": "空闲回收阈值（秒）。**只统计控制方动作**：POST /act、WS input 帧、POST /control、POST /snapshots 会刷新 lastActiveAt 并重新计时；GET /sessions、GET /observation、GET /recording 属于观察，一律不续期——否则前端挂一个轮询，会话就永远回收不掉。到期时服务端直接转 STOPPING，此后不再计时；客户端再调任何 /sessions/{id} 接口一律 404 session-not-found，需重新 createSession。注意本阈值只衡量「有没有人在操作浏览器」，与「WS 断开 30s 后把控制权交还 AGENT」（仅在 holder=HUMAN 时触发，记 timeout_auto_release，见 ws/v0.1.md F-03）是两套独立计时器：后者只换控制方，会话还活着。"
           }
         }
       },
@@ -1844,8 +1844,8 @@
           "readyAt": { "type": "integer", "format": "int64" },
           "stoppedAt": { "type": "integer", "format": "int64" },
           "lastFrameAt": { "type": "integer", "format": "int64" },
-          "lastActiveAt": { "type": "integer", "format": "int64", "description": "最后一次 act/input 时间，空闲回收据此计时" },
-          "idleTimeoutSeconds": { "type": "integer", "description": "该会话的空闲回收阈值，默认 600" }
+          "lastActiveAt": { "type": "integer", "format": "int64", "description": "空闲回收的计时锚点，UTC 毫秒：最后一次 act / WS input / control 转让 / snapshot 的时间。只读接口不更新它。**不能用 lastFrameAt 代替**：开了录像或页面自己在轮播时帧一直在动，但那不代表有人在操作" },
+          "idleTimeoutSeconds": { "type": "integer", "description": "该会话的空闲回收阈值，默认 600；与 CreateSessionRequest 同名字段同义，什么算活跃见那里的说明" }
         }
       },
       "SessionListItem": {
