@@ -90,7 +90,7 @@
 - 📋 变更记录：`CHANGELOG.md`——每次改契约加一行「改了什么 / 影响谁 / 对方动什么手」。别人 pull 之前看这个就知道自己那份 patch 还成不成立。
 - ✅ 与 M3 的对接结论已落库：`observationId` / `ref`（下标语义）/ `staleRef` / `wait` / `InputEvent`（WS 上行）/ `ErrorCode`
 - ⚠️ Java DTO 生成：骨架阶段未接入，Week 1 由 M2/M3 认领人补 `openapi-generator-maven-plugin`
-- ⚠️ WebSocket 帧协议（C2 的 screencast 部分）无法用 OpenAPI 表达，真源另立 `ws/v0.1.md`，本文件只留指针
+- ✅ WebSocket 帧协议（C2 的 screencast 部分）无法用 OpenAPI 表达，真源另立 [`ws/v0.1.md`](ws/v0.1.md)，本文件只留指针。2026-12-09 已落库：13 字节头 + JPEG 的二进制帧、6 种下行文本帧、背压四条、`44xx` close code 映射、以及「WS 连着不等于会话活着」
 
 ## 生成器边界（别指望它做更多）
 
