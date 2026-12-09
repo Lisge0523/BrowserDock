@@ -2889,9 +2889,9 @@
                 "enum": ["profile-version-conflict", "profile-not-verified", "profile-login-required"],
                 "description": "与 ErrorBody.code 取交集，把 409 的可用码收窄成这三个。写在这里是为了让生成类型直接是字面量联合，调用方 switch 能穷尽"
               },
-              "profileId": { "type": "string", "description": "冲突的 profile 标识" },
-              "requestedVersion": { "type": "integer", "description": "调用方请求的版本（从 profileRef@v<N> 解析而来）。**只在 code=profile-version-conflict 时出现**，其余两个 code 不带，故不进 required；调用方不得假设它一定存在" },
-              "currentVersion": { "type": "integer", "description": "当前最新版本。调用方据此重试；缺失会导致多一次 GET /profiles/{id} 往返，故必填" },
+              "profileId": { "type": "string", "maxLength": 64, "description": "冲突的 profile 标识。maxLength 与 RunTaskRequest.profileId 同一约束" },
+              "requestedVersion": { "type": "integer", "format": "int64", "description": "调用方请求的版本（从 profileRef@v<N> 解析而来）。**只在 code=profile-version-conflict 时出现**，其余两个 code 不带，故不进 required；调用方不得假设它一定存在" },
+              "currentVersion": { "type": "integer", "format": "int64", "description": "当前最新版本。调用方据此重试；缺失会导致多一次 GET /profiles/{id} 往返，故必填" },
               "profileStatus": {
                 "type": "string",
                 "enum": ["UNVERIFIED", "VALID", "EXPIRED", "LOGGED_OUT"],
