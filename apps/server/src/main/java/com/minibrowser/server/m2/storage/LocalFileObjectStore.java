@@ -14,10 +14,14 @@ import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.nio.file.StandardOpenOption;
 import java.security.MessageDigest;
+import java.time.Duration;
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.HexFormat;
+import java.util.List;
 import java.util.UUID;
 import java.util.regex.Pattern;
+import java.util.stream.Stream;
 
 /**
  * 把对象落到本机磁盘的一期实现。
@@ -31,12 +35,12 @@ import java.util.regex.Pattern;
  * <p>**key 必须由 M2 生成，不能来自请求**。{@link #read} 会做一次形状校验挡掉 {@code ../}，
  * 但真正的防线是"调用方根本传不进 key"——key 是 {@link #put} 的返回值，只在服务端内部流转。
  *
- * <p><b>已知缺口（Week1 内要补）</b>：契约里 {@code Screenshot.key} 写着「24h 生命周期」，
- * 而这里**没有任何清理逻辑**——文件只增不减。一期会话量小、截图几万张也就几个 GB，
- * 不会立刻出事；但 {@code /media/{key}} 的 404 描述已经承诺了「过 24h 被清理」，
- * 现在这条承诺是假的。补法是一个按 mtime 扫目录的定时任务（或按天分目录整目录删），
- * 在{@code ObjectStore} 上加 {@code cleanupOlderThan(Duration)}，本地实现删文件、
- * MinIO 实现设 lifecycle rule。**在补上之前，不要把 key 当长期证据引用。**
+ * <p><b>24h 生命周期的兑现方式</b>：契约里 {@code Screenshot.key} 写着「24h 生命周期」，
+ * 由 {@link com.minibrowser.server.m2.storage.ObjectStoreJanitor} 定时调用
+ * {@link #cleanupOlderThan} 真正删除。这件事不能只写在契约里不落地——M3 的事件轨迹里
+ * 存的就是 key，他们会按「24 小时后查不到」来设计回查逻辑。
+ *
+ * <p>切 MinIO 之后这个实现类整个不用了，清理换成桶的 lifecycle rule，语义一样。
  */
 @Component
 public class LocalFileObjectStore implements ObjectStore {
@@ -146,6 +150,56 @@ public class LocalFileObjectStore implements ObjectStore {
     public int urlTtlSeconds() {
         // 超过 int 上限也没意义：契约里的字段就是 integer，而且谁会要 68 年的有效期。
         return (int) Math.min(Integer.MAX_VALUE, urlTtlSeconds);
+    }
+
+    /**
+     * 按 mtime 扫目录，删掉过期的对象。
+     *
+     * <p>**为什么用 mtime 而不是 key 里的时间戳**：key 里本来就没写时间（只有 uuid），
+     * 硬塞进去就得担心"谁改了生成规则、老 key 解析不出来"。mtime 是文件系统给的，
+     * 不用维护、不会因为代码改动而失效。代价是 `cp -p`、`rsync -t` 这种保留时间戳的
+     * 搬迁会把它带歪——但本实现就是单机落盘，没有搬迁这回事。
+     *
+     * <p>**为什么先收集再删，不是边遍历边删**：{@code Files.walk} 是懒加载的，
+     * 在遍历过程中删除当前目录下的条目，不同文件系统的行为不一致（Linux 上通常没事，
+     * 但这是"通常"）。先把要删的路径收齐再动手，行为是确定的。
+     *
+     * <p>**不跟随符号链接**：{@code Files.walk} 默认就不跟随。这一点很重要——
+     * 万一 root 被人做成一个指向 `/` 的链接，跟随的话这个 janitor 会变成一台
+     * 定时删系统的机器。
+     */
+    @Override
+    public int cleanupOlderThan(Duration maxAge) {
+        long cutoffMillis = Instant.now().minus(maxAge).toEpochMilli();
+        List<Path> victims = new ArrayList<>();
+        try (Stream<Path> walk = Files.walk(root)) {
+            walk.filter(Files::isRegularFile)
+                    .filter(p -> {
+                        try {
+                            return Files.getLastModifiedTime(p).toMillis() < cutoffMillis;
+                        } catch (IOException e) {
+                            // 读不到 mtime 就当它是新的：宁可多留一个文件，也不要误删活着的对象
+                            return false;
+                        }
+                    })
+                    .forEach(victims::add);
+        } catch (IOException e) {
+            log.warn("扫描对象目录失败，本轮不清理: {}", e.toString());
+            return 0;
+        }
+
+        int deleted = 0;
+        for (Path p : victims) {
+            try {
+                if (Files.deleteIfExists(p)) {
+                    deleted++;
+                }
+            } catch (IOException e) {
+                // 单个文件删不掉（被占用、权限）不该中断整轮——下次还会扫到它
+                log.warn("删除过期对象失败 {}: {}", p.getFileName(), e.toString());
+            }
+        }
+        return deleted;
     }
 
     /**

@@ -4,7 +4,10 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import com.minibrowser.server.m2.storage.LocalFileObjectStore;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.attribute.FileTime;
+import java.time.Duration;
 import java.time.Instant;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -101,5 +104,38 @@ class ObjectStoreTest {
         assertThat(s.read("../../etc/passwd")).isNull();
         assertThat(s.read("obs/../../x.jpg")).isNull();
         assertThat(s.read("a/../../b")).isNull();
+    }
+
+    @Test
+    @DisplayName("清理只删超期的，活着的对象一个不动")
+    void cleanupOnlyDeletesExpired(@TempDir Path root) throws Exception {
+        LocalFileObjectStore s = store(root);
+        String oldKey = s.put("obs", bytes("old"), "image/jpeg");
+        String freshKey = s.put("obs", bytes("fresh"), "image/jpeg");
+
+        // 把其中一个的 mtime 拨到 25 小时前。直接改 mtime 而不是等——真实时间没法在
+        // 单元测试里快进，而"删除是否严格按时间边界"正是这条逻辑唯一值得测的地方。
+        Path oldFile = root.resolve(oldKey);
+        Files.setLastModifiedTime(oldFile,
+                FileTime.from(Instant.now().minus(Duration.ofHours(25))));
+
+        int deleted = s.cleanupOlderThan(Duration.ofHours(24));
+
+        assertThat(deleted).isEqualTo(1);
+        assertThat(s.read(oldKey)).as("超过 24h 的必须删掉").isNull();
+        assertThat(s.read(freshKey)).as("没超期的绝不能动").isEqualTo(bytes("fresh"));
+    }
+
+    @Test
+    @DisplayName("清理是幂等的：没东西可删时返回 0，不抛异常")
+    void cleanupIsIdempotent(@TempDir Path root) {
+        LocalFileObjectStore s = store(root);
+        s.put("obs", bytes("x"), "image/jpeg");
+
+        assertThat(s.cleanupOlderThan(Duration.ofHours(24))).isZero();
+        // 连跑两次，第二次同样安静——定时任务里任何一次抛异常都会变成一条噪音日志
+        assertThat(s.cleanupOlderThan(Duration.ofHours(24))).isZero();
+        // 边界：0 秒保留期等于"全删"，语义要成立
+        assertThat(s.cleanupOlderThan(Duration.ZERO)).isEqualTo(1);
     }
 }

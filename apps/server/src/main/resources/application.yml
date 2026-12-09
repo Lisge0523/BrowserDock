@@ -65,3 +65,11 @@ app:
       # 给对象地址签名的密钥。**刻意不复用 JWT_SECRET**：一个是会话凭证、一个是静态资源地址，
       # 泄露其一不该连带另一个；而且对象地址会出现在浏览器 <img src> 和日志里，暴露面更大。
       secret: ${OBJECT_STORE_SECRET:dev-only-not-for-production}
+      # 契约承诺 Screenshot.key「24h 生命周期」，这里就是兑现它的配置。
+      # 改小要同步改契约文案，否则调用方按 24h 设计回查逻辑会扑空。
+      retention-hours: ${OBJECT_STORE_RETENTION_HOURS:24}
+      # 清理频率：跑得比生命周期密，单次删除量小、失败下一轮就补上。
+      # 不要配成 24h 一次——那样"第 24 小时那一刻"成了硬要求，一次失败就要多攒一天的量。
+      cleanup-interval-ms: ${OBJECT_STORE_CLEANUP_INTERVAL_MS:3600000}
+      # 启动后先等一会儿再扫，避开启动高峰的磁盘 IO 争抢
+      cleanup-initial-delay-ms: ${OBJECT_STORE_CLEANUP_INITIAL_DELAY_MS:300000}

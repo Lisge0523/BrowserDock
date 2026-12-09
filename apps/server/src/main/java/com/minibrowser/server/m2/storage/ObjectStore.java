@@ -50,4 +50,21 @@ public interface ObjectStore {
      * 客户端会以为还能用 5 分钟，实际早就 403 了。
      */
     int urlTtlSeconds();
+
+    /**
+     * 删掉比 {@code maxAge} 更老的对象，返回删掉几个。
+     *
+     * <p>**这个方法是对契约的兑现，不是可选的运维福利**：{@code Screenshot.key} 的
+     * description 写着「24h 生命周期」，{@code /media/{key}} 的 404 也写着「已过 24h
+     * 生命周期被清理」。契约承诺了回收，代码里就必须真有人回收，否则那些字是假的——
+     * 而 M3 的事件轨迹里存的正是 key，他们会按"24 小时后查不到"来设计回查逻辑。
+     *
+     * <p>约定三条：
+     * <ul>
+     *   <li>**幂等**：没有可删的返回 0，不抛异常。</li>
+     *   <li>**不因为单个文件删不掉就中断**——记日志继续，下次再删。</li>
+     *   <li>**不做同步阻塞的长任务**：调用方是定时任务，但实现里不要开大事务、不要锁全表。</li>
+     * </ul>
+     */
+    int cleanupOlderThan(java.time.Duration maxAge);
 }
