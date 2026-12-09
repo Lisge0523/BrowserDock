@@ -31,11 +31,12 @@ npm run check:contracts
 
 ---
 
-## 1. 六个文件各是什么
+## 1. 七个文件各是什么
 
 | 文件 | 角色 | 能手改吗 |
 |---|---|---|
 | `openapi/v0.1.json` | **唯一真源**。六条契约的字段全在这里 | ✅ 只改这里 |
+| `ws/v0.1.md` | WS 帧协议真源（二进制帧 / 文本帧 / 背压 / close code）。OpenAPI 表达不了帧 | ✅ 改帧格式改这里；**改 `InputEvent` 字段改 OpenAPI** |
 | `src/types.ts` | 由真源生成的 TS 类型 | ❌ 改真源后重新生成 |
 | `scripts/generate.mjs` | 生成器（零依赖，Node 18+） | ⚠️ 改它等于改全员类型，单独提 PR |
 | `scripts/check.mjs` | 自检脚本（零依赖） | ⚠️ 同上，且要同步改本文 |
@@ -46,7 +47,7 @@ npm run check:contracts
 
 > ⚠️ **不要在文档、汇报、PR 正文里手抄这几个数。** base 一动就过期。2026-12-09 一天内 base 变了两轮（`1b441f7` → `7dd185c`），对外的 `28/30/64/22`、`schema + 12`、`README 补 7 行` 全部作废，靠口头补了两轮。要写数字就写「以 `check:contracts` 输出为准」。
 
-> ⚠️ 已知缺口：`README.md` 末尾指向 `ws/v0.1.md`（WebSocket 帧协议），该文件**尚未落库**。在它落库前，screencast 相关帧格式以 M2 的实现为准，别照 README 的指针去找。
+> ✅ `ws/v0.1.md` 已落库（2026-12-09）：WebSocket 的二进制帧、文本帧、背压、close code 都在那份。**上行输入消息的字段定义仍在 OpenAPI 的 `InputEvent`**，`ws/v0.1.md` 不重复抄——两份定义同一件事必分叉。改帧格式改 `ws/v0.1.md`，改输入字段改 OpenAPI。
 
 ---
 
