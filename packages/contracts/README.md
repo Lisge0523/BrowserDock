@@ -46,9 +46,13 @@
 | `run-not-found` | 404 | runId 在本项目内不存在，或已过保留期被清理。**不用 `session-not-found` 代替**——run 是 C3 的实体，与会话不是一回事 | 回任务列表重新进入；不要拿旧 runId 重试 |
 | `task-not-found` | 404 | taskId 在本项目内不存在，或已过保留期被清理 | 回任务列表刷新；不要用旧 taskId 重试 |
 | `artifact-not-found` | 404 | 该 seq 在**该 run 内**没有产物（run 本身存在） | 显示占位图并跳过该帧；**不要**当成 run 消失而退出回放 |
+| `recording-not-found` | 404 | 录像未启用 / 记录不存在 / 已过 30 天留存期。**与 session 是否存在无关**——会话回收后 30 天内仍应能查到 | 不显示播放器，展示 `detail` 文案；**不要**因此去重建会话 |
 | `session-state-conflict` | 409 | 当前状态不允许该动作（如对 STOPPED 会话 act） | 重新拉 `GET /sessions/{id}` 再用新状态决定 |
 | `session-version-conflict` | 409 | 控制权 CAS 的 `expectedVersion` 与实际不符 | 重新拉状态，让用户或调度器重新决定；**禁止**盲目用新版本重放动作 |
 | `observation-stale` | 409 | 上报的 observation 基于已过期的快照（`staleRef`） | 重新拉一次 `GET /observation` 再上报，重试上限 2 次 |
+| `profile-version-conflict` | 409 | `createSession` 时 `profileRef` 里的版本已不是最新（入口预检通过后、建会话前的 TOCTOU 窗口） | 用响应体的 `currentVersion` 重新拼 `profileRef` 再建会话；**不要**拿旧 ref 重试，会再冲突一次 |
+| `profile-login-required` | 409 | Profile 存档里的登录态已失效，必须人工重新登录 | 跳 Profile 登录流程，**不要**自动重试；提示用户重新登录该 Profile |
+| `profile-not-verified` | 409 | 登录态存在但未通过可用性校验，当前不允许拿去跑任务 | 让用户在 Profile 页完成校验后再建会话；**不要**绕过校验直接重试 |
 | `profile-version-invalid` | 400 | `profileVersion` 指向的 Profile 版本不存在（版本号本身合法、成对参数也齐，只是该版本查不到）。**与 `invalid-argument` 分开**：成对校验缺失属参数结构错，改参数重提即可；版本不存在要用户重新选 Profile，客户端动作不同 | 提示「该版本不存在，请重新选择 Profile」并重开选择器；**不要**当作参数错误自动重试 |
 | `worker-capacity-exhausted` | 429 | 项目并发会话数已达上限 | 退避重试（指数退避，≥30s）；UI 提示"排队中"，不要当成故障 |
 | `worker-unavailable` | 503 | 无可用 worker / 容器池为空 / 调度失败 | 退避重试 3 次；仍失败则告知用户稍后再试 |
@@ -61,10 +65,13 @@
 ## 当前状态
 
 - ✅ 契约自检脚本（零依赖）：`npm run check:contracts` —— 6 条契约声明齐全，operationId 唯一，全部 4xx/5xx 使用 `application/problem+json` 且 schema 为 `$ref ErrorBody` 或其 `allOf` 扩展体（如 `ProfileConflictError`，`allOf[0]=ErrorBody` 且 ≥2 项），`ErrorCode` 与本文码表一致
-- ✅ TS 类型生成：`npm run gen:types` —— 支持 `$ref` / `enum`（生成字面量联合）/ `array` / `nullable` / `oneOf` / `allOf`，60 个 schema
+- ✅ TS 类型生成：`npm run gen:types` —— 支持 `$ref` / `enum`（生成字面量联合）/ `array` / `nullable` / `oneOf` / `allOf`，64 个 schema
 - ✅ C2（会话生命周期 8 个操作）+ C4（证据帧 / 回放清单）已合入真源，2026-12-07
 - ✅ C3 事件模型（`RunStatus`/`RunEventType`/`RunFailReason`/`StepErrorCode`/`ActionType`/`TaskEvent`/`RunTaskResponse`）已合入真源，2026-12-08
-- ✅ C3 读取侧 11 个 path（`getRun`/`listRunEvents`/`stopRun`/`takeoverRun`/`returnRun`/`confirmRun`/`listCases`/`listTasks`/`getTask`/`listRunArtifacts`/`getRunArtifactContent`）已合入真源，2026-12-08：**22 path / 23 operation / 53 schema**
+- ✅ C3 读取侧 11 个 path（`getRun`/`listRunEvents`/`stopRun`/`takeoverRun`/`returnRun`/`confirmRun`/`listCases`/`listTasks`/`getTask`/`listRunArtifacts`/`getRunArtifactContent`）已合入真源，2026-12-08
+- ✅ C4 录像读取侧 2 个 path（`getRecording` / `listRecordingFrames`）已合入真源，2026-12-08：**录像与 session 解耦**——会话 GC 后 30 天内仍可查，故这两个接口只返 `recording-not-found`，永不返 `session-not-found`
+- ✅ C5 Profile 对接面（`loadProfile` / `ProfileConflictError`）已合入真源，2026-12-08：`profileRef` 不落库不入日志，409 走 `allOf[ErrorBody]` 扩展体带版本上下文
+- 📊 合计：**28 path / 30 operation / 64 schema / 22 错误码**（main@60c483d 合入 PR #5 后 rebase，2026-12-09 实算）
 - ✅ 与 M3 的对接结论已落库：`observationId` / `ref`（下标语义）/ `staleRef` / `wait` / `InputEvent`（WS 上行）/ `ErrorCode`
 - ⚠️ Java DTO 生成：骨架阶段未接入，Week 1 由 M2/M3 认领人补 `openapi-generator-maven-plugin`
 - ⚠️ WebSocket 帧协议（C2 的 screencast 部分）无法用 OpenAPI 表达，真源另立 `ws/v0.1.md`，本文件只留指针

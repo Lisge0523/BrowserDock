@@ -13,7 +13,7 @@ export interface ErrorBody {
 }
 
 /** 全组错误码，封闭枚举。规则见 packages/contracts/README.md「错误码规则」：只追加、不删除、不改名；kebab-case 且带域前缀；调用方按 code 分支，不要按 HTTP 状态猜。各模块在自己的前缀下追加。 */
-export type ErrorCode = 'invalid-argument' | 'unauthenticated' | 'project-mismatch' | 'session-not-found' | 'session-state-conflict' | 'session-version-conflict' | 'observation-stale' | 'worker-capacity-exhausted' | 'worker-unavailable' | 'queue-full' | 'internal' | 'auth-email-taken' | 'auth-invalid-credentials' | 'auth-too-many-attempts' | 'profile-version-invalid' | 'run-not-found' | 'task-not-found' | 'artifact-not-found'
+export type ErrorCode = 'invalid-argument' | 'unauthenticated' | 'project-mismatch' | 'session-not-found' | 'session-state-conflict' | 'session-version-conflict' | 'observation-stale' | 'worker-capacity-exhausted' | 'worker-unavailable' | 'queue-full' | 'internal' | 'auth-email-taken' | 'auth-invalid-credentials' | 'auth-too-many-attempts' | 'profile-version-invalid' | 'run-not-found' | 'task-not-found' | 'artifact-not-found' | 'profile-version-conflict' | 'profile-login-required' | 'profile-not-verified' | 'recording-not-found'
 
 export interface Viewport {
   /** 默认 1280 */
@@ -23,7 +23,7 @@ export interface Viewport {
 }
 
 export interface CreateSessionRequest {
-  /** C5 Profile 引用，非明文；M2 只透传给 worker 加载，不解析、不落日志 */
+  /** C5 Profile 引用，非明文，形如 prf_<profileId>@v<N>。M2 只透传给 worker 加载，不解析、不落日志；版本是否存在由 C5 判定，M2 不查 */
   profileRef?: string
   viewport?: Viewport
   /** 导航白名单（域名后缀匹配）。为空表示不限。由 M3 传入，M2 在执行 navigate 前强校验，越界即拒 —— 双保险 */
@@ -38,14 +38,14 @@ export interface RecordingOptions {
   /** 默认 true */
   enabled?: boolean
   mode?: RecordingMode
-  /** 关键帧采样帧率（不是推流帧率，推流固定 15fps）；越高回放越顺，存储越贵；默认 2 */
+  /** 关键帧采样帧率（不是推流帧率，推流固定 15fps）；越高回放越顺，存储越贵。下界为 2：1fps 无法满足「按步骤定位」的回放精度；默认 2 */
   fps?: number
 }
 
 /** KEYFRAMES = 帧对象 + 事件时间轴（本期）；VIDEO = 服务端合成视频（Week4） */
 export type RecordingMode = 'KEYFRAMES' | 'VIDEO'
 
-/** 回放产物状态。KEYFRAMES 模式下 M4 读 manifestKey 指向的 JSON 清单（每项 {ts, frameKey, eventSeq}）自行渲染时间轴。 */
+/** 回放产物状态。KEYFRAMES 模式下 M4 读 manifestKey 指向的 JSON 清单自行渲染时间轴。清单结构（2026-12-08 定稿）：{ version, startedAt, durationMs, frames: [{offsetMs, frameKey}] }。外层包对象而不是裸数组，是为了后续加字段不破坏既有解析。version 当前固定为 1，解析方遇到不认识的 version 应视为不可回放而不是尝试猜测。startedAt / durationMs 必须与本 schema 的同名字段同源（同一次写入算出、不得各自重算），保证清单脱离 API 也能独立解释 offsetMs 的零点与上界。frames 不含 eventSeq——M2 不感知 C3 的 run 与事件序号，加进来会造成错误的所有权。约束：offsetMs 非负、单条录像内严格递增、不超过 durationMs；frameKey 单条录像内唯一；frameCount 恒等于 frames.length（两者不一致以 frames 为准，属 M2 缺陷）；空清单合法（0 帧仍可为 READY）。 */
 export interface Recording {
   mode: RecordingMode
   /** READY 才是可回放；RECORDING 期间 manifestKey 可能为空 */
@@ -60,6 +60,12 @@ export interface Recording {
   readyAt?: number
   /** 仅 mode=VIDEO 时有值；本期恒为空 */
   videoKey?: string
+  /** 时间轴清单的预签名 GET 地址，1 小时有效（m2.recording.presign-ttl）。仅 status=READY 时有值。清单内容拿到后应缓存，不要每次渲染都重取；地址过期后重新调 getRecording，不要重建会话 */
+  manifestUrl?: string
+  /** 仅 status=FAILED 时有值，一句可直接展示给用户的原因；其他状态为空。不提供 errorCode —— 录像失败的分类对前端没有可执行的动作差异 */
+  errorMessage?: string
+  /** 录像产物（清单 + 全部帧对象）的保留截止（毫秒时间戳）。status=READY 时必有值，其余状态为 null。**必须不早于同一 run 的 evidenceRetentionUntil**：M2 侧按 readyAt + 保留天数算，readyAt 恒晚于 run 的 finishedAt，方向上是安全的；但若运维把录像保留天数配得比证据短，就会出现「证据在、录像没了」。M4 判断可回放性只看本字段，不要在本地拿 evidenceRetentionUntil 推断录像还在 */
+  retentionUntil: number | null
 }
 
 /** 只管浏览器本身；控制方在 control 里，不要在这里加 WAITING_HUMAN */
@@ -609,4 +615,31 @@ export interface ProjectList {
 export interface CreateProjectRequest {
   /** 项目名称，去首尾空格后不能为空 */
   name: string
+}
+
+/** Profile 冲突（409）。allOf ErrorBody，额外带回版本上下文，供调用方决定「重新拉最新版本再建会话」。code 取 profile-version-conflict（profileRef 的版本已不是最新）/ profile-login-required（profile 需要人工重新登录）/ profile-not-verified（登录态未通过校验）。M2 返此错误时未创建可执行会话、不占用并发额度，响应体不含 sessionId，调用方不需要调 stopSession。 */
+export type ProfileConflictError = ErrorBody & { profileId: string; requestedVersion: number; currentVersion: number; profileStatus: string }
+
+/** C5 加载登录态的入参。profileRef 不透明，任何一方都不解析内容、不落库、不打日志。 */
+export interface LoadProfileRequest {
+  /** 不透明引用，形如 prf_<profileId>@v<N>，约束与 CreateSessionRequest.profileRef 一致。C5 内部解析版本并校验是否仍为最新 */
+  profileRef: string
+  /** 目标会话：加载完成后该会话的浏览器携带此登录态 */
+  sessionId: string
+}
+
+export interface RecordingFrame {
+  /** 相对 Recording.startedAt 的毫秒偏移，与 manifest 的 frames[].offsetMs 同值 */
+  offsetMs: number
+  /** 对象 key，用于归档与日志定位 */
+  frameKey: string
+  /** 预签名 GET 地址，1 小时有效，可直接用于 <img src> */
+  url: string
+}
+
+export interface RecordingFramesPage {
+  items: RecordingFrame[]
+  /** 下一页游标，等于本页最后一条的 offsetMs 原值（不 +1）；hasMore=false 时省略 */
+  nextAfterOffsetMs?: number
+  hasMore: boolean
 }
