@@ -30,6 +30,13 @@ import java.util.regex.Pattern;
  *
  * <p>**key 必须由 M2 生成，不能来自请求**。{@link #read} 会做一次形状校验挡掉 {@code ../}，
  * 但真正的防线是"调用方根本传不进 key"——key 是 {@link #put} 的返回值，只在服务端内部流转。
+ *
+ * <p><b>已知缺口（Week1 内要补）</b>：契约里 {@code Screenshot.key} 写着「24h 生命周期」，
+ * 而这里**没有任何清理逻辑**——文件只增不减。一期会话量小、截图几万张也就几个 GB，
+ * 不会立刻出事；但 {@code /media/{key}} 的 404 描述已经承诺了「过 24h 被清理」，
+ * 现在这条承诺是假的。补法是一个按 mtime 扫目录的定时任务（或按天分目录整目录删），
+ * 在{@code ObjectStore} 上加 {@code cleanupOlderThan(Duration)}，本地实现删文件、
+ * MinIO 实现设 lifecycle rule。**在补上之前，不要把 key 当长期证据引用。**
  */
 @Component
 public class LocalFileObjectStore implements ObjectStore {

@@ -36,11 +36,23 @@ public class MediaController {
      * 对象存储的 key 特意不含 {@code /}，就是为了让这个路径在契约里能写成规规矩矩的
      * {@code /media/{key}}，而不是一个含糊的"后面整段都算 key"——后者各家的客户端生成器
      * 支持程度不一样，M3 用错了只会看到 404，还以为是文件丢了。
+     *
+     * <p>**两个查询参数刻意声明成非必填**，然后在方法体里自己抛 403。
+     * 写成 {@code @RequestParam long exp}（必填）看着更"严谨"，实际是个坑：
+     * 缺参数会抛 {@code MissingServletRequestParameterException}，而
+     * {@link ApiExceptionHandler} 有个 {@code @ExceptionHandler(Exception.class)} 兜底，
+     * 于是"有人手敲了一个不带签名的地址"会变成 **500 internal + 一条 ERROR 堆栈**。
+     * 那是调用方拼错 URL，不是服务坏了——500 会让监控报警，还会把真正的 500 淹掉。
+     * 这类地址本来就该按"无效"处理：403 {@code media-url-invalid}，和签名错、过期同一个口径。
      */
     @GetMapping("/{key}")
     public ResponseEntity<byte[]> get(@PathVariable String key,
-                                      @RequestParam long exp,
-                                      @RequestParam String sig) {
+                                      @RequestParam(required = false) Long exp,
+                                      @RequestParam(required = false) String sig) {
+        if (exp == null || sig == null || sig.isEmpty()) {
+            throw new ApiException(403, "media-url-invalid",
+                    "对象地址缺少 exp / sig。它不是给人手敲的，请直接用响应里的 url 字段");
+        }
         if (!store.verify(key, exp, sig)) {
             // 403 而不是 401：这不是"你没登录"，是"这个地址无效或已过期"。
             // 客户端看到 401 会去刷新 token 重试，而这里重试多少次都一样，必须重新观察。

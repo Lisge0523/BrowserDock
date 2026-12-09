@@ -38,8 +38,9 @@ services:
   # quay.io 返回 401（该仓库现在要登录）。如果它还在默认启动序列里，一个拉不下来的
   # 镜像会让整条 `docker compose up` 卡死，连 postgres/redis 都起不来。
   #
-  # 一期截图不走对象存储：抽了 ObjectStore 接口，先用本地文件实现，契约里的
-  # Screenshot.key + Screenshot.url 照旧成立（url 由服务端直出，不是预签名）。
+  # 一期截图不走对象存储服务：抽了 ObjectStore 接口，先用本地文件实现。契约里的
+  # Screenshot.key + Screenshot.url 照旧成立——url **仍然是带 exp+sig 的预签名语义**
+  # （5 分钟有效、改 key 或过期即 403），只是签发方从 MinIO 换成 M2 自己。
   # Week2 镜像能拉了，`docker compose --profile minio up` 切回来，业务代码只换一个实现类。
   # ---------------------------------------------------------------------------
   minio:
