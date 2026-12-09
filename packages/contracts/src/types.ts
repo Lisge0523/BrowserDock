@@ -25,13 +25,15 @@ export interface Viewport {
 export interface CreateSessionRequest {
   /** C5 Profile 引用，非明文，形如 prf_<profileId>@v<N>。M2 只透传给 worker 加载，不解析、不落日志；版本是否存在由 C5 判定，M2 不查 */
   profileRef?: string
+  /** 调用方的业务标识，M2 **只存不用**：原样落 browser_session.correlation_id，不解析、不校验语义、不参与任何判断、不写日志。M3 建议传自己的 runId——RunDetail 里已有 sessionId 可以正查（run→session），但反查（session→run）目前没有别的路。不传完全正常。**M2 不保证唯一**：不建唯一索引、不查重，同一个值出现在多个会话上是调用方自己的事。 */
+  correlationId?: string
   /** 会话用途。run=正常执行任务（默认）；verify=M6 验证登录态的唯一通道，C5 的 loadProfile 仅对 verify 放行 UNVERIFIED 状态，且只签一次 ref、不写 run/事件。**即使 profileRef 为空（匿名会话）也要能带 purpose=verify，M2 不得因 profileRef 为空而拒绝**。M2 原样透传给 C5，不自行改写或按 profileRef 是否为空重新推断；默认 "run" */
   purpose?: 'run' | 'verify'
   viewport?: Viewport
   /** 导航白名单（域名后缀匹配）。为空表示不限。由 M3 传入，M2 在执行 navigate 前强校验，越界即拒 —— 双保险 */
   allowedDomains?: string[]
   recording?: RecordingOptions
-  /** 空闲回收阈值（秒）；到期由服务端自动转 STOPPING；默认 600 */
+  /** 空闲回收阈值（秒）。**只统计控制方动作**：POST /act、WS input 帧、POST /control、POST /snapshots 会刷新 lastActiveAt 并重新计时；GET /sessions、GET /observation、GET /recording 属于观察，一律不续期——否则前端挂一个轮询，会话就永远回收不掉。到期时服务端直接转 STOPPING，此后不再计时；客户端再调任何 /sessions/{id} 接口一律 404 session-not-found，需重新 createSession。注意本阈值只衡量「有没有人在操作浏览器」，与「WS 断开 30s 后把控制权交还 AGENT」（仅在 holder=HUMAN 时触发，记 timeout_auto_release，见 ws/v0.1.md F-03）是两套独立计时器：后者只换控制方，会话还活着。；默认 600 */
   idleTimeoutSeconds?: number
 }
 
@@ -102,6 +104,8 @@ export interface SessionResponse {
   sessionId: string
   /** C1 归属，来自 X-Project-Id，不接受客户端 body 传入 */
   projectId: string
+  /** 创建时传入的调用方标识，原样回显；没传就没有这个字段（不是 null）。M2 不解释它是什么 */
+  correlationId?: string
   status: SessionStatus
   control: ControlState
   viewport?: Viewport
@@ -114,15 +118,17 @@ export interface SessionResponse {
   readyAt?: number
   stoppedAt?: number
   lastFrameAt?: number
-  /** 最后一次 act/input 时间，空闲回收据此计时 */
+  /** 空闲回收的计时锚点，UTC 毫秒：最后一次 act / WS input / control 转让 / snapshot 的时间。只读接口不更新它。**不能用 lastFrameAt 代替**：开了录像或页面自己在轮播时帧一直在动，但那不代表有人在操作 */
   lastActiveAt?: number
-  /** 该会话的空闲回收阈值，默认 600 */
+  /** 该会话的空闲回收阈值，默认 600；与 CreateSessionRequest 同名字段同义，什么算活跃见那里的说明 */
   idleTimeoutSeconds?: number
 }
 
 export interface SessionListItem {
   sessionId: string
   projectId: string
+  /** 创建时传入的调用方标识，原样回显；没传就没有这个字段。管理页用它把会话挂回业务任务 */
+  correlationId?: string
   status: SessionStatus
   control: ControlState
   /** 最后一帧对应的 URL，仅用于列表展示，不作判据 */

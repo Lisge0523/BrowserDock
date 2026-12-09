@@ -14,22 +14,22 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 
 /**
- * 守住 schema.sql 与文档 §6.2 的一致性。
+ * 守住 schema.sql 与 Java 侧认知的一致性。
  *
  * 为什么需要这个测试：M2 的建表来源只有 schema.sql 一处，H2 与 PostgreSQL 都跑它，
  * Hibernate 只做 validate。一旦有人改表忘了改脚本（或反过来），开发机能起来、
  * 验收库却建不出来——这类问题在联调当天才暴露，代价最高。
  *
- * 判据来自《M2-Week1-详细设计-C2契约与接口.md》§6.2：
- *   browser_session        30 列
+ * 判据来自 schema.sql 本身（历史出处是《M2-Week1-详细设计-C2契约与接口.md》§6.2）：
+ *   browser_session        31 列
  *   browser_session_event   8 列
- * 改表时请同时改文档、schema.sql 和这里的三处断言，三者应始终相等。
+ * 改表时请同时改 schema.sql 和这里的断言，两者应始终相等。
  */
 @SpringBootTest
 class SchemaContractTest {
 
     private static final List<String> SESSION_COLUMNS = List.of(
-            "ID", "PROJECT_ID", "PROFILE_REF", "WORKER_ID", "STATUS",
+            "ID", "PROJECT_ID", "PROFILE_REF", "CORRELATION_ID", "WORKER_ID", "STATUS",
             "CONTROL_HOLDER", "CONTROL_VERSION", "CONTROL_CHANGED_AT",
             "VIEWPORT_WIDTH", "VIEWPORT_HEIGHT", "ALLOWED_DOMAINS",
             "RECORDING_ENABLED", "RECORDING_MODE", "RECORDING_STATUS",
@@ -55,13 +55,13 @@ class SchemaContractTest {
     }
 
     @Test
-    @DisplayName("browser_session 是 30 列，且列名与文档 §6.2 一致")
+    @DisplayName("browser_session 是 31 列，且列名与 schema.sql 一致")
     void sessionColumnsMatchDoc() throws Exception {
         try (Connection c = dataSource.getConnection()) {
             assertThat(columnsOf(c, "BROWSER_SESSION"))
-                    .as("列集合应与 §6.2 完全一致；多一列或少一列都要先改文档再改脚本")
+                    .as("列集合应与 schema.sql 完全一致；多一列或少一列都要先改脚本再改断言")
                     .containsExactlyInAnyOrderElementsOf(SESSION_COLUMNS);
-            assertThat(columnsOf(c, "BROWSER_SESSION")).hasSize(30);
+            assertThat(columnsOf(c, "BROWSER_SESSION")).hasSize(31);
         }
     }
 

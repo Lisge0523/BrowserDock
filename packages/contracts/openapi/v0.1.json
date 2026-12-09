@@ -1716,6 +1716,7 @@
         "type": "object",
         "properties": {
           "profileRef": { "type": "string", "description": "C5 Profile 引用，非明文，形如 prf_<profileId>@v<N>。M2 只透传给 worker 加载，不解析、不落日志；版本是否存在由 C5 判定，M2 不查", "maxLength": 96, "pattern": "^prf_[A-Za-z0-9_]+@v[1-9][0-9]*$" },
+          "correlationId": { "type": "string", "maxLength": 64, "description": "调用方的业务标识，M2 **只存不用**：原样落 browser_session.correlation_id，不解析、不校验语义、不参与任何判断、不写日志。M3 建议传自己的 runId——RunDetail 里已有 sessionId 可以正查（run→session），但反查（session→run）目前没有别的路。不传完全正常。**M2 不保证唯一**：不建唯一索引、不查重，同一个值出现在多个会话上是调用方自己的事。" },
           "purpose": {
             "type": "string",
             "enum": ["run", "verify"],
@@ -1834,6 +1835,7 @@
         "properties": {
           "sessionId": { "type": "string" },
           "projectId": { "type": "string", "description": "C1 归属，来自 X-Project-Id，不接受客户端 body 传入" },
+          "correlationId": { "type": "string", "description": "创建时传入的调用方标识，原样回显；没传就没有这个字段（不是 null）。M2 不解释它是什么" },
           "status": { "$ref": "#/components/schemas/SessionStatus" },
           "control": { "$ref": "#/components/schemas/ControlState" },
           "viewport": { "$ref": "#/components/schemas/Viewport" },
@@ -1854,6 +1856,7 @@
         "properties": {
           "sessionId": { "type": "string" },
           "projectId": { "type": "string" },
+          "correlationId": { "type": "string", "description": "创建时传入的调用方标识，原样回显；没传就没有这个字段。管理页用它把会话挂回业务任务" },
           "status": { "$ref": "#/components/schemas/SessionStatus" },
           "control": { "$ref": "#/components/schemas/ControlState" },
           "currentUrl": { "type": "string", "description": "最后一帧对应的 URL，仅用于列表展示，不作判据" },
