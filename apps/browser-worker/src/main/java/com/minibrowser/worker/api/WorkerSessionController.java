@@ -1,0 +1,117 @@
+package com.minibrowser.worker.api;
+
+import com.minibrowser.worker.service.BrowserSessionService;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
+import org.springframework.http.ResponseEntity;
+import org.springframework.web.bind.annotation.DeleteMapping;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
+import org.springframework.web.bind.annotation.RestController;
+
+import java.util.Map;
+
+/**
+ * worker 的内部接口，只给 server 调，不对外暴露。
+ *
+ * <p>为什么路径带 {@code /internal}：这组接口没有鉴权也没有项目隔离——它们假设调用方
+ * 是可信的 server。放成 {@code /sessions} 这种对外像样子的路径，早晚有人从公网打到它，
+ * 然后发现可以随便起浏览器。/internal 是给人看的警示牌，真正的隔离靠网络策略（只允许
+ * server 容器访问 worker 端口），两者都要有。
+ *
+ * <p>这组接口**不复用 C2 契约**：契约是给 M3/M4/M5/M6 看的对外承诺，内部怎么传是
+ * M2 自己的事。把内部接口也塞进真源，等于让别人的客户端生成器生成一堆他们永远不该调的方法。
+ */
+@RestController
+@RequestMapping("/internal/sessions")
+public class WorkerSessionController {
+
+    private final BrowserSessionService sessions;
+
+    public WorkerSessionController(BrowserSessionService sessions) {
+        this.sessions = sessions;
+    }
+
+    @PostMapping
+    public ResponseEntity<Map<String, Object>> start(@RequestBody StartRequest req) {
+        int w = req.viewport() == null || req.viewport().width() == null ? 1280 : req.viewport().width();
+        int h = req.viewport() == null || req.viewport().height() == null ? 720 : req.viewport().height();
+        try {
+            String workerId = sessions.start(req.sessionId(), w, h);
+            return ResponseEntity.status(HttpStatus.CREATED).body(Map.of(
+                    "workerId", workerId,
+                    "sessionId", req.sessionId(),
+                    "viewport", Map.of("width", w, "height", h)));
+        } catch (IllegalStateException e) {
+            // 起不来就明确说 503：server 侧据此把会话标 FAILED 并返回 worker-unavailable。
+            // 这里返 500 的话，server 分不清"浏览器起不来"和"worker 代码有 bug"。
+            return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
+                    .body(Map.of("message", e.getMessage() == null ? "启动浏览器失败" : e.getMessage()));
+        }
+    }
+
+    @GetMapping("/{sessionId}")
+    public ResponseEntity<Void> exists(@PathVariable String sessionId) {
+        return sessions.exists(sessionId)
+                ? ResponseEntity.noContent().build()
+                : ResponseEntity.notFound().build();
+    }
+
+    /** 幂等：会话不在也返 204，server 侧的 stop 不该因为"已经没了"而失败。 */
+    @DeleteMapping("/{sessionId}")
+    public ResponseEntity<Void> stop(@PathVariable String sessionId) {
+        sessions.stop(sessionId);
+        return ResponseEntity.noContent().build();
+    }
+
+    /**
+     * 内部截图，给 server 的 observation 用。
+     *
+     * <p>直接返 {@code image/jpeg} 字节，不返 base64：base64 会把 80KB 的图变成 107KB，
+     * 而且服务端多一次编码、客户端多一次解码，两头都白花 CPU。对外契约里截图走
+     * 对象存储的 key + 预签名 URL，那是给 M3/M4 的；这里只是 server 与 worker 之间的搬运。
+     */
+    @GetMapping("/{sessionId}/screenshot")
+    public ResponseEntity<byte[]> screenshot(
+            @PathVariable String sessionId,
+            @RequestParam(defaultValue = "70") int quality) {
+        try {
+            byte[] jpeg = sessions.screenshot(sessionId, quality);
+            return ResponseEntity.ok()
+                    .contentType(MediaType.IMAGE_JPEG)
+                    .header("Cache-Control", "no-store")
+                    .body(jpeg);
+        } catch (BrowserSessionService.SessionNotFound e) {
+            return ResponseEntity.notFound().build();
+        } catch (IllegalStateException e) {
+            return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE).build();
+        }
+    }
+
+    /** 内部导航。observation 之前先让页面到目标地址。 */
+    @PostMapping("/{sessionId}/navigate")
+    public ResponseEntity<Map<String, Object>> navigate(
+            @PathVariable String sessionId, @RequestBody NavigateRequest req) {
+        try {
+            sessions.navigate(sessionId, req.url());
+            return ResponseEntity.ok(Map.of("url", sessions.currentUrl(sessionId)));
+        } catch (BrowserSessionService.SessionNotFound e) {
+            return ResponseEntity.notFound().build();
+        } catch (IllegalStateException e) {
+            return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
+                    .body(Map.of("message", e.getMessage() == null ? "导航失败" : e.getMessage()));
+        }
+    }
+
+    public record StartRequest(String sessionId, Viewport viewport) {
+        public record Viewport(Integer width, Integer height) {
+        }
+    }
+
+    public record NavigateRequest(String url) {
+    }
+}

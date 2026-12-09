@@ -41,3 +41,11 @@ management:
 app:
   security:
     jwt-secret: ${JWT_SECRET:change-me-in-local-env}
+  m2:
+    # browser-worker 的地址。容器里是 http://browser-worker:8081，本机跑是 localhost:8081
+    worker-url: ${WORKER_BASE_URL:http://localhost:8081}
+    # 起 Chromium 是慢操作（冷启动 3~8s），超时给短了会把"慢"误判成"挂了"
+    worker-start-timeout-ms: ${WORKER_START_TIMEOUT_MS:15000}
+    worker-stop-timeout-ms: ${WORKER_STOP_TIMEOUT_MS:5000}
+    # 一期硬上限：一个 worker 跑 4 个 720p 大约吃 1.5GB，够验收用
+    max-sessions: ${M2_MAX_SESSIONS:4}

@@ -48,6 +48,22 @@
           <groupId>org.apache.maven.plugins</groupId>
           <artifactId>maven-compiler-plugin</artifactId>
           <version>3.13.0</version>
+          <configuration>
+            <!--
+              -parameters 是必须的，别删。
+
+              本项目**没有继承 spring-boot-starter-parent**（用的是 dependencyManagement
+              导入 BOM），而 starter-parent 默认就会开这个 flag。少了它，Spring MVC 在运行时
+              拿不到方法参数名：@PathVariable / @RequestParam 不写显式名字就抛
+              "Name for argument of type [java.lang.String] not specified"，
+              而且是运行时才炸——compile 和 test 全绿，一调接口就 500。
+
+              这是 2026-12-09 实测踩到的：POST /api/sessions 正常（header 写了显式名字），
+              GET /api/sessions/{id} 直接 500。凡是"新建接口能用、查询接口不能"的怪现象，
+              先看这个 flag 有没有被谁改掉。
+            -->
+            <parameters>true</parameters>
+          </configuration>
         </plugin>
         <plugin>
           <groupId>org.apache.maven.plugins</groupId>
