@@ -304,7 +304,7 @@ export interface RunTaskRequest {
   title?: string
   /** 来源案例 ID，必须存在且 enabled=true；从案例库带入时传 */
   caseId?: string
-  /** C5 Profile 资源 ID，不透明，M3 只透传不解析 */
+  /** C5 Profile 资源 ID，不透明，M3 只透传不解析；约束与 C5 的 ProfileMeta.profileId 同一写法定稿 */
   profileId?: string
   /** C5 Profile 版本快照（整数 revision，不用时间戳）；与 profileId 成对出现，只给一个返 400 invalid-argument，指定的版本不存在返 400 profile-version-invalid（客户端动作不同：后者要重新选 Profile），不自动补最新 */
   profileVersion?: number
@@ -532,7 +532,7 @@ export interface TaskDetail {
   goal: string
   startUrl: string
   caseId?: string | null
-  /** 创建时从 RunTaskRequest 快照下来的 Profile ID，此后不随 Profile 变化；未带 Profile（匿名）的任务为 null。与 profileVersion 成对，要么都有要么都无 */
+  /** 创建时从 RunTaskRequest 快照下来的 Profile ID，此后不随 Profile 变化；未带 Profile（匿名）的任务为 null。与 profileVersion 成对，要么都有要么都无；pattern 与 C5 的 ProfileMeta.profileId 一致 */
   profileId?: string | null
   /** 创建时的 Profile 版本快照，创建后固定；同一 taskId 重跑不改本字段（重跑换版本另行记录在 run 上）。M4 回放只用这一对值定位当时用的登录态，不回读当前版本 */
   profileVersion?: number | null

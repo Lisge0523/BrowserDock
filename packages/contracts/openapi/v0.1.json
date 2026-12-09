@@ -2096,7 +2096,7 @@
           "startUrl": { "type": "string", "format": "uri", "maxLength": 2048, "description": "起始页，必须 http/https" },
           "title": { "type": "string", "maxLength": 200, "description": "任务标题，不传则取 goal 前 40 字符" },
           "caseId": { "type": "string", "format": "uuid", "description": "来源案例 ID，必须存在且 enabled=true；从案例库带入时传" },
-          "profileId": { "type": "string", "maxLength": 64, "pattern": "^prof_", "description": "C5 Profile 资源 ID，不透明，M3 只透传不解析" },
+          "profileId": { "type": "string", "maxLength": 64, "pattern": "^prof_[A-Za-z0-9_]+$", "description": "C5 Profile 资源 ID，不透明，M3 只透传不解析；约束与 C5 的 ProfileMeta.profileId 同一写法定稿" },
           "profileVersion": { "type": "integer", "minimum": 1, "description": "C5 Profile 版本快照（整数 revision，不用时间戳）；与 profileId 成对出现，只给一个返 400 invalid-argument，指定的版本不存在返 400 profile-version-invalid（客户端动作不同：后者要重新选 Profile），不自动补最新" },
           "maxSteps": { "type": "integer", "minimum": 1, "maximum": 60, "default": 30, "description": "步骤上限，超限即失败" },
           "deadlineSeconds": { "type": "integer", "minimum": 60, "maximum": 3600, "default": 600, "description": "run 总时长上限，超时即失败。注意与 C2 会话的 idleTimeoutSeconds(600) 是两个概念：前者是 run 寿命，后者是 session 空闲回收" },
@@ -2697,7 +2697,9 @@
           "profileId": {
             "type": "string",
             "nullable": true,
-            "description": "创建时从 RunTaskRequest 快照下来的 Profile ID，此后不随 Profile 变化；未带 Profile（匿名）的任务为 null。与 profileVersion 成对，要么都有要么都无"
+            "maxLength": 64,
+            "pattern": "^prof_[A-Za-z0-9_]+$",
+            "description": "创建时从 RunTaskRequest 快照下来的 Profile ID，此后不随 Profile 变化；未带 Profile（匿名）的任务为 null。与 profileVersion 成对，要么都有要么都无；pattern 与 C5 的 ProfileMeta.profileId 一致"
           },
           "profileVersion": {
             "type": "integer",
