@@ -52,6 +52,8 @@ npm run check:contracts
 - **加字段要先说**：你的改动影响别人怎么传参，PR 里写清楚"谁提供、谁消费"。
 - WebSocket 帧协议暂时不在 OpenAPI 里（骨架边界），M2 实现时要补 schema。
 
+**细则看 [`packages/contracts/CONTRIBUTING.md`](packages/contracts/CONTRIBUTING.md)**：`check:contracts` 的 12 种报错各是什么意思、错误码该加在哪一行、可空字段只有哪两种写法、409 扩展错误体为什么必须写成 `allOf`。改契约前先看这份，能省掉大部分返工。
+
 ## 5. 分支与提交
 
 ```bash
