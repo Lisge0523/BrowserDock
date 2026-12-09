@@ -54,6 +54,8 @@
 | `profile-login-required` | 409 | Profile 存档里的登录态已失效，必须人工重新登录 | 跳 Profile 登录流程，**不要**自动重试；提示用户重新登录该 Profile |
 | `profile-not-verified` | 409 | 登录态存在但未通过可用性校验，当前不允许拿去跑任务 | 让用户在 Profile 页完成校验后再建会话；**不要**绕过校验直接重试 |
 | `profile-version-invalid` | 400 | `profileVersion` 指向的 Profile 版本不存在（版本号本身合法、成对参数也齐，只是该版本查不到）。**与 `invalid-argument` 分开**：成对校验缺失属参数结构错，改参数重提即可；版本不存在要用户重新选 Profile，客户端动作不同 | 提示「该版本不存在，请重新选择 Profile」并重开选择器；**不要**当作参数错误自动重试 |
+| `profile-not-found` | 404 | `profileRef` 指向的 Profile 从未签发过（不存在）。由 C5 `loadProfile` 产生，C2 建会话时原样透传 | 刷新 `/profiles` 列表后重选；**不要**自动重试，也**不要**降级为匿名会话（否则会拿到「看似成功、其实是新 Profile」的会话） |
+| `profile-deleted` | 410 | `profileRef` 指向的 Profile 已删除（墓碑，`profileId` 永不复用）。已 pin 的 in-flight 会话不受影响，只阻止新建 | 回 `/profiles` 重选；不要重建同 id 的 Profile |
 | `worker-capacity-exhausted` | 429 | 项目并发会话数已达上限 | 退避重试（指数退避，≥30s）；UI 提示"排队中"，不要当成故障 |
 | `worker-unavailable` | 503 | 无可用 worker / 容器池为空 / 调度失败 | 退避重试 3 次；仍失败则告知用户稍后再试 |
 | `queue-full` | 429 | M3 自己的任务队列已满（还没轮到建会话；与 M2 的 `worker-capacity-exhausted` 不是一回事——后者是并发 4 已占满） | 退避重试（≥10s）；UI 提示「排队中，稍后自动开始」，不要重提任务 |
@@ -70,8 +72,8 @@
 - ✅ C3 事件模型（`RunStatus`/`RunEventType`/`RunFailReason`/`StepErrorCode`/`ActionType`/`TaskEvent`/`RunTaskResponse`）已合入真源，2026-12-08
 - ✅ C3 读取侧 11 个 path（`getRun`/`listRunEvents`/`stopRun`/`takeoverRun`/`returnRun`/`confirmRun`/`listCases`/`listTasks`/`getTask`/`listRunArtifacts`/`getRunArtifactContent`）已合入真源，2026-12-08
 - ✅ C4 录像读取侧 2 个 path（`getRecording` / `listRecordingFrames`）已合入真源，2026-12-08：**录像与 session 解耦**——会话 GC 后 30 天内仍可查，故这两个接口只返 `recording-not-found`，永不返 `session-not-found`
-- ✅ C5 Profile 对接面（`loadProfile` / `ProfileConflictError`）已合入真源，2026-12-08：`profileRef` 不落库不入日志，409 走 `allOf[ErrorBody]` 扩展体带版本上下文
-- 📊 合计：**28 path / 30 operation / 64 schema / 22 错误码**（main@60c483d 合入 PR #5 后 rebase，2026-12-09 实算）
+- ✅ C5 Profile 对接面：**`/profiles/*` 与 `/storage-refs/*` 归 C5 契约（overlay），M2 真源不再定义**。2026-12-09 修正：PR #6 曾把 `POST /profiles/load` 放进真源，与 C5 overlay 重复，现已移除——同一 operation 两份定义会变成静默覆盖源，谁后合谁生效。M2 真源只保留两个双方共用的 schema：`LoadProfileRequest`（M2 作为调用方的请求体）与 `ProfileConflictError`（M2 的 409 响应体，**唯一所有者是 C2 真源**）
+- 📊 合计：**27 path / 29 operation / 64 schema / 24 错误码**（main@1b441f7 合入 PR #6 后再改，2026-12-09 实算）。C5 契约合入后预期 **34 / 38 / 74 / 29**（C5 带来 7 path / 9 op / 10 新增 schema / 5 个新码，其余与真源重叠）
 - ✅ 与 M3 的对接结论已落库：`observationId` / `ref`（下标语义）/ `staleRef` / `wait` / `InputEvent`（WS 上行）/ `ErrorCode`
 - ⚠️ Java DTO 生成：骨架阶段未接入，Week 1 由 M2/M3 认领人补 `openapi-generator-maven-plugin`
 - ⚠️ WebSocket 帧协议（C2 的 screencast 部分）无法用 OpenAPI 表达，真源另立 `ws/v0.1.md`，本文件只留指针
