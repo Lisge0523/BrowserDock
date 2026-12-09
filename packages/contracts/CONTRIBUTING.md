@@ -144,7 +144,7 @@ npm run check:contracts
 | `profile-` | 6 个（`profile-version-*`、`profile-not-found`、`profile-deleted`、`profile-login-required`、`profile-not-verified`） | M6 产，**409 的三个码由 C2 真源定义**（见 §7） |
 | `storage-` / `eval-` | （暂无，预留） | M6 |
 
-> `README.md` 的《前缀分配》表只列了 9 个前缀，实测枚举里还有 `invalid-` / `queue-` / `task-` / `artifact-` / `recording-` 在用。**以本表为准**。要补 README 就单独提一个小 PR，别夹带在功能 PR 里。
+> 本表是 `README.md`《前缀分配》的镜像，**两边必须逐行一致**——增删前缀时两处同时改。`README.md` 是对外那份（`check:contracts` 读它取码表），本表多了「现有码」一列方便查证；两者冲突时以 `README.md` 为准，并当轮补齐本表。
 
 ---
 
