@@ -41,6 +41,13 @@ apps/server/data/
 recordings/
 screenshots/
 
+# browser-worker / server 镜像构建的 Maven 种子目录
+# docker-compose 的 additional_contexts 兜底指向 deploy/.m2；目录本身必须存在
+# （否则 compose 直接报路径不存在），内容不能进仓库（几百 MB 依赖）。
+# 配了 M2_REPO 就指向宿主 ~/.m2/repository，这里只留空目录占位。
+deploy/.m2/*
+!deploy/.m2/.gitkeep
+
 # ===== 临时文件 =====
 *.tmp
 *.swp
