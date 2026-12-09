@@ -1,50 +1,221 @@
 package com.minibrowser.worker.service;
 
+import com.microsoft.playwright.Browser;
+import com.microsoft.playwright.BrowserContext;
+import com.microsoft.playwright.BrowserType;
+import com.microsoft.playwright.Page;
+import com.microsoft.playwright.Playwright;
+import com.microsoft.playwright.PlaywrightException;
+import com.microsoft.playwright.options.ScreenshotType;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 
 import java.util.Map;
-import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 
 /**
- * 会话管理骨架（契约 C2）。
- * 边界缺陷（一期必须在实现时解决，此处先标注）：
- * 1. 当前仅为内存 Map，进程重启即丢失；正式版需以 Redis 存状态并支持断线恢复 ≤10s；
- * 2. 控制权锁尚未实现；正式版需 Redis 锁 + 版本号 CAS，保证同一 Session 同时只有一个控制方；
- * 3. 未接 Playwright 真实进程；M2 认领人需补 createSession → Playwright 启动 Chromium。
+ * 真正的浏览器会话管理：一个 sessionId 一个 Chromium 进程。
+ *
+ * <p>**为什么每个会话一个单线程 Executor，而不是直接调 Page 的方法**：
+ * Playwright 的 Page 不是线程安全的，且它的所有调用都必须发生在创建它的那个线程上
+ * （官方文档写得很清楚，但踩过的都知道报错信息很隐晦）。server 是并发的——
+ * 观察、动作、截图可能同时打过来，直接调就会偶发 {@code Object doesn't exist}。
+ * 用一个单线程池把该会话的所有操作串起来，是这个问题最省事的正解。
+ *
+ * <p>**已知边界（一期接受，Week2 再说）**：
+ * <ul>
+ *   <li>会话表在内存里，进程重启即丢。恢复靠 server 侧的 READY + worker 失联检测，
+ *       不是靠本地持久化——本地持久化也救不回来，浏览器进程已经没了。</li>
+ *   <li>一个 worker 进程只跑得动有限个 Chromium（实测 4 个 720p 大约吃 1.5GB）。
+ *       并发不在这里做，靠容器横向扩，见 application.yml 的注释。</li>
+ *   <li>控制权锁不在这里，在 server 侧的 Redis（M2 的 CAS）。worker 是无状态的执行手，
+ *       不做权限判断——它收到什么就做什么，判断错了是 server 的 bug。</li>
+ * </ul>
  */
 @Service
 public class BrowserSessionService {
 
-    private final Map<String, SessionState> sessions = new ConcurrentHashMap<>();
+    private static final Logger log = LoggerFactory.getLogger(BrowserSessionService.class);
 
-    public String createSession(String projectId) {
-        String sessionId = UUID.randomUUID().toString();
-        sessions.put(sessionId, new SessionState(sessionId, projectId, "STARTING"));
+    private final Map<String, Session> sessions = new ConcurrentHashMap<>();
+    private final boolean headless;
+
+    public BrowserSessionService(@Value("${worker.chromium.headless:true}") boolean headless) {
+        this.headless = headless;
+    }
+
+    public String start(String sessionId, int width, int height) {
+        if (sessions.containsKey(sessionId)) {
+            // 幂等：同一个 sessionId 重复 start 直接返回，不新开一个浏览器。
+            // 不这么做的话，server 侧一次重试就会漏一个无人回收的 Chromium。
+            return sessionId;
+        }
+        Session session = new Session(sessionId, width, height, headless);
+        sessions.put(sessionId, session);
+        try {
+            session.submit(() -> {
+                session.init();
+                return null;
+            }).get(20, TimeUnit.SECONDS);
+        } catch (Exception e) {
+            sessions.remove(sessionId);
+            session.closeQuietly();
+            throw new IllegalStateException("启动 Chromium 失败: " + e.getMessage(), e);
+        }
+        log.info("worker 已启动会话 {} ({}x{})", sessionId, width, height);
         return sessionId;
     }
 
-    public SessionState getSession(String sessionId) {
-        return sessions.get(sessionId);
+    public boolean exists(String sessionId) {
+        Session s = sessions.get(sessionId);
+        return s != null && s.isOpen();
     }
 
-    public void stopSession(String sessionId) {
-        SessionState state = sessions.get(sessionId);
-        if (state != null) {
-            state.status = "STOPPED";
+    public void stop(String sessionId) {
+        Session s = sessions.remove(sessionId);
+        if (s != null) {
+            s.closeQuietly();
+            log.info("worker 已关闭会话 {}", sessionId);
         }
     }
 
-    /** 会话状态可变对象；一期实现时应改为不可变 + 事件溯源，便于回放对齐。 */
-    public static class SessionState {
-        public final String sessionId;
-        public final String projectId;
-        public volatile String status;
+    /** 截一张 JPEG。给 C2 的 observation 用。 */
+    public byte[] screenshot(String sessionId, int quality) {
+        Session s = require(sessionId);
+        try {
+            return s.submit(() -> s.page.screenshot(new Page.ScreenshotOptions()
+                    .setType(ScreenshotType.JPEG)
+                    .setQuality(quality))).get(10, TimeUnit.SECONDS);
+        } catch (Exception e) {
+            throw new IllegalStateException("截图失败: " + e.getMessage(), e);
+        }
+    }
 
-        public SessionState(String sessionId, String projectId, String status) {
+    public String currentUrl(String sessionId) {
+        Session s = require(sessionId);
+        try {
+            return s.submit(() -> s.page.url()).get(5, TimeUnit.SECONDS);
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    public void navigate(String sessionId, String url) {
+        Session s = require(sessionId);
+        try {
+            s.submit(() -> {
+                s.page.navigate(url);
+                return null;
+            }).get(30, TimeUnit.SECONDS);
+        } catch (Exception e) {
+            throw new IllegalStateException("导航失败: " + e.getMessage(), e);
+        }
+    }
+
+    private Session require(String sessionId) {
+        Session s = sessions.get(sessionId);
+        if (s == null || !s.isOpen()) {
+            // 404 由 Controller 翻译成"会话不在本 worker 上"，不要在这里拼 HTTP 语义
+            throw new SessionNotFound(sessionId);
+        }
+        return s;
+    }
+
+    public static class SessionNotFound extends RuntimeException {
+        public SessionNotFound(String sessionId) {
+            super("worker 上没有会话 " + sessionId);
+        }
+    }
+
+    /** 一个会话的全部 Playwright 对象 + 它专属的单线程。 */
+    private static final class Session {
+        final String sessionId;
+        final int width;
+        final int height;
+        final boolean headless;
+        final ExecutorService exec;
+
+        Playwright playwright;
+        Browser browser;
+        BrowserContext context;
+        Page page;
+        volatile boolean open;
+
+        Session(String sessionId, int width, int height, boolean headless) {
             this.sessionId = sessionId;
-            this.projectId = projectId;
-            this.status = status;
+            this.width = width;
+            this.height = height;
+            this.headless = headless;
+            // 线程池必须在构造器里建：放到字段初始化位会先于 sessionId 赋值执行，
+            // 而线程名要用 sessionId，编译直接报"可能尚未初始化"。
+            this.exec = Executors.newSingleThreadExecutor(r -> {
+                Thread t = new Thread(r, "pw-" + sessionId);
+                t.setDaemon(true);
+                return t;
+            });
+        }
+
+        void init() {
+            playwright = Playwright.create();
+            browser = playwright.chromium().launch(new BrowserType.LaunchOptions()
+                    .setHeadless(headless)
+                    // 容器里常见的两个坑：/dev/shm 太小会崩、root 下 sandbox 起不来。
+                    // 这两个参数不是"优化"，是能不能跑起来的问题。
+                    .setArgs(java.util.List.of("--disable-dev-shm-usage", "--no-sandbox")));
+            context = browser.newContext(new Browser.NewContextOptions()
+                    .setViewportSize(width, height));
+            page = context.newPage();
+            page.navigate("about:blank");
+            open = true;
+        }
+
+        boolean isOpen() {
+            return open;
+        }
+
+        <T> java.util.concurrent.Future<T> submit(java.util.concurrent.Callable<T> task) {
+            return exec.submit(task);
+        }
+
+        void closeQuietly() {
+            open = false;
+            try {
+                exec.submit(() -> {
+                    closeQuietlyOnOwnThread();
+                    return null;
+                }).get(10, TimeUnit.SECONDS);
+            } catch (InterruptedException | ExecutionException | TimeoutException | RuntimeException e) {
+                log.warn("关闭会话 {} 时出错（忽略）: {}", sessionId, e.toString());
+            } finally {
+                exec.shutdownNow();
+            }
+        }
+
+        private void closeQuietlyOnOwnThread() {
+            close(page);
+            close(context);
+            close(browser);
+            close(playwright);
+        }
+
+        private void close(AutoCloseable c) {
+            if (c == null) {
+                return;
+            }
+            try {
+                c.close();
+            } catch (Exception e) {
+                // 关闭阶段的异常只能记日志：进程可能已经没了、CDP 连接可能已断，
+                // 这时候再把异常抛出去，会让"会话已停"这个事实变成一个 500。
+                log.debug("关闭 {} 时出错（忽略）: {}", c.getClass().getSimpleName(), e.toString());
+            }
         }
     }
 }
