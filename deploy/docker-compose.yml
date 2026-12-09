@@ -30,7 +30,21 @@ services:
       timeout: 3s
       retries: 10
 
+  # ---------------------------------------------------------------------------
+  # minio 是**可选**服务，默认不启动：docker compose --profile minio up
+  #
+  # 为什么要打 profile 而不是默认起：
+  # 2026-12-09 两个官方源都拉不下来——Docker Hub 返回 "error from registry: denied"，
+  # quay.io 返回 401（该仓库现在要登录）。如果它还在默认启动序列里，一个拉不下来的
+  # 镜像会让整条 `docker compose up` 卡死，连 postgres/redis 都起不来。
+  #
+  # 一期截图不走对象存储服务：抽了 ObjectStore 接口，先用本地文件实现。契约里的
+  # Screenshot.key + Screenshot.url 照旧成立——url **仍然是带 exp+sig 的预签名语义**
+  # （5 分钟有效、改 key 或过期即 403），只是签发方从 MinIO 换成 M2 自己。
+  # Week2 镜像能拉了，`docker compose --profile minio up` 切回来，业务代码只换一个实现类。
+  # ---------------------------------------------------------------------------
   minio:
+    profiles: ['minio']
     image: minio/minio:latest
     command: server /data --console-address ':9001'
     environment:
@@ -58,17 +72,29 @@ services:
       # 容器内走服务名，不受宿主机端口覆盖影响
       REDIS_HOST: redis
       REDIS_PORT: 6379
+      # 下面四个只有切到 MinIO 实现时才读，一期用本地文件 ObjectStore 时是死配置，
+      # 留着是为了 `--profile minio` 一开就能用，不必再回来改这个文件。
       MINIO_ENDPOINT: http://minio:9000
       MINIO_ACCESS_KEY: ${MINIO_USER:-minioadmin}
       MINIO_SECRET_KEY: ${MINIO_PASSWORD:-minioadmin}
       MINIO_BUCKET: minibrowser
+      # 一期的对象存储就是这几个变量（本地磁盘），MinIO 那组先挂着不用。
+      # public-base-url 必须写宿主机能访问到的地址：Screenshot.url 是给 M3/M4 直接用的绝对地址。
+      OBJECT_STORE_ROOT: /app/data/objects
+      OBJECT_STORE_PUBLIC_BASE: ${OBJECT_STORE_PUBLIC_BASE:-http://localhost:8080/api}
+      OBJECT_STORE_URL_TTL: '300'
+      OBJECT_STORE_SECRET: ${OBJECT_STORE_SECRET:-dev-only-not-for-production}
+    volumes:
+      # 截图存这里。不挂卷的话容器一重建，24h 生命周期内的图就全没了，
+      # 而 M3 的事件轨迹里还留着 key——查历史时点开就是 404。
+      - ./data/objects:/app/data/objects
     depends_on:
       postgres:
         condition: service_healthy
       redis:
         condition: service_healthy
-      minio:
-        condition: service_started
+      # 刻意不依赖 minio：它带 profiles，默认不在启动序列里，写进来会让
+      # `docker compose up` 直接报 service minio is not enabled。一期不碰对象存储。
 
   browser-worker:
     build:

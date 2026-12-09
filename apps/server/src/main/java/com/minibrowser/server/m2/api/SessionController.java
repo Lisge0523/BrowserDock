@@ -13,9 +13,9 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 /**
- * C2 会话的 HTTP 面。5 个操作里的 4 个（create / get / list / stop），
- * {@code observation} 等 worker 能出真截图再接，接口先不占位——占一个返回假数据的位
- * 比没有这个接口更糟，调用方会以为它已经能用。
+ * C2 会话的 HTTP 面。已接上的操作：create / get / list / stop / observation。
+ * 还差 {@code act}、{@code snapshots}、{@code control}、{@code ws-ticket}——那些要等
+ * 控制权 CAS 和 WS 起来，同样不占位：返假数据比没有这个接口更糟，调用方会以为它已经能用。
  *
  * <p>Controller 里**没有任何业务判断**：不校验状态、不算容量、不碰数据库。
  * 那些全在 {@link SessionService}。这里只做三件事：取 X-Project-Id、转发、包装状态码。
@@ -58,6 +58,17 @@ public class SessionController {
             @RequestHeader(value = "X-Project-Id", required = false) String projectId,
             @PathVariable String sessionId) {
         return sessions.get(requireProject(projectId), sessionId);
+    }
+
+    /**
+     * 取一次观察。**不续期空闲计时**——轮询这个接口不等于会话活跃，
+     * 详细原因写在 {@code SessionService.observe} 的注释里。
+     */
+    @GetMapping("/{sessionId}/observation")
+    public ObservationDtos.Observation observe(
+            @RequestHeader(value = "X-Project-Id", required = false) String projectId,
+            @PathVariable String sessionId) {
+        return sessions.observe(requireProject(projectId), sessionId);
     }
 
     /** 幂等：重复调用返 202，已 STOPPED 也不报错（契约 stopSession 的 description 原文）。 */

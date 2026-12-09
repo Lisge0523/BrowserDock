@@ -23,6 +23,37 @@
         "responses": { "200": { "description": "OK" } }
       }
     },
+    "/media/{key}": {
+      "get": {
+        "tags": ["C2 会话"],
+        "operationId": "getMediaObject",
+        "summary": "C2 读取对象（签名即凭证，一期本地存储）",
+        "description": "Screenshot.url 指向的就是这里。**这个地址本身就是凭证**：exp 与 sig 由服务端签发，绑定 key 与过期时刻，所以调它不需要 X-Project-Id，也不需要 JWT——浏览器 <img src> 能直接加载。改 key 或过期都返回 403，且不可续期，只能重新观察或调 /snapshots 换一条新地址。\n\n一期没有对象存储服务（MinIO 镜像源不可用），url 由 M2 自己签发；Week2 切到 MinIO 后 url 变成桶的预签名直连，**本路径保留但不再被任何响应引用**。调用方不要硬编码这个路径，一律用响应里的 url 字段。",
+        "security": [],
+        "parameters": [
+          { "name": "key", "in": "path", "required": true, "schema": { "type": "string" }, "description": "对象 key，单段，不含斜杠（如 obs-<sessionId>-<uuid>.jpg）。由服务端生成，调用方从 Screenshot.key 取，不要自己拼" },
+          { "name": "exp", "in": "query", "required": true, "schema": { "type": "integer", "format": "int64" }, "description": "过期时刻，Unix 秒。由签名覆盖，改了必然验签失败" },
+          { "name": "sig", "in": "query", "required": true, "schema": { "type": "string" }, "description": "HMAC-SHA256 十六进制签名" }
+        ],
+        "responses": {
+          "200": {
+            "description": "对象字节",
+            "content": {
+              "image/jpeg": { "schema": { "type": "string", "format": "binary" } },
+              "application/octet-stream": { "schema": { "type": "string", "format": "binary" } }
+            }
+          },
+          "403": {
+            "description": "签名不匹配、缺少 exp/sig、或地址已过期。code = media-url-invalid",
+            "content": { "application/problem+json": { "schema": { "$ref": "#/components/schemas/ErrorBody" } } }
+          },
+          "404": {
+            "description": "对象不存在或已过 24h 生命周期被清理。code = media-not-found",
+            "content": { "application/problem+json": { "schema": { "$ref": "#/components/schemas/ErrorBody" } } }
+          }
+        }
+      }
+    },
     "/sessions": {
       "post": {
         "tags": ["C2 会话"],
@@ -1705,7 +1736,7 @@
       "ErrorCode": {
         "type": "string",
         "description": "全组错误码，封闭枚举。规则见 packages/contracts/README.md「错误码规则」：只追加、不删除、不改名；kebab-case 且带域前缀；调用方按 code 分支，不要按 HTTP 状态猜。各模块在自己的前缀下追加。",
-        "enum": ["invalid-argument", "unauthenticated", "project-mismatch", "session-not-found", "session-state-conflict", "session-version-conflict", "observation-stale", "worker-capacity-exhausted", "worker-unavailable", "queue-full", "internal", "auth-email-taken", "auth-invalid-credentials", "auth-too-many-attempts", "profile-version-invalid", "profile-not-found", "profile-deleted", "run-not-found", "task-not-found", "artifact-not-found", "profile-version-conflict", "profile-login-required", "profile-not-verified", "recording-not-found"]
+        "enum": ["invalid-argument", "unauthenticated", "project-mismatch", "session-not-found", "session-state-conflict", "session-version-conflict", "observation-stale", "worker-capacity-exhausted", "worker-unavailable", "queue-full", "media-url-invalid", "media-not-found", "internal", "auth-email-taken", "auth-invalid-credentials", "auth-too-many-attempts", "profile-version-invalid", "profile-not-found", "profile-deleted", "run-not-found", "task-not-found", "artifact-not-found", "profile-version-conflict", "profile-login-required", "profile-not-verified", "recording-not-found"]
       },
       "Viewport": {
         "type": "object",
@@ -2906,7 +2937,7 @@
       },
       "LoadProfileRequest": {
         "type": "object",
-        "description": "C5 加载登录态的入参。profileRef 不透明，任何一方都不解析内容、不落库、不打日志。",
+        "description": "M2 调 C5 `POST /profiles/load` 的请求体。**本 schema 的唯一所有者是 C2 真源**：C5 overlay 不得再定义同名列（同名会整份覆盖，不是字段合并，反向漂移会被静默吞掉），只能引用。profileRef 不透明，任何一方都不解析内容、不落库、不打日志。",
         "required": ["profileRef", "sessionId"],
         "properties": {
           "profileRef": {
@@ -2915,7 +2946,13 @@
             "pattern": "^prf_[A-Za-z0-9_]+@v[1-9][0-9]*$",
             "description": "不透明引用，形如 prf_<profileId>@v<N>，约束与 CreateSessionRequest.profileRef 一致。C5 内部解析版本并校验是否仍为最新"
           },
-          "sessionId": { "type": "string", "description": "目标会话：加载完成后该会话的浏览器携带此登录态" }
+          "sessionId": { "type": "string", "description": "目标会话：加载完成后该会话的浏览器携带此登录态。C5 只把它当幂等键，不校验该 session 是否已落库——M2 在收到 409 前尚未落会话，ID 是内存预生成、失败即弃" },
+          "purpose": {
+            "type": "string",
+            "enum": ["run", "verify"],
+            "default": "run",
+            "description": "加载用途，与 CreateSessionRequest.purpose 同一枚举、同一语义。run=正常执行任务，C5 只对 status=VALID 签发 ref；verify=M6 验证登录态的唯一通道，C5 对 UNVERIFIED 放行一次、ref 只用于加载页面、不进 run 记录。不传按 run 处理。**M2 原样透传，不自行改写、也不因 profileRef 为空而省略**。C5 的幂等键是 (sessionId, profileRef, purpose) 三元组，漏传 purpose 会让 verify 与 run 复用同一个 ref"
+          }
         }
       },
       "RecordingFrame": {

@@ -3,7 +3,9 @@ package com.minibrowser.server.m2.service;
 import com.minibrowser.server.m2.domain.BrowserSessionEntity;
 import com.minibrowser.server.m2.domain.BrowserSessionRepository;
 import com.minibrowser.server.m2.api.ApiException;
+import com.minibrowser.server.m2.api.ObservationDtos;
 import com.minibrowser.server.m2.api.SessionDtos;
+import com.minibrowser.server.m2.storage.ObjectStore;
 import com.minibrowser.server.m2.worker.WorkerGateway;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -44,14 +46,26 @@ public class SessionService {
 
     private final BrowserSessionRepository repo;
     private final WorkerGateway worker;
+    private final ObjectStore store;
+    private final ObservationRegistry observations;
     private final int maxSessions;
+    private final int screenshotQuality;
+    private final int maxNodes;
 
     public SessionService(BrowserSessionRepository repo,
                           WorkerGateway worker,
-                          @Value("${app.m2.max-sessions:4}") int maxSessions) {
+                          ObjectStore store,
+                          ObservationRegistry observations,
+                          @Value("${app.m2.max-sessions:4}") int maxSessions,
+                          @Value("${app.m2.screenshot-quality:70}") int screenshotQuality,
+                          @Value("${app.m2.observation-max-nodes:300}") int maxNodes) {
         this.repo = repo;
         this.worker = worker;
+        this.store = store;
+        this.observations = observations;
         this.maxSessions = maxSessions;
+        this.screenshotQuality = screenshotQuality;
+        this.maxNodes = maxNodes;
     }
 
     @Transactional
@@ -130,6 +144,95 @@ public class SessionService {
         e.setStatus("STOPPED");
         e.setStoppedAt(Instant.now());
         repo.save(e);
+
+        // 会话没了，最近一次观察的凭据必须一起废掉。留着它不会造成安全问题
+        // （worker 那边浏览器已经关了，任何 act 都会 503），但会让一个本该 409 的
+        // 旧 observationId 走进 worker 再炸一次，错误码和错误原因都对不上。
+        observations.invalidate(sessionId);
+    }
+
+    /**
+     * 取一次观察：节点表 + 截图。
+     *
+     * <p>**不续期空闲计时**。这是契约里写死的一条，也是最容易被"顺手优化"掉的一条：
+     * 调用方一旦开始轮询 observation 等页面加载完，如果这个接口续期，会话就永远回收不掉，
+     * 空闲阈值形同虚设，最后是 worker 上堆满没人管的 Chromium。
+     * 判据在 {@code lastActiveAt}，这里连碰都不碰。
+     *
+     * <p>**不加 {@code @Transactional}**：这个方法中间要调 worker（一次 evaluate + 一次截图，
+     * 慢的时候几百毫秒到几秒）。包在事务里等于把一条数据库连接摁在那儿陪着等 HTTP，
+     * 并发一上来连接池先耗尽。所以拆成"读会话 → 调 worker → 存对象 → 顺手更新 currentUrl"，
+     * 每次落库各自短事务。
+     */
+    public ObservationDtos.Observation observe(String projectId, String sessionId) {
+        BrowserSessionEntity e = load(projectId, sessionId);
+        if (!"READY".equals(e.getStatus())) {
+            // 409 而不是 400：请求本身没毛病，是当前状态不允许。调用方该做的是
+            // "别急，等会儿再来 / 去把会话停掉重开"，不是一个字段一个字段地改请求。
+            // 用 session-state-conflict 而不是自造 session-not-ready：ErrorCode 是封闭枚举，
+            // 现编的码在 types.ts 里落不成字面量，前端 switch 只会掉进 default。
+            throw new ApiException(409, "session-state-conflict",
+                    "会话当前状态是 " + e.getStatus() + "，只有 READY 才能观察");
+        }
+
+        WorkerGateway.Capture cap;
+        try {
+            cap = worker.capture(sessionId, screenshotQuality, maxNodes);
+        } catch (WorkerGateway.WorkerUnavailableException ex) {
+            log.error("M2 会话 {} 观察失败", sessionId, ex);
+            throw new ApiException(503, "worker-unavailable",
+                    "浏览器 worker 暂时取不到这一帧，可稍后重试");
+        }
+
+        long capturedAt = System.currentTimeMillis();
+        String observationId = UUID.randomUUID().toString();
+
+        ObservationDtos.Screenshot shot = null;
+        if (cap.jpeg() != null && cap.jpeg().length > 0) {
+            try {
+                String key = store.put("obs/" + sessionId, cap.jpeg(), "image/jpeg");
+                shot = new ObservationDtos.Screenshot(key, store.url(key), store.urlTtlSeconds(),
+                        cap.shotWidth() > 0 ? cap.shotWidth() : cap.viewportWidth(),
+                        cap.shotHeight() > 0 ? cap.shotHeight() : cap.viewportHeight(),
+                        "jpeg", capturedAt);
+            } catch (RuntimeException ex) {
+                // 存不下图不等于观察失败。图是附件，节点表才是主体——
+                // 因为磁盘满了就返回 500，会让 M3 连"页面现在长什么样"都拿不到。
+                log.warn("M2 会话 {} 截图落盘失败，本次按无图返回: {}", sessionId, ex.toString());
+            }
+        }
+
+        // currentUrl 顺手更新：会话列表要显示"这个会话停在哪一页"。注意这只写 current_url，
+        // 不写 last_active_at —— 更新展示信息和"续期"是两件事，混在一起就守不住上面的承诺。
+        if (cap.url() != null && !cap.url().isBlank() && !cap.url().equals(e.getCurrentUrl())) {
+            e.setCurrentUrl(cap.url());
+            repo.save(e);
+        }
+
+        observations.put(sessionId, observationId, capturedAt);
+
+        List<ObservationDtos.Node> nodes = cap.nodes().stream()
+                .map(n -> new ObservationDtos.Node(n.ref(), n.role(), n.name(), n.value(), n.htmlTag(),
+                        new ObservationDtos.Bounds(n.bounds().x(), n.bounds().y(),
+                                n.bounds().width(), n.bounds().height()),
+                        n.enabled(), n.focused(), n.inViewport()))
+                .toList();
+
+        return new ObservationDtos.Observation(
+                observationId,
+                sessionId,
+                e.getStatus(),
+                new SessionDtos.Control(e.getControlHolder(), e.getControlVersion(),
+                        e.getControlChangedAt() == null ? null : e.getControlChangedAt().toEpochMilli()),
+                cap.url(),
+                cap.title(),
+                new SessionDtos.Viewport(cap.viewportWidth(), cap.viewportHeight()),
+                shot,
+                nodes,
+                cap.nodeTotal(),
+                cap.truncated(),
+                null,   // dialog：一期不接，见 ObservationDtos.DialogInfo 的注释
+                capturedAt);
     }
 
     /**

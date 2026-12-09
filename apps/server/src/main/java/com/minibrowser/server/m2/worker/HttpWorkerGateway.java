@@ -1,5 +1,6 @@
 package com.minibrowser.server.m2.worker;
 
+import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
@@ -10,6 +11,8 @@ import org.springframework.web.client.RestClient;
 
 import java.net.http.HttpClient;
 import java.time.Duration;
+import java.util.Base64;
+import java.util.List;
 import java.util.Map;
 
 /**
@@ -99,6 +102,59 @@ public class HttpWorkerGateway implements WorkerGateway {
         }
     }
 
+    @Override
+    public Capture capture(String sessionId, int quality, int maxNodes) {
+        WorkerObservationResponse res;
+        try {
+            res = httpLong.get()
+                    .uri("/internal/sessions/{id}/observation?quality={q}", sessionId, quality)
+                    .retrieve()
+                    .body(WorkerObservationResponse.class);
+        } catch (Exception e) {
+            throw new WorkerUnavailableException("调用 worker 取观察失败，sessionId=" + sessionId, e);
+        }
+        if (res == null) {
+            throw new WorkerUnavailableException("worker 返回空观察，sessionId=" + sessionId);
+        }
+        byte[] jpeg = null;
+        int shotW = 0;
+        int shotH = 0;
+        if (res.screenshot() != null && res.screenshot().base64() != null) {
+            try {
+                jpeg = Base64.getDecoder().decode(res.screenshot().base64());
+                shotW = res.screenshot().width();
+                shotH = res.screenshot().height();
+            } catch (IllegalArgumentException e) {
+                // base64 坏了不是"没有图"，是传输被截断。按无图继续比抛 500 合理：
+                // 观察的主体是节点表，图只是附件。
+                log.warn("worker 返回的截图 base64 解不开，按无图继续，sessionId={}", sessionId);
+                jpeg = null;
+            }
+        }
+        int vw = res.viewport() == null ? 0 : res.viewport().width();
+        int vh = res.viewport() == null ? 0 : res.viewport().height();
+        List<Node> nodes = res.nodes() == null ? List.of() : res.nodes();
+        return new Capture(res.url(), res.title(), vw, vh, nodes,
+                res.nodeTotal(), res.truncated(), jpeg, shotW, shotH);
+    }
+
     record WorkerStartResponse(String workerId) {
+    }
+
+    /**
+     * worker 的原始响应。字段名和 {@code WorkerObservation} 一一对应。
+     *
+     * <p>这里不复用对外契约的 DTO：内部结构变了不该惊动契约，契约变了也不该逼 worker 跟着改。
+     * 中间这层映射看起来是"重复定义"，实际上是把两个独立演进的东西隔开的那道墙。
+     */
+    @JsonIgnoreProperties(ignoreUnknown = true)
+    record WorkerObservationResponse(String url, String title, Viewport viewport,
+                                     int nodeTotal, boolean truncated,
+                                     List<Node> nodes, Shot screenshot) {
+        record Viewport(int width, int height) {
+        }
+
+        record Shot(int width, int height, String format, String base64) {
+        }
     }
 }

@@ -98,6 +98,43 @@ public class BrowserSessionService {
         }
     }
 
+    /**
+     * 一次完整观察：节点表 + 截图，**在同一个任务里取**。
+     *
+     * <p>为什么不分两次调用（先取节点、再取截图）：两次之间页面可能已经变了，
+     * 交出去的节点坐标和图对不上，M3 会照着图点错地方，而日志上一切正常。
+     * 放同一个 submit 里，至少保证两者是"同一瞬间"的。
+     *
+     * <p>截图失败**不阻塞**观察：契约里 {@code screenshot} 本来就是可空字段
+     * （页面 hidden、渲染超时）。返回空字节，服务端据此把 screenshot 置 null，
+     * 调用方按无图继续——把"没法截图"升级成"观察失败"会让一个次要能力拖垮主链路。
+     */
+    public Snapshot observe(String sessionId, int quality, int maxNodes) {
+        Session s = require(sessionId);
+        try {
+            return s.submit(() -> {
+                PageProbe.Probe probe = PageProbe.probe(s.page, maxNodes);
+                byte[] jpeg = null;
+                try {
+                    jpeg = s.page.screenshot(new Page.ScreenshotOptions()
+                            .setType(ScreenshotType.JPEG)
+                            .setQuality(quality));
+                } catch (RuntimeException e) {
+                    log.debug("会话 {} 截图失败，按无图继续: {}", sessionId, e.toString());
+                }
+                return new Snapshot(probe, jpeg);
+            }).get(30, TimeUnit.SECONDS);
+        } catch (SessionNotFound e) {
+            throw e;
+        } catch (Exception e) {
+            throw new IllegalStateException("观察失败: " + e.getMessage(), e);
+        }
+    }
+
+    /** 观察结果。jpeg 可能为 null（截图失败），节点表始终有值（可能为空）。 */
+    public record Snapshot(PageProbe.Probe probe, byte[] jpeg) {
+    }
+
     public String currentUrl(String sessionId) {
         Session s = require(sessionId);
         try {
