@@ -120,5 +120,5 @@ if (phantom.length > 0) fail(`README 码表写了但 ErrorCode 枚举里没有: 
 
 console.log(
   `[contracts] OK — ${requiredContracts.length} 条契约，${operations.length} 个操作，` +
-    `${codes.length} 个错误码（均已写明客户端动作）`,
+    `${Object.keys(schemas).length} 个 schema，${codes.length} 个错误码（均已写明客户端动作）`,
 )
