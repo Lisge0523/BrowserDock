@@ -118,7 +118,51 @@ if (undocumented.length > 0) fail(`ErrorCode 有码但 README 码表无说明: $
 const phantom = [...documented].filter((c) => !codes.includes(c))
 if (phantom.length > 0) fail(`README 码表写了但 ErrorCode 枚举里没有: ${phantom.join(', ')}`)
 
+// ---- C3 事件码：TaskEvent.errorCode 是三套值域的并集 ----
+//
+// 为什么是 `type:string + nullable + enum` 而不是 `oneOf`：
+//   1) `oneOf` 只在 OAS 3.1 配 if/then 才能表达「type 与值域绑定」，3.0 表达不了，
+//      所以两支/三支 oneOf 都只是类型联合，不比 enum 多说一句「哪个 type 用哪套」；
+//   2) 两支 oneOf 会直接丢第三套（C5 的 profile 三码），是唯一真会打断
+//      run.waiting_config 的写法，已写进 CHANGELOG 的被否方案；
+//   3) Java 侧（openapi-generator 3.0.3）对 oneOf 支持弱，容器上的 nullable 常被
+//      忽略或包成 JsonNullable；enum + nullable 是 3.0 标准组合，两边生成器都稳。
+//
+// 代价是值复制：RunFailReason / StepErrorCode 加码后并集不会自动跟着变。
+// 所以下面用断言机械焊死，不靠人记。
+const taskEventCode = schemas.TaskEvent?.properties?.errorCode
+if (!taskEventCode) fail('TaskEvent 缺少 errorCode 字段')
+if (!Array.isArray(taskEventCode.enum)) {
+  fail('TaskEvent.errorCode 必须是 enum（3 套值域并集），裸 type:string 会让前端拼错一个字母就静默丢事件')
+}
+const C3_UPPER = [...(schemas.RunFailReason?.enum ?? []), ...(schemas.StepErrorCode?.enum ?? [])]
+// C5 的 profile 三码：只在 ErrorCode 里存在时纳入要求，保证本分支不依赖 C5 先合
+const C5_PROFILE_EVENT_CODES = ['profile-version-conflict', 'profile-not-verified', 'profile-login-required']
+const profileEventCodes = codes.filter((c) => C5_PROFILE_EVENT_CODES.includes(c))
+const mustCover = [...new Set([...C3_UPPER, ...profileEventCodes])]
+// 顺序有意为之：先报「写错/重复」这种诊断性错误，再报「少同步」的覆盖缺失。
+// 反过来会让一个错字被淹没在「少了 19 个」的长列表里。
+const dupEventCodes = taskEventCode.enum.filter((c, i) => taskEventCode.enum.indexOf(c) !== i)
+if (dupEventCodes.length > 0) fail(`TaskEvent.errorCode.enum 有重复值: ${[...new Set(dupEventCodes)].join(', ')}`)
+const knownEventCodes = new Set([...codes, ...C3_UPPER])
+const unknownEventCodes = taskEventCode.enum.filter((c) => !knownEventCodes.has(c))
+if (unknownEventCodes.length > 0) {
+  fail(`TaskEvent.errorCode.enum 有不认识的码: ${unknownEventCodes.join(', ')}——既不在 ErrorCode 也不在 RunFailReason/StepErrorCode`)
+}
+const lostEventCodes = mustCover.filter((c) => !taskEventCode.enum.includes(c))
+if (lostEventCodes.length > 0) {
+  fail(`TaskEvent.errorCode.enum 少了 ${lostEventCodes.join(', ')}——RunFailReason/StepErrorCode 加码后没同步`)
+}
+// 两套大写枚举必须互斥：有重叠值就分不清是「终态原因」还是「观察失败原因」
+const overlapEventCodes = (schemas.RunFailReason?.enum ?? []).filter((v) =>
+  (schemas.StepErrorCode?.enum ?? []).includes(v),
+)
+if (overlapEventCodes.length > 0) {
+  fail(`RunFailReason 与 StepErrorCode 有重叠值: ${overlapEventCodes.join(', ')}——两套必须互斥`)
+}
+
 console.log(
   `[contracts] OK — ${requiredContracts.length} 条契约，${operations.length} 个操作，` +
-    `${Object.keys(schemas).length} 个 schema，${codes.length} 个错误码（均已写明客户端动作）`,
+    `${Object.keys(schemas).length} 个 schema，${codes.length} 个错误码（均已写明客户端动作），` +
+    `TaskEvent.errorCode 覆盖 ${mustCover.length} 个事件码`,
 )

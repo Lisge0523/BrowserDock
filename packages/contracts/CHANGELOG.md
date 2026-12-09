@@ -28,6 +28,8 @@
 
 | 12-09 21:27 | #17（补） | **`LoadProfileRequest` 收回 C2 真源**：base 那份只有 `profileRef`/`sessionId`，缺 `purpose`；C5 原本打算在自己的 overlay 里定义同名列去覆盖，但同名 schema 合并是**整份替换、不是字段合并**——这次恰好写全，下次任一方单独改字段就会静默吞掉对方的修改，而 `check.mjs` 不比对同名 schema 的字段差异，CI 全程绿。现已在 base 补 `purpose`（`enum[run,verify]`，`default:run`，不进 `required`），并在 description 里写明本 schema 唯一所有者是 C2 真源 | **M6（C5）**：把 overlay 里的 `LoadProfileRequest` **整段删掉、只引用 base**，不要再输出同名列；同时请复核 patch 里的 `ErrorCode` 是脚本从 base 动态生成还是固化字符串——若是后者，会连带抹掉本月新加的 `media-url-invalid`/`media-not-found`。**M2**：调 `POST /profiles/load` 必须带 `purpose`（verify 场景），C5 的幂等键是 `(sessionId, profileRef, purpose)` 三元组，漏传会让 verify 与 run 复用同一个 ref。**M3 不涉及** |
 
+| 12-09 21:45 | #18（待合） | **`TaskEvent.errorCode` 收窄为三套值域并集**：`type:string` + `nullable` + `enum`(20) = `RunFailReason`(12) ∪ `StepErrorCode`(5) ∪ C5 的 profile 三码，三套互不相交；`description` 改成「按 type 分派，同一事件只能取自己那一套」。`check.mjs` 同一个 PR 加 5 条断言（并集覆盖 / 重复值 / 未知值 / 两套互斥 / 必须是 enum 而非裸 `string`），不单独开 PR —— 脚本是共享热点，合一次比解两次冲突便宜 | **M4 / M5 前端**：`errorCode` 从 `string\|null` 变 20 字面量联合 + `null`。拼错（`LOGIN_REQUIREDD`）和照大写那套写 kebab（`PROFILE_LOGIN_REQUIRED`）现在**编译期报 TS2820 并给 Did you mean**；但**用错套拦不住**（`run.finished` 里填 `profile-login-required` 零报错，`TaskEvent` 不是 discriminated union），仍要 `switch(type)` + review。若代码里对 `errorCode` 做过 `as string` 宽化，会把这层保护抹掉，改回直接赋值。**M2（Java）**：重跑 generator，`enum + nullable` 是 OAS 3.0 标准组合，出 `String + @Nullable`，不会像 `oneOf` 那样被包成 `JsonNullable`。**M3 自己**：`RunFailReason`/`StepErrorCode` 加码必须同步并集，否则 `check:contracts` 直接红。**⚠️ 时序：C5 冻结在前、本收窄在后 —— C5 冻结快照（`c5.patch.json`/`v0.2.json`）里 `TaskEvent.errorCode` 仍是裸 `string`，不要拿冻结快照去验收 C3 的 `TaskEvent`，以合入后的 main 真源为准** |
+
 ---
 
 ## 加一行的判断标准
@@ -39,3 +41,27 @@
 ## 为什么要这个文件
 
 2026-12-09 一天内 base 变了两轮（`1b441f7` → `7dd185c`），两份对外文档里的 `28/30/64/22`、`schema + 12`、`README 补 7 行` 全部过期，靠口头通知补了两轮。数字会漂，**记录不会**。
+
+---
+
+## 被否方案记录
+
+放这里是为了后面再有人提时，不用重跑一遍实测。
+
+### `TaskEvent.errorCode` 用 `oneOf` 表达三套值域（2026-12-09 否）
+
+| 写法 | 实测结果（tsc 5.6.3 + 真源 `generate.mjs`） | 判定 |
+|---|---|---|
+| `oneOf: [RunFailReason, StepErrorCode]` + `nullable` | `RunFailReason \| StepErrorCode \| null` | **禁止。** 丢第三套：`run.waiting_config` 的三个 profile 码不在值域内，消费方 switch 到这条链会拿到未定义值 |
+| `oneOf` 三支 + `nullable` | 完整 20 值 + `null`（`nullable` 没被吞） | 能用但不选：Java 侧 `openapi-generator` 对 3.0.3 `oneOf` 支持弱，容器上的 `nullable` 常被忽略或包 `JsonNullable`；且不比 enum 多表达「type ↔ 值域」（3.0 无 `if/then`） |
+| `type:string` + `nullable` + `enum`(20) | 20 字面量联合 + `null` | **采纳** |
+
+三条探针实际输出（同一文件、同一份 `types.ts`）：
+
+| 探针 | 裸 `string` | 并集 `enum` |
+|---|---|---|
+| 拼错 `LOGIN_REQUIREDD` | 通过（静默） | TS2820 + `Did you mean 'LOGIN_REQUIRED'` |
+| `run.finished` 里填 `'profile-login-required'`（用错套） | 通过 | **通过（拦不住）** |
+| `run.waiting_config` 里填 `'PROFILE_LOGIN_REQUIRED'`（照着大写那套写） | 通过 | TS2820 + `Did you mean 'profile-login-required'` |
+
+所以对外只说「**编译期拼写检查**」，不说「编译期约束」——跨套用错只能靠 `switch(type)` 分流 + code review。
