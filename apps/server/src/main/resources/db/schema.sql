@@ -21,6 +21,10 @@ CREATE TABLE IF NOT EXISTS browser_session (
   id                     VARCHAR(36)   NOT NULL,
   project_id             VARCHAR(64)   NOT NULL,
   profile_ref            VARCHAR(128),
+  -- 调用方业务标识（M3 传 runId），M2 只存不用：不解析、不校验语义、不参与判断。
+  -- 不为它建唯一索引——同一值出现在多个会话上是调用方自己的事，M2 不做业务约束。
+  -- 有它才能反查「这个会话是哪个任务跑的」；正查（run→session）走 RunDetail.sessionId。
+  correlation_id         VARCHAR(64),
   worker_id              VARCHAR(64),
   status                 VARCHAR(24)   NOT NULL DEFAULT 'CREATING',
   control_holder         VARCHAR(16)   NOT NULL DEFAULT 'AGENT',
@@ -61,6 +65,10 @@ CREATE INDEX IF NOT EXISTS idx_bs_status ON browser_session (status);
 
 -- 空闲回收扫描：status + idle_since 联合
 CREATE INDEX IF NOT EXISTS idx_bs_reclaim ON browser_session (status, idle_since);
+
+-- 反查：给一个 correlationId（通常就是 runId），找出它对过哪些会话。
+-- 不加 UNIQUE：M2 不替调用方保证唯一性，见上面 correlation_id 的注释。
+CREATE INDEX IF NOT EXISTS idx_bs_correlation ON browser_session (correlation_id);
 
 
 -- 事件表：状态迁移、控制权转让、动作执行等痕迹，C3/M4 回放与审计用

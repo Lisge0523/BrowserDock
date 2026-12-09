@@ -22,6 +22,7 @@
 | 12-09 14:35 | #11 | `ProfileConflictError`：`profileId` 加 `maxLength: 64`，`requestedVersion` / `currentVersion` 加 `format: int64` | **M6**：与 C5 侧现在逐键一致，overlay 覆盖不再产生差异；**无调用方改动**——`format`/`maxLength` 不进 TS 类型，`src/types.ts` 无 diff |
 | 12-09 15:47 | #13 | **纯 description，无结构调整**：`idleTimeoutSeconds` 写清「什么算活跃」——只有 act / WS input / control / snapshot 续期，GET 类一律不续期；`lastActiveAt` 写明它是唯一计时锚点且不能用 `lastFrameAt` 代替；`observeSession` 标注不续期 | **M6 / M4**：轮询 `observation` 或 `getSession` **不能保活**，想留住会话必须发 act 或 input；顺带写明它与「WS 断开 30s 交还控制权」是两套独立计时器，别混为一谈；**代码无需改**——`src/types.ts` 无 diff |
 | 12-09 16:05 | #14 | **新增 `ws/v0.1.md`（250 行，WebSocket 帧协议真源）**：13 字节头 + JPEG 的二进制帧、6 种下行 / 3 种上行文本帧、背压四条、`44xx` close code 映射、重连语义、什么算活跃。OpenAPI 不动，`src/types.ts` 无 diff | **M5 / M4（前端）**：① 断开后**必须重新换 ticket** 才能重连，旧票已随上次握手作废；② `4401`＝换票重连、`4404`＝会话没了别重连，两个不能混；③ **WS 连着不保活**，`ack`/`pong` 都不续期空闲计时；④ `ack` 要在**渲染完成后**回，收到就回会让背压失效；**M3**：`input` 字段仍以 OpenAPI `InputEvent` 为准，别照 WS 文档抄，那份不重复定义 |
+| 12-09 15:57 | #15 | 新增可选字段 `correlationId`（`CreateSessionRequest` 写入，`SessionResponse` / `SessionListItem` 回显，`maxLength: 64`）；DDL 加 `correlation_id VARCHAR(64)` + `idx_bs_correlation`，`browser_session` 由 30 列变 31 列。顺带把 #13 的 `description` 重新生成进 `src/types.ts`——**上次漏跑了 `gen:types`，注释是旧的**（`description` 确实会进 `types.ts`，只是不进类型结构） | **M3**：`createSession` 时把 `runId` 传进来，M4/M6 才能反查「这个会话是哪个任务跑的」；不传也完全正常。**M2 不保证唯一**，别指望拿它做幂等键；**M5 / M4**：`SessionListItem.correlationId` 可以直接用来把会话挂回任务。**建表脚本变了一列，谁的本地库是持久化的要重建或手工 `ALTER TABLE ADD COLUMN correlation_id VARCHAR(64)`** |
 
 ---
 
