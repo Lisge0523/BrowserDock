@@ -20,7 +20,7 @@
 | 12-09 14:07 | #9 `cddb721` | 纯文档：`README.md` 前缀归属表补成 16 行完整版 | 无契约变更；补码前先查前缀归属 |
 | 12-09 14:25 | #10 | `check.mjs` 输出补 schema 计数；新增本文件；`CONTRIBUTING.md` 写明「计数不手抄」；`README.md` 去掉手抄的合计行 | 无契约变更；此后的文档一律引用 check 输出 |
 | 12-09 14:35 | #11 | `ProfileConflictError`：`profileId` 加 `maxLength: 64`，`requestedVersion` / `currentVersion` 加 `format: int64` | **M6**：与 C5 侧现在逐键一致，overlay 覆盖不再产生差异；**无调用方改动**——`format`/`maxLength` 不进 TS 类型，`src/types.ts` 无 diff |
-| 12-09 15:47 | #13 | **纯 description，无结构调整**：`idleTimeoutSeconds` 写清「什么算活跃」——只有 act / WS input / control / snapshot 续期，GET 类一律不续期；`lastActiveAt` 写明它是唯一计时锚点且不能用 `lastFrameAt` 代替；`observeSession` 标注不续期 | **M6 / M4**：轮询 `observation` 或 `getSession` **不能保活**，想留住会话必须发 act 或 input；`timeout_auto_release` 的语义定为「空闲回收时先收回控制权再转 STOPPING」，不是另一套控制权超时；**代码无需改**——`src/types.ts` 无 diff |
+| 12-09 15:47 | #13 | **纯 description，无结构调整**：`idleTimeoutSeconds` 写清「什么算活跃」——只有 act / WS input / control / snapshot 续期，GET 类一律不续期；`lastActiveAt` 写明它是唯一计时锚点且不能用 `lastFrameAt` 代替；`observeSession` 标注不续期 | **M6 / M4**：轮询 `observation` 或 `getSession` **不能保活**，想留住会话必须发 act 或 input；顺带写明它与「WS 断开 30s 交还控制权」是两套独立计时器，别混为一谈；**代码无需改**——`src/types.ts` 无 diff |
 
 ---
 

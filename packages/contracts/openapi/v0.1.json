@@ -1734,7 +1734,7 @@
             "minimum": 60,
             "maximum": 3600,
             "default": 600,
-            "description": "空闲回收阈值（秒）。**只统计控制方动作**：POST /act、WS input 帧、POST /control、POST /snapshots 会刷新 lastActiveAt 并重新计时；GET /sessions、GET /observation、GET /recording 属于观察，一律不续期——否则前端挂一个轮询，会话就永远回收不掉。到期时服务端把控制权收回 AGENT（control 历史记一次 timeout_auto_release），随即转 STOPPING，此后不再计时。客户端在会话被回收后调任何 /sessions/{id} 接口一律收到 404 session-not-found，需重新 createSession；控制权单独超时（人拿了控制权不动但会话还想留着）本版不做，避免两套超时互相打架。"
+            "description": "空闲回收阈值（秒）。**只统计控制方动作**：POST /act、WS input 帧、POST /control、POST /snapshots 会刷新 lastActiveAt 并重新计时；GET /sessions、GET /observation、GET /recording 属于观察，一律不续期——否则前端挂一个轮询，会话就永远回收不掉。到期时服务端直接转 STOPPING，此后不再计时；客户端再调任何 /sessions/{id} 接口一律 404 session-not-found，需重新 createSession。注意本阈值只衡量「有没有人在操作浏览器」，与「WS 断开 30s 后把控制权交还 AGENT」（仅在 holder=HUMAN 时触发，记 timeout_auto_release，见 ws/v0.1.md F-03）是两套独立计时器：后者只换控制方，会话还活着。"
           }
         }
       },
