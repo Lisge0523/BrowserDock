@@ -13,7 +13,7 @@ export interface ErrorBody {
 }
 
 /** 全组错误码，封闭枚举。规则见 packages/contracts/README.md「错误码规则」：只追加、不删除、不改名；kebab-case 且带域前缀；调用方按 code 分支，不要按 HTTP 状态猜。各模块在自己的前缀下追加。 */
-export type ErrorCode = 'invalid-argument' | 'unauthenticated' | 'project-mismatch' | 'session-not-found' | 'session-state-conflict' | 'session-version-conflict' | 'observation-stale' | 'worker-capacity-exhausted' | 'worker-unavailable' | 'queue-full' | 'internal' | 'auth-email-taken' | 'auth-invalid-credentials' | 'auth-too-many-attempts'
+export type ErrorCode = 'invalid-argument' | 'unauthenticated' | 'project-mismatch' | 'session-not-found' | 'session-state-conflict' | 'session-version-conflict' | 'observation-stale' | 'worker-capacity-exhausted' | 'worker-unavailable' | 'queue-full' | 'internal' | 'auth-email-taken' | 'auth-invalid-credentials' | 'auth-too-many-attempts' | 'profile-version-invalid' | 'run-not-found' | 'task-not-found' | 'artifact-not-found'
 
 export interface Viewport {
   /** 默认 1280 */
@@ -292,7 +292,7 @@ export interface RunTaskRequest {
   caseId?: string
   /** C5 Profile 资源 ID，不透明，M3 只透传不解析 */
   profileId?: string
-  /** C5 Profile 版本快照（整数 revision，不用时间戳）；与 profileId 成对出现，缺一返 400 PROFILE_VERSION_INVALID，不自动补最新 */
+  /** C5 Profile 版本快照（整数 revision，不用时间戳）；与 profileId 成对出现，只给一个返 400 invalid-argument，指定的版本不存在返 400 profile-version-invalid（客户端动作不同：后者要重新选 Profile），不自动补最新 */
   profileVersion?: number
   /** 步骤上限，超限即失败；默认 30 */
   maxSteps?: number
@@ -328,19 +328,19 @@ export interface TaskEvent {
   type: RunEventType
   actor: 'AGENT' | 'HUMAN' | 'SYSTEM'
   /** 步序号，从 1 起；run 级事件（run.created / run.finished / run.waiting_config）为 null。字段名就叫 step，不带 Id 后缀——它是序号不是实体主键 */
-  step?: number | null
+  step: number | null
   /** 仅 agent.action 非空 */
-  action?: ActionType | null
+  action: ActionType | null
   /** 仅 run.finished 非空，是本次 run 的终态 */
-  status?: RunStatus | null
+  status: RunStatus | null
   /** 值域由 type 决定，三套不同：agent.observe→StepErrorCode(5)；run.finished→RunFailReason(12)；run.waiting_config→C5 的 code(profile-version-conflict / profile-not-verified / profile-login-required)。消费方用 switch(type) 解析，不要一套枚举吃三处 */
-  errorCode?: string | null
+  errorCode: string | null
   /** 已脱敏的人话说明；与 errorCode 同现同缺 */
-  errorMessage?: string | null
+  errorMessage: string | null
   /** C4 MinIO 对象 key（证据帧，来自 M2 createSnapshot） */
-  screenshotKey?: string | null
-  /** 按 type 区分结构：agent.action 带 args/latencyMs/usage{inputTokens,cachedTokens,outputTokens}；agent.observe 带 ok/tempScreenshotKey/pageChanged；run.finished 带 result/steps/durationMs/tokensUsed/failureSeq。**不得在此重复 errorCode/errorMessage/screenshotKey** */
-  payload?: Record<string, unknown>
+  screenshotKey: string | null
+  /** 按 type 区分结构：agent.action 带 args/latencyMs/usage{inputTokens,cachedTokens,outputTokens}；agent.observe 带 ok/tempScreenshotKey/pageChanged；run.finished 带 result/steps/durationMs/tokensUsed/failureSeq。无内容时显式写 null，不省略字段（与其余可选字段同一套三态规则：要么进 required，要么 nullable，不留第三种）。**不得在此重复 errorCode/errorMessage/screenshotKey** */
+  payload: Record<string, unknown> | null
 }
 
 /** POST /runs 的 202 响应体。**提交即返回、不等执行**；进入 QUEUED 后由 M3 自己的队列调度 */
@@ -447,7 +447,7 @@ export interface ConfirmRequest {
   decision: 'approve' | 'reject'
   /** decision=reject 时必填，回灌下一轮 prompt */
   note?: string
-  /** 防误点，不匹配返 409 */
+  /** 沿用 C2 的 session 控制权版本号（takeover 时由 M2 在 TakeoverResponse 下发），不是 run 自身的版本；本字段只用于防误点，不匹配返 409 session-version-conflict */
   controlVersion: number
 }
 

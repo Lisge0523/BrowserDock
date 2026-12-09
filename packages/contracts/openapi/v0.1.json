@@ -383,7 +383,7 @@
             "content": { "application/json": { "schema": { "$ref": "#/components/schemas/RunTaskResponse" } } }
           },
           "400": {
-            "description": "参数校验失败：invalid-argument。含 profileId/profileVersion 只给一个的成对校验（profile-version-invalid）、startUrl 非 http/https、maxSteps/budgetTokens 越界",
+            "description": "参数校验失败：invalid-argument。含 profileId/profileVersion 只给一个的成对校验、startUrl 非 http/https、maxSteps/budgetTokens 越界。**成对校验返 invalid-argument**（参数结构错，改参数重提即可）；**profileVersion 指向不存在的版本则返 profile-version-invalid**（客户端动作不同：要让用户重新选 Profile，不是改参数重提）",
             "content": { "application/problem+json": { "schema": { "$ref": "#/components/schemas/ErrorBody" } } }
           },
           "401": {
@@ -477,7 +477,7 @@
             }
           },
           "404": {
-            "description": "本项目内查无该 run/task",
+            "description": "run-not-found：本项目内查无该 run（含已过保留期被清理）。**不用 session-not-found** —— run 是 C3 的实体，与浏览器会话不是一回事",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -571,7 +571,7 @@
             }
           },
           "404": {
-            "description": "本项目内查无该 run/task",
+            "description": "run-not-found：本项目内查无该 run（含已过保留期被清理）。**不用 session-not-found** —— run 是 C3 的实体，与浏览器会话不是一回事",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -651,7 +651,7 @@
             }
           },
           "404": {
-            "description": "本项目内查无该 run/task",
+            "description": "run-not-found：本项目内查无该 run（含已过保留期被清理）。**不用 session-not-found** —— run 是 C3 的实体，与浏览器会话不是一回事",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -731,7 +731,7 @@
             }
           },
           "404": {
-            "description": "本项目内查无该 run/task",
+            "description": "run-not-found：本项目内查无该 run（含已过保留期被清理）。**不用 session-not-found** —— run 是 C3 的实体，与浏览器会话不是一回事",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -811,7 +811,7 @@
             }
           },
           "404": {
-            "description": "本项目内查无该 run/task",
+            "description": "run-not-found：本项目内查无该 run（含已过保留期被清理）。**不用 session-not-found** —— run 是 C3 的实体，与浏览器会话不是一回事",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -821,7 +821,7 @@
             }
           },
           "409": {
-            "description": "run 不在 WAITING_HUMAN / 已终态 / M2 控制锁 CAS 冲突",
+            "description": "run 不在 WAITING_HUMAN / 已终态 / M2 控制锁 CAS 冲突（session-version-conflict）",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -911,7 +911,7 @@
             }
           },
           "404": {
-            "description": "本项目内查无该 run/task",
+            "description": "run-not-found：本项目内查无该 run（含已过保留期被清理）。**不用 session-not-found** —— run 是 C3 的实体，与浏览器会话不是一回事",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -921,7 +921,7 @@
             }
           },
           "409": {
-            "description": "run 不在 WAITING_CONFIRM / controlVersion 不匹配",
+            "description": "run 不在 WAITING_CONFIRM（session-state-conflict）/ controlVersion 与当前控制权版本不符（session-version-conflict）",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -1157,7 +1157,7 @@
             }
           },
           "404": {
-            "description": "本项目内查无该 run/task",
+            "description": "task-not-found：本项目内查无该 task（含已过保留期被清理）",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -1264,7 +1264,7 @@
             }
           },
           "404": {
-            "description": "本项目内查无该 run/task",
+            "description": "run-not-found：本项目内查无该 run（含已过保留期被清理）。**不用 session-not-found** —— run 是 C3 的实体，与浏览器会话不是一回事",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -1351,7 +1351,7 @@
             }
           },
           "404": {
-            "description": "该 seq 无产物 / run 在本项目内不存在",
+            "description": "artifact-not-found：该 seq 在**本 run 内**无产物（run 仍存在）；本 run 不存在时返 run-not-found。两者客户端动作不同——前者显示占位图，后者退出回放",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -1630,7 +1630,7 @@
       "ErrorCode": {
         "type": "string",
         "description": "全组错误码，封闭枚举。规则见 packages/contracts/README.md「错误码规则」：只追加、不删除、不改名；kebab-case 且带域前缀；调用方按 code 分支，不要按 HTTP 状态猜。各模块在自己的前缀下追加。",
-        "enum": ["invalid-argument", "unauthenticated", "project-mismatch", "session-not-found", "session-state-conflict", "session-version-conflict", "observation-stale", "worker-capacity-exhausted", "worker-unavailable", "queue-full", "internal", "auth-email-taken", "auth-invalid-credentials", "auth-too-many-attempts"]
+        "enum": ["invalid-argument", "unauthenticated", "project-mismatch", "session-not-found", "session-state-conflict", "session-version-conflict", "observation-stale", "worker-capacity-exhausted", "worker-unavailable", "queue-full", "internal", "auth-email-taken", "auth-invalid-credentials", "auth-too-many-attempts", "profile-version-invalid", "run-not-found", "task-not-found", "artifact-not-found"]
       },
       "Viewport": {
         "type": "object",
@@ -1971,7 +1971,7 @@
           "title": { "type": "string", "maxLength": 200, "description": "任务标题，不传则取 goal 前 40 字符" },
           "caseId": { "type": "string", "format": "uuid", "description": "来源案例 ID，必须存在且 enabled=true；从案例库带入时传" },
           "profileId": { "type": "string", "maxLength": 64, "pattern": "^prof_", "description": "C5 Profile 资源 ID，不透明，M3 只透传不解析" },
-          "profileVersion": { "type": "integer", "minimum": 1, "description": "C5 Profile 版本快照（整数 revision，不用时间戳）；与 profileId 成对出现，缺一返 400 PROFILE_VERSION_INVALID，不自动补最新" },
+          "profileVersion": { "type": "integer", "minimum": 1, "description": "C5 Profile 版本快照（整数 revision，不用时间戳）；与 profileId 成对出现，只给一个返 400 invalid-argument，指定的版本不存在返 400 profile-version-invalid（客户端动作不同：后者要重新选 Profile），不自动补最新" },
           "maxSteps": { "type": "integer", "minimum": 1, "maximum": 60, "default": 30, "description": "步骤上限，超限即失败" },
           "deadlineSeconds": { "type": "integer", "minimum": 60, "maximum": 3600, "default": 600, "description": "run 总时长上限，超时即失败。注意与 C2 会话的 idleTimeoutSeconds(600) 是两个概念：前者是 run 寿命，后者是 session 空闲回收" },
           "budgetTokens": { "type": "integer", "minimum": 10000, "maximum": 2000000, "default": 200000, "description": "预算上限，按 token 计不按钱；取代已删除的 maxBudget" }
@@ -2006,7 +2006,7 @@
       "TaskEvent": {
         "type": "object",
         "description": "C3 事件流单条（GET /runs/{runId}/events 的 items 元素）。铁律：只追加不修改、同 run 内 seq 严格递增、ts 用服务器 UTC 毫秒。errorCode/errorMessage/screenshotKey 只在顶层出现一次，payload 里不留副本",
-        "required": ["runId", "seq", "ts", "type", "actor"],
+        "required": ["runId", "seq", "ts", "type", "actor", "step", "action", "status", "errorCode", "errorMessage", "screenshotKey", "payload"],
         "properties": {
           "runId": { "type": "string", "description": "所属 run。逐事件冗余，防 M4 拼接多 run 时串数据" },
           "seq": { "type": "integer", "format": "int64", "description": "run 内单调递增，从 1 起。M4 的 failureSeq 指向它，用于「跳到失败那一步」" },
@@ -2019,7 +2019,7 @@
           "errorCode": { "type": "string", "nullable": true, "description": "值域由 type 决定，三套不同：agent.observe→StepErrorCode(5)；run.finished→RunFailReason(12)；run.waiting_config→C5 的 code(profile-version-conflict / profile-not-verified / profile-login-required)。消费方用 switch(type) 解析，不要一套枚举吃三处" },
           "errorMessage": { "type": "string", "nullable": true, "maxLength": 512, "description": "已脱敏的人话说明；与 errorCode 同现同缺" },
           "screenshotKey": { "type": "string", "nullable": true, "description": "C4 MinIO 对象 key（证据帧，来自 M2 createSnapshot）" },
-          "payload": { "type": "object", "additionalProperties": true, "description": "按 type 区分结构：agent.action 带 args/latencyMs/usage{inputTokens,cachedTokens,outputTokens}；agent.observe 带 ok/tempScreenshotKey/pageChanged；run.finished 带 result/steps/durationMs/tokensUsed/failureSeq。**不得在此重复 errorCode/errorMessage/screenshotKey**" }
+          "payload": { "type": "object", "additionalProperties": true, "nullable": true, "description": "按 type 区分结构：agent.action 带 args/latencyMs/usage{inputTokens,cachedTokens,outputTokens}；agent.observe 带 ok/tempScreenshotKey/pageChanged；run.finished 带 result/steps/durationMs/tokensUsed/failureSeq。无内容时显式写 null，不省略字段（与其余可选字段同一套三态规则：要么进 required，要么 nullable，不留第三种）。**不得在此重复 errorCode/errorMessage/screenshotKey**" }
         }
       },
       "RunTaskResponse": {
@@ -2314,7 +2314,7 @@
           },
           "controlVersion": {
             "type": "integer",
-            "description": "防误点，不匹配返 409"
+            "description": "沿用 C2 的 session 控制权版本号（takeover 时由 M2 在 TakeoverResponse 下发），不是 run 自身的版本；本字段只用于防误点，不匹配返 409 session-version-conflict"
           }
         }
       },
