@@ -347,8 +347,8 @@ export interface TaskEvent {
   action: ActionType | null
   /** 仅 run.finished 非空，是本次 run 的终态 */
   status: RunStatus | null
-  /** 值域由 type 决定，三套不同：agent.observe→StepErrorCode(5)；run.finished→RunFailReason(12)；run.waiting_config→C5 的 code(profile-version-conflict / profile-not-verified / profile-login-required)。消费方用 switch(type) 解析，不要一套枚举吃三处 */
-  errorCode: string | null
+  /** 值域按 type 分派：agent.observe→StepErrorCode(5) 那一套；run.finished→RunFailReason(12) 那一套；run.waiting_config→C5 的 profile 三码。同一事件只能取它自己那一套里的码；三套值域互不相交，但 enum 只能校验「值在并集内」，校验不了「这个值配这个 type」——跨套用错靠 switch(type) 分流 + code review 拦，不要指望类型系统。同理禁止做全局字符串匹配：两套命名风格不同（LOGIN_REQUIRED 大写 vs profile-login-required kebab），语义也不同（前者终态、后者可恢复），不可互相替代 */
+  errorCode: 'LIMIT_STEPS' | 'LIMIT_TIME' | 'LIMIT_BUDGET' | 'MODEL_ERROR' | 'MODEL_OUTPUT_INVALID' | 'MODEL_THROTTLED' | 'SESSION_LOST' | 'SESSION_EXPIRED' | 'REJECTED_TWICE' | 'USER_STOP' | 'LOGIN_REQUIRED' | 'INTERNAL' | 'OBSERVATION_STALE' | 'SESSION_STATE_CONFLICT' | 'STALE_REF' | 'ACTION_FAILED' | 'OBSERVE_FAILED' | 'profile-version-conflict' | 'profile-not-verified' | 'profile-login-required' | null
   /** 已脱敏的人话说明；与 errorCode 同现同缺 */
   errorMessage: string | null
   /** C4 MinIO 对象 key（证据帧，来自 M2 createSnapshot） */
