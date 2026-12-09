@@ -13,7 +13,7 @@ export interface ErrorBody {
 }
 
 /** 全组错误码，封闭枚举。规则见 packages/contracts/README.md「错误码规则」：只追加、不删除、不改名；kebab-case 且带域前缀；调用方按 code 分支，不要按 HTTP 状态猜。各模块在自己的前缀下追加。 */
-export type ErrorCode = 'invalid-argument' | 'unauthenticated' | 'project-mismatch' | 'session-not-found' | 'session-state-conflict' | 'session-version-conflict' | 'observation-stale' | 'worker-capacity-exhausted' | 'worker-unavailable' | 'queue-full' | 'internal' | 'auth-email-taken' | 'auth-invalid-credentials' | 'auth-too-many-attempts' | 'profile-version-invalid' | 'run-not-found' | 'task-not-found' | 'artifact-not-found' | 'profile-version-conflict' | 'profile-login-required' | 'profile-not-verified' | 'recording-not-found'
+export type ErrorCode = 'invalid-argument' | 'unauthenticated' | 'project-mismatch' | 'session-not-found' | 'session-state-conflict' | 'session-version-conflict' | 'observation-stale' | 'worker-capacity-exhausted' | 'worker-unavailable' | 'queue-full' | 'internal' | 'auth-email-taken' | 'auth-invalid-credentials' | 'auth-too-many-attempts' | 'profile-version-invalid' | 'profile-not-found' | 'profile-deleted' | 'run-not-found' | 'task-not-found' | 'artifact-not-found' | 'profile-version-conflict' | 'profile-login-required' | 'profile-not-verified' | 'recording-not-found'
 
 export interface Viewport {
   /** 默认 1280 */
@@ -25,6 +25,8 @@ export interface Viewport {
 export interface CreateSessionRequest {
   /** C5 Profile 引用，非明文，形如 prf_<profileId>@v<N>。M2 只透传给 worker 加载，不解析、不落日志；版本是否存在由 C5 判定，M2 不查 */
   profileRef?: string
+  /** 会话用途。run=正常执行任务（默认）；verify=M6 验证登录态的唯一通道，C5 的 loadProfile 仅对 verify 放行 UNVERIFIED 状态，且只签一次 ref、不写 run/事件。**即使 profileRef 为空（匿名会话）也要能带 purpose=verify，M2 不得因 profileRef 为空而拒绝**。M2 原样透传给 C5，不自行改写或按 profileRef 是否为空重新推断；默认 "run" */
+  purpose?: 'run' | 'verify'
   viewport?: Viewport
   /** 导航白名单（域名后缀匹配）。为空表示不限。由 M3 传入，M2 在执行 navigate 前强校验，越界即拒 —— 双保险 */
   allowedDomains?: string[]
@@ -617,8 +619,8 @@ export interface CreateProjectRequest {
   name: string
 }
 
-/** Profile 冲突（409）。allOf ErrorBody，额外带回版本上下文，供调用方决定「重新拉最新版本再建会话」。code 取 profile-version-conflict（profileRef 的版本已不是最新）/ profile-login-required（profile 需要人工重新登录）/ profile-not-verified（登录态未通过校验）。M2 返此错误时未创建可执行会话、不占用并发额度，响应体不含 sessionId，调用方不需要调 stopSession。 */
-export type ProfileConflictError = ErrorBody & { profileId: string; requestedVersion: number; currentVersion: number; profileStatus: string }
+/** Profile 冲突（409）。allOf ErrorBody，额外带回版本上下文，供调用方决定「重新拉最新版本再建会话」。code 只能取三个值（已在本 schema 内用 enum 收窄）：profile-version-conflict（profileRef 的版本已不是最新）/ profile-login-required（profile 需要人工重新登录）/ profile-not-verified（登录态未通过校验）。M2 返此错误时未创建可执行会话、不占用并发额度，响应体不含 sessionId，调用方不需要调 stopSession。**本 schema 的唯一所有者是 C2 真源**；C5 契约里的同名列必须与本定义逐键一致，不得各自演化。**透传规则**：M2 把 C5 的 409 原样映射过来时，只允许改 status，type / title / detail / code / profileId / currentVersion / profileStatus 一律保留，不重新生成 type、不重写 detail。 */
+export type ProfileConflictError = ErrorBody & { code?: 'profile-version-conflict' | 'profile-not-verified' | 'profile-login-required'; profileId: string; requestedVersion?: number; currentVersion: number; profileStatus: 'UNVERIFIED' | 'VALID' | 'EXPIRED' | 'LOGGED_OUT' }
 
 /** C5 加载登录态的入参。profileRef 不透明，任何一方都不解析内容、不落库、不打日志。 */
 export interface LoadProfileRequest {
