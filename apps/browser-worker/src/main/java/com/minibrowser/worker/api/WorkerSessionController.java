@@ -166,6 +166,40 @@ public class WorkerSessionController {
         }
     }
 
+    /**
+     * 人工键鼠。给 server 的 WS 上行 {@code input} 用。
+     *
+     * <p>返回 204 而不是 200+body：这条调用**没有任何可回报的结果**——人的眼睛就是判据，
+     * 页面变成什么样由下一帧画面告诉人。返一个 {@code {ok:true}} 只会让调用方以为
+     * "这一步成功了"，而实际上它只是"事件发出去了"。
+     *
+     * <p>失败只有两种：404（会话不在本 worker 上）和 503（会话线程被占着，或 Playwright 报错）。
+     * 没有 400——参数校验在 server 侧就做完了（它才知道会话的 viewport，坐标越界要在那里拦）。
+     */
+    @PostMapping("/{sessionId}/input")
+    public ResponseEntity<Void> input(@PathVariable String sessionId, @RequestBody InputRequest req) {
+        try {
+            sessions.input(sessionId, req.toCommand());
+            return ResponseEntity.noContent().build();
+        } catch (BrowserSessionService.SessionNotFound e) {
+            return ResponseEntity.notFound().build();
+        } catch (IllegalStateException | IllegalArgumentException e) {
+            return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE).build();
+        }
+    }
+
+    /** 一条人工输入。字段与契约 {@code InputEventPayload} 同形，但这是内部结构。 */
+    public record InputRequest(String kind, String action, Integer x, Integer y, String button,
+                               Integer clickCount, String key, String text,
+                               java.util.List<String> modifiers,
+                               Integer deltaX, Integer deltaY) {
+
+        com.minibrowser.worker.service.PageInput.Command toCommand() {
+            return new com.minibrowser.worker.service.PageInput.Command(
+                    kind, action, x, y, button, clickCount, key, text, modifiers, deltaX, deltaY);
+        }
+    }
+
     public record StartRequest(String sessionId, Viewport viewport) {
         public record Viewport(Integer width, Integer height) {
         }

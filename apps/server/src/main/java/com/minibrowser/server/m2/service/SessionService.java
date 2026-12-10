@@ -10,6 +10,9 @@ import com.minibrowser.server.m2.api.SessionDtos;
 import com.minibrowser.server.m2.api.SnapshotDtos;
 import com.minibrowser.server.m2.storage.ObjectStore;
 import com.minibrowser.server.m2.worker.WorkerGateway;
+import com.minibrowser.server.m2.ws.WsCloseCode;
+import com.minibrowser.server.m2.ws.WsConnectionRegistry;
+import com.minibrowser.server.m2.ws.WsDownlinkFrames;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -55,6 +58,7 @@ public class SessionService {
     private final WorkerGateway worker;
     private final ObjectStore store;
     private final ObservationRegistry observations;
+    private final WsConnectionRegistry viewers;
     private final ObjectMapper json;
     private final int maxSessions;
     private final int screenshotQuality;
@@ -65,6 +69,7 @@ public class SessionService {
                           WorkerGateway worker,
                           ObjectStore store,
                           ObservationRegistry observations,
+                          WsConnectionRegistry viewers,
                           ObjectMapper json,
                           @Value("${app.m2.max-sessions:4}") int maxSessions,
                           @Value("${app.m2.screenshot-quality:70}") int screenshotQuality,
@@ -74,6 +79,7 @@ public class SessionService {
         this.worker = worker;
         this.store = store;
         this.observations = observations;
+        this.viewers = viewers;
         this.json = json;
         this.maxSessions = maxSessions;
         this.screenshotQuality = screenshotQuality;
@@ -144,6 +150,10 @@ public class SessionService {
         BrowserSessionEntity e = load(projectId, sessionId);
         String status = e.getStatus();
         if ("STOPPED".equals(status) || "FAILED".equals(status)) {
+            // 幂等路径上也要清连接：上一次 stop 可能在"广播了 status、还没关连接"之间被打断
+            // （进程重启、事务回滚）。留着的那条连接会让前端一直画一张永不更新的图，
+            // 而它自己没有任何办法知道会话已经没了——画面不更新和"页面是静态的"长得一样。
+            viewers.closeSession(sessionId, WsCloseCode.NORMAL, "会话已结束");
             return;
         }
         e.setStatus("STOPPING");
@@ -162,6 +172,12 @@ public class SessionService {
         // （worker 那边浏览器已经关了，任何 act 都会 503），但会让一个本该 409 的
         // 旧 observationId 走进 worker 再炸一次，错误码和错误原因都对不上。
         observations.invalidate(sessionId);
+
+        // 先广播 status、再关连接。顺序反过来的话，前端只会看到一次莫名断线，
+        // 拿不到"这是正常结束"这个信息，于是按网络问题去重连——重连又立刻被 1000 拒掉。
+        // 契约 §2.4 第一行要求的是"按终态处理，不要重连"，那必须先把终态送达。
+        viewers.broadcast(sessionId, new WsDownlinkFrames.Status("STOPPED", e.getFailCode(), null));
+        viewers.closeSession(sessionId, WsCloseCode.NORMAL, "会话已停止");
     }
 
     /**
@@ -306,6 +322,14 @@ public class SessionService {
         log.info("M2 会话 {} 控制权 {} -> {}，version={}，reason={}",
                 sessionId, e.getControlHolder(), fresh.getControlHolder(),
                 fresh.getControlVersion(), req.reason());
+        // 广播给所有在看的人（M4 的前端、M6 的评测面板、另一个 tab）。
+        // 不广播的后果不是"少一条通知"：前端手里那个 version 已经过期，它下一条 input
+        // 必然被 session-version-conflict 拒掉，然后要等服务端回 error 再补一条 control
+        // 才能恢复——一次多两个往返，而且中间那次输入是丢的。
+        viewers.broadcast(sessionId, new WsDownlinkFrames.Control(
+                fresh.getControlHolder(), fresh.getControlVersion(),
+                fresh.getControlChangedAt() == null ? null : fresh.getControlChangedAt().toEpochMilli(),
+                req.reason()));
         return controlOf(fresh);
     }
 
@@ -447,6 +471,171 @@ public class SessionService {
         String key = store.put(prefix, jpeg, "image/jpeg");
         log.info("M2 会话 {} 存证帧 {}（{} 字节，label={}）", sessionId, key, jpeg.length, objectLabel(req));
         return new SnapshotDtos.SnapshotRef(key, store.url(key), capturedAt);
+    }
+
+    /**
+     * WS 上行的 {@code input}：人工键鼠。契约 {@code ws/v0.1.md} §7.2 / §7.3。
+     *
+     * <p>为什么它和 {@code /act} 是两条路而不是合成一条：{@code /act} 是**可审计、可重放**的
+     * 结构化动作（"点这个 ref"），走 HTTP 是为了能落进事件轨迹；WS 承载的是**人的键鼠**，
+     * 它的价值就在"实时"和"原样"，重放它没有意义。两者混成一条，要么 act 变慢，
+     * 要么人的操作变得可审计——两边都不对。
+     *
+     * <p><b>不排队、不自动重试</b>（契约 §7.3 末句）：版本不符直接拒，由前端拿新 version 重发。
+     * 排队会让「我以为点了这里」和「实际点了那里」错位——这种错位从日志上完全看不出来，
+     * 因为坐标和时间都是对的，只是页面已经翻过去了。
+     *
+     * @throws ApiException code 只会是 {@code session-version-conflict}（版本不符 / 控制权不在人手）、
+     *                      {@code invalid-argument}（event 非法）、{@code session-not-found}、
+     *                      {@code session-state-conflict}（会话不在 READY，通常是正在停止）
+     */
+    public void applyInput(String projectId, String sessionId, int version,
+                           WorkerGateway.InputCommand cmd) {
+        BrowserSessionEntity e = load(projectId, sessionId);
+        requireReady(e, "接收人工输入");
+
+        if (!"HUMAN".equals(e.getControlHolder())) {
+            // 注意这里用的码：契约 §7.3 把"holder != HUMAN"和"version 不符"归成同一个码
+            // session-version-conflict，因为对客户端来说动作是一样的（拿新的 control 重发）。
+            // 自造一个 control-not-human 会让前端的 switch 掉进 default 然后放弃。
+            throw new ApiException(409, "session-version-conflict",
+                    "控制权在 " + e.getControlHolder() + " 手里，人工输入只允许在 HUMAN 持有期间。"
+                            + "先 POST /sessions/" + sessionId + "/control 接管");
+        }
+        if (version != e.getControlVersion()) {
+            throw new ApiException(409, "session-version-conflict",
+                    "input.version=" + version + "，服务端是 " + e.getControlVersion()
+                            + "。按新版本重发，服务端不排队");
+        }
+
+        validateInput(e, cmd);
+
+        try {
+            worker.input(sessionId, cmd);
+        } catch (WorkerGateway.WorkerUnavailableException ex) {
+            log.error("M2 会话 {} 人工输入执行失败", sessionId, ex);
+            throw new ApiException(503, "worker-unavailable", "浏览器 worker 暂时执行不了这条输入");
+        }
+
+        // 人的一次输入**必然**改变页面（哪怕只是把光标挪了一格），所以 agent 手里那个
+        // observationId 立刻作废。不作废的后果和 act 之后不作废完全一样：agent 拿旧 ref
+        // 点到一个已经变成别的东西的元素上，而日志上是一次"成功的点击"。
+        observations.invalidate(sessionId);
+
+        // 人是真的在操作——续期空闲计时（契约 §6 表格第一行）。
+        // 这一条是"挂着 WS 不算活跃"的另一半：不发输入，600 秒后照样回收。
+        Instant now = Instant.now();
+        e.setLastActiveAt(now);
+        e.setIdleSince(now);
+        repo.save(e);
+    }
+
+    /**
+     * 人掉线后把控制权交还 AGENT（契约 §5.4 的 30 秒自动交还）。
+     *
+     * <p>为什么返回 boolean 而不是抛异常：这个方法的调用方是 WS 的定时器，**那边没有人可以
+     * 回答**。三十秒里用户刷新了页面、会话被回收了、控制权已经被别人拿走了，都是正常结果，
+     * 不该变成异常；而调用方唯一要判断的是"我到底改没改，改了我才需要广播"。
+     *
+     * <p>为什么还要再判一次 {@code holder == HUMAN}：这 30 秒里人可能自己点了"交还"，
+     * 也可能 agent 通过 {@code /control} 要回去了。无条件写 AGENT 会把一次已经发生的
+     * 正常交接改回去，而那次交接可能是有人正在操作的。
+     */
+    @Transactional
+    public boolean releaseControlIfHuman(String sessionId, String projectId, String reason) {
+        BrowserSessionEntity e = repo.findById(sessionId).orElse(null);
+        if (e == null || !projectId.equals(e.getProjectId())) {
+            return false;
+        }
+        if (!"HUMAN".equals(e.getControlHolder()) || !"READY".equals(e.getStatus())) {
+            return false;
+        }
+        int updated = repo.casControl(sessionId, e.getControlVersion(), "AGENT", Instant.now());
+        if (updated == 0) {
+            return false;
+        }
+        log.info("M2 会话 {} 控制权自动交还 AGENT，reason={}", sessionId, reason);
+        return true;
+    }
+
+    /**
+     * {@code InputEventPayload} 的结构校验。契约 §7.3 里"坐标越界、{@code kind} 不认识"
+     * 明确归到 {@code invalid-argument}，且**不要重试**——所以这些必须在碰页面之前拦下来。
+     *
+     * <p>坐标一律按**视口 CSS 像素**判（契约 §7.4：canvas 被缩放或 {@code devicePixelRatio != 1}
+     * 时由前端换算，服务端不做缩放）。用会话的 viewport 而不是写死 1280×720：
+     * 会话可以自建 1024×768，写死的边界会让那种会话的右下角变成"非法坐标"。
+     */
+    private void validateInput(BrowserSessionEntity e, WorkerGateway.InputCommand cmd) {
+        if (cmd == null || cmd.kind() == null) {
+            throw new ApiException(400, "invalid-argument",
+                    "event.kind 必填，只能是 mouse / key / wheel / text");
+        }
+        if (cmd.modifiers() != null) {
+            for (String m : cmd.modifiers()) {
+                if (!List.of("Alt", "Control", "Meta", "Shift").contains(m)) {
+                    throw new ApiException(400, "invalid-argument",
+                            "modifiers 只能是 Alt / Control / Meta / Shift");
+                }
+            }
+        }
+        switch (cmd.kind()) {
+            case "mouse" -> {
+                if (!List.of("move", "down", "up", "click", "double").contains(cmd.action())) {
+                    throw new ApiException(400, "invalid-argument",
+                            "kind=mouse 的 action 只能是 move / down / up / click / double");
+                }
+                if (cmd.button() != null && !List.of("left", "right", "middle").contains(cmd.button())) {
+                    throw new ApiException(400, "invalid-argument", "button 只能是 left / right / middle");
+                }
+                requirePoint(e, cmd);
+            }
+            case "key" -> {
+                if (!List.of("press", "type").contains(cmd.action())) {
+                    throw new ApiException(400, "invalid-argument",
+                            "kind=key 的 action 只能是 press / type");
+                }
+                if ("press".equals(cmd.action()) && isBlank(cmd.key())) {
+                    throw new ApiException(400, "invalid-argument",
+                            "action=press 必须给 key，如 Enter / Tab / Backspace");
+                }
+                if ("type".equals(cmd.action()) && cmd.text() == null) {
+                    throw new ApiException(400, "invalid-argument",
+                            "action=type 必须给 text；中文等无法用键码表达的文本请用 kind=text + insert");
+                }
+            }
+            case "wheel" -> {
+                if (!"scroll".equals(cmd.action())) {
+                    throw new ApiException(400, "invalid-argument", "kind=wheel 只支持 action=scroll");
+                }
+                if (cmd.deltaX() == null && cmd.deltaY() == null) {
+                    throw new ApiException(400, "invalid-argument", "kind=wheel 至少要给 deltaX 或 deltaY");
+                }
+            }
+            case "text" -> {
+                if (!"insert".equals(cmd.action())) {
+                    throw new ApiException(400, "invalid-argument", "kind=text 只支持 action=insert");
+                }
+                if (cmd.text() == null) {
+                    throw new ApiException(400, "invalid-argument", "action=insert 必须给 text");
+                }
+            }
+            default -> throw new ApiException(400, "invalid-argument",
+                    "kind 只能是 mouse / key / wheel / text，收到 " + cmd.kind());
+        }
+    }
+
+    private void requirePoint(BrowserSessionEntity e, WorkerGateway.InputCommand cmd) {
+        if (cmd.x() == null || cmd.y() == null) {
+            throw new ApiException(400, "invalid-argument", "kind=mouse 必须给 x 与 y（视口 CSS 像素）");
+        }
+        int w = e.getViewportWidth();
+        int h = e.getViewportHeight();
+        if (cmd.x() < 0 || cmd.x() > w || cmd.y() < 0 || cmd.y() > h) {
+            throw new ApiException(400, "invalid-argument",
+                    "坐标 (" + cmd.x() + "," + cmd.y() + ") 超出视口 " + w + "x" + h
+                            + "。坐标是视口 CSS 像素，不是 canvas 像素，缩放请在前端换算");
+        }
     }
 
     /**

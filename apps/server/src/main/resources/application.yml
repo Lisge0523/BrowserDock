@@ -60,6 +60,25 @@ app:
     # 存证帧（C4 /snapshots）单独给高一点：它是给人看复盘用的，会被放大、被贴进评测报告，
     # 一张糊图等于没存。这些帧是永久保留的，体积换清晰度是划算的。
     snapshot-quality: ${M2_SNAPSHOT_QUALITY:85}
+    # ---- WS 帧通道（C2 实时画面），真源 packages/contracts/ws/v0.1.md ----
+    # 帧通道的对外基地址。客户端拿到的 wsUrl = 这个值 + /ws/sessions/{id}/frames。
+    # 必须写成**浏览器能访问到**的地址：容器部署时要写宿主机/网关地址，写容器名浏览器解析不了。
+    # 这也是 wsUrl 不给相对路径的原因——相对路径要靠客户端自己拼 origin，M4 的后端调用会拼错。
+    ws-public-base: ${M2_WS_PUBLIC_BASE:ws://localhost:8080}
+    # 一次性 ticket 的有效期（秒），从签发算起，不从握手算起（契约 §2.2）。
+    ws-ticket-ttl-seconds: ${M2_WS_TICKET_TTL:300}
+    # 同一会话允许多少条同时订阅（契约 §2.5）。超了回 close 4429。
+    ws-max-connections: ${M2_WS_MAX_CONNECTIONS:8}
+    # 目标帧率。10 是"看得出动作、又不把 worker 的会话线程占满"的折中：
+    # 每次取帧都要排在同一条线程上，和 act/observe 抢，帧率越高 agent 的动作越慢。
+    ws-fps: ${M2_WS_FPS:10}
+    # 实时帧的 JPEG 质量。比观察用的 70 低：这是"看着像在动"的画质，不是"看清每个字"，
+    # 每降 10 点大约省 25% 带宽，而帧率高一点对体感的影响远大于清晰度。
+    ws-frame-quality: ${M2_WS_FRAME_QUALITY:60}
+    # 帧泵节拍。100ms 只决定"多久检查一次要不要取帧"，不是帧率本身。
+    ws-pump-tick-ms: ${M2_WS_PUMP_TICK_MS:100}
+    # 心跳节拍。契约要求 10 秒一条 ping，节拍给 2 秒是为了让"连续 3 次没 pong"的判定误差在 ±2s 内。
+    ws-heartbeat-tick-ms: ${M2_WS_HEARTBEAT_TICK_MS:2000}
     # 对象存储。一期没有可用的 MinIO（镜像源全拒），所以先落到本地磁盘。
     # 切回 MinIO 时只换 ObjectStore 的实现类，这个配置段整体换掉即可，契约不用动。
     objectstore:

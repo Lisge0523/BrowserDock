@@ -96,13 +96,35 @@ java -jar apps/server/target/server-0.1.0-SNAPSHOT.jar
 并回读 200 → `control` 转 HUMAN 后 agent 的 `act` 返 409 → 用旧版本号转让返 409
 `session-version-conflict` → 正确版本转回 AGENT。
 
-还差 `ws-ticket` + WS 帧通道，以及录像链路的两个读接口（`/recording`、`/recording/frames`）
-——后者 worker 侧采帧逻辑还没有，`SessionDtos.Recording` 也还缺 manifest/startedAt/durationMs
-等字段，M4 的回放页要等这条链。
+## M2 实时画面通道（2026-12-10 端到端实测）
 
-`./mvnw -pl apps/server test` 现有 27 个测试（其中 13 个是 control/act/snapshots 的规则用例，
-钉住"版本不符/帧过期/控制权在人手上不得碰页面""业务失败走 200+ok=false""白名单按域名后缀匹配、
-挡掉 evilexample.com""存证帧永不被 24h 清理"这几条）。
+`POST /sessions/{id}/ws-ticket`（一次性票据，300s）+
+`GET /ws/sessions/{id}/frames?ticket=...`（原生 WebSocket，契约 `packages/contracts/ws/v0.1.md`）
+已接上，真 Chromium 实测：
+
+- 换票 → 握手 → 第一帧 `hello{protocolVersion:"0.1",fps:10,control,status,serverTime}`；
+  之后是**二进制帧**（13 字节头 `uint8 type + uint32BE frameId + int64BE ts` + JPEG），
+  实测 1280×720 空白页约 **11 fps / 6KB 每帧**（目标 10fps，节拍 100ms）。
+- 一次性：同一张票第二次握手、不带票、票不是这个会话的 —— 全部 `close(4401)`；
+  会话不存在 `4404`、越权 `4403`、连接数超 8 `4429`、终态会话 `1000`。
+  **握手先升级再关闭**，否则浏览器只会看到 1006，前端"4401 才重试"的分支永远走不到。
+- 背压：每连接最多 1 帧在途；500ms 没 `ack` 就丢帧；5 秒没 ack 降到 5fps 并推
+  `status{fps:5}`；慢连接不影响快连接（实测一条不 ack 的连接掉到 1.7fps，另一条仍 10fps）。
+- 上行 `input`（人工键鼠）：`version` 不符或 `holder != HUMAN` 回
+  `error{session-version-conflict}` **并紧跟一条 `control` 帧**；坐标越界回
+  `invalid-argument` 且不碰页面；合法输入真的落到 Playwright（move/wheel/press/insert）。
+- 心跳 10 秒一条 `ping`，30 秒没 `pong` 就 `close(1000)`；`ping/pong/ack` **不续期**空闲计时。
+- 人接管后掉线：最后一条连接断开 30 秒后控制权自动交还 AGENT（走 CAS，version+1，
+  reason=`timeout_auto_release`），实测 1.5 秒时仍归人、31 秒后回 AGENT/2。
+- `stop` 先广播 `status{STOPPED}` 再 `close(1000)`——先关前端就只会看到"莫名断线"并去重连。
+
+还差录像链路的两个读接口（`/recording`、`/recording/frames`）：worker 侧采帧逻辑还没有，
+`SessionDtos.Recording` 也还缺 manifest/startedAt/durationMs 等字段，M4 的回放页要等这条链。
+
+`./mvnw -pl apps/server test` 现有 42 个测试：13 个 control/act/snapshots 规则用例
+（版本不符/帧过期/控制权在人手上不得碰页面、业务失败走 200+ok=false、白名单按域名后缀匹配挡掉
+evilexample.com、存证帧永不被 24h 清理），11 个 WS 握手/上行帧用例（4401/4403/4404/4429/1000 各一条、
+hello 字段、降帧与纠偏帧），4 个票据用例（一次性/过期/上限淘汰/空票）。
 
 > 坑已修复：父 POM 用 `spring-boot-dependencies` 导入而非继承 `spring-boot-starter-parent` 时，
 > 子模块必须显式绑定 `spring-boot-maven-plugin` 的 `repackage` goal，否则打出的 jar 只有 4KB、
@@ -117,7 +139,17 @@ java -jar apps/server/target/server-0.1.0-SNAPSHOT.jar
   转让是一条 `UPDATE ... SET version = version + 1 WHERE id = ? AND version = ?`，
   受影响行数为 0 就返 409。加一层 Redis 只会多一个"缓存和库不一致"的失败模式，
   而一期的会话量（单 worker 4 个）根本不需要它。worker 始终是无状态执行手，不做权限判断。
-- **WebSocket 帧协议未纳入 OpenAPI**：screencast 的帧格式需在 Worker 实现时补 schema。
+- **WS 帧协议不进 OpenAPI，真源是 `packages/contracts/ws/v0.1.md`**：帧是裸二进制，
+  OpenAPI 表达不了。上行 `InputEvent` 的字段仍以 OpenAPI 为准，两边边界写在 ws 文档第 0 节。
+- **`status` 帧多了一个 `fps` 字段**（契约外的扩展）：契约 §4 第 4 条要求降帧时"推一条 status 提示"，
+  但 §7.1 给 `status` 定义的负载只有 `{status, failReason?}`，没有任何地方能表达"你被降帧了"。
+  加一个可选字段是老客户端天然忽略的；**ws/v0.1.md 需要补一行说明**（待组长确认后再动真源）。
+- **降帧是单向的**：掉到 5fps 之后不会自己升回去，恢复要重连。契约没给恢复条件，
+  凭空造一个"连续 N 帧 ack 就恢复"会让降帧在临界点来回抖。要改这条得先改契约。
+- **`ws-ticket` 只做了两道校验里的第二道**：契约要求「① JWT 主体有效 ② 主体+projectId 反查归属」，
+  但 server 里 M1 的鉴权一行都还没有（`m1` 包只有 package-info，全仓无 JWT 过滤器），
+  ①无处可做。Controller 已经接住 `Authorization` 头、服务层留了参数位，M1 落地只改方法体。
+  现状含义：**同项目内任何持有 projectId 的调用方能订阅任意会话画面**（一期可接受，但不是零风险）。
 - **前端页面都是占位**：路由与 meta.module 已固定，认领后只替换 component，别改路径。
 - **Docker 镜像已实测可构建**（2026-12-09）：`deploy-server`（540MB）与 `deploy-browser-worker`（2.05GB）都能在本机构建；worker 镜像内 Chromium 实跑通过（headless 渲染正常、依赖无缺失、应用 2.2s 起在 8081）。
   构建 worker 前**建议**在 `deploy/.env` 写 `M2_REPO=<本机 ~/.m2/repository 绝对路径>`：`driver-bundle` 是 165MB 单文件，容器内直连 Maven Central 会在 13MB 处断流；配了就走宿主缓存，实测 maven 阶段 0 下载。不配也能构建，只是要联网硬拉。

@@ -199,6 +199,26 @@ public class HttpWorkerGateway implements WorkerGateway {
         }
     }
 
+    @Override
+    public void input(String sessionId, InputCommand cmd) {
+        try {
+            http.post()
+                    .uri("/internal/sessions/{id}/input", sessionId)
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .body(cmd)
+                    .retrieve()
+                    .toBodilessEntity();
+        } catch (HttpClientErrorException.NotFound e) {
+            throw new WorkerUnavailableException(
+                    "worker 上已经没有会话 " + sessionId + "（worker 可能重启过），请重建会话");
+        } catch (Exception e) {
+            // 用 http（stop 那一档 5s）而不是 httpAct（40s）：一次人工输入是"发个事件就返回"，
+            // 不像 act 那样要等页面反应。5 秒还没返回，说明 worker 的会话线程被别的东西卡住了
+            // （比如一次正在跑的 act），这时候继续等只会让人的鼠标感觉彻底失灵。
+            throw new WorkerUnavailableException("调用 worker 执行人工输入失败，sessionId=" + sessionId, e);
+        }
+    }
+
     record WorkerStartResponse(String workerId) {
     }
 

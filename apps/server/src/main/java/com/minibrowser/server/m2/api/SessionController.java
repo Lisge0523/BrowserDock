@@ -14,9 +14,10 @@ import org.springframework.web.bind.annotation.RestController;
 
 /**
  * C2 会话的 HTTP 面。已接上的操作：create / get / list / stop / observation /
- * control / act / snapshots。
- * 还差 {@code ws-ticket}——那个要等 WS 帧通道起来，同样不占位：
- * 返假数据比没有这个接口更糟，调用方会以为它已经能用。
+ * control / act / snapshots / ws-ticket。
+ *
+ * <p>帧通道本身不在这个类里——它是 WebSocket，挂在 {@code /ws/sessions/{id}/frames}
+ * （见 {@code com.minibrowser.server.m2.ws.WsConfig}）。这里只签发握手用的一次性 ticket。
  *
  * <p>Controller 里**没有任何业务判断**：不校验状态、不算容量、不碰数据库。
  * 那些全在 {@link SessionService}。这里只做三件事：取 X-Project-Id、转发、包装状态码。
@@ -26,9 +27,12 @@ import org.springframework.web.bind.annotation.RestController;
 public class SessionController {
 
     private final SessionService sessions;
+    private final com.minibrowser.server.m2.ws.WsTicketService wsTickets;
 
-    public SessionController(SessionService sessions) {
+    public SessionController(SessionService sessions,
+                             com.minibrowser.server.m2.ws.WsTicketService wsTickets) {
         this.sessions = sessions;
+        this.wsTickets = wsTickets;
     }
 
     /**
@@ -121,6 +125,24 @@ public class SessionController {
             @RequestBody(required = false) SnapshotDtos.SnapshotRequest req) {
         return ResponseEntity.status(HttpStatus.CREATED)
                 .body(sessions.createSnapshot(requireProject(projectId), sessionId, req));
+    }
+
+    /**
+     * 换一张一次性 WS ticket（{@code ws/v0.1.md} §2.1）。
+     *
+     * <p><b>为什么 ticket 不在响应里再拼一次 wsUrl</b>：地址是地址、票是票。粘在一起返回会
+     * 诱导调用方把带票的 URL 写进日志或转发出去，而票虽然一次性，在 300 秒内仍然有效。
+     *
+     * <p>{@code Authorization} 头在这里接住但**当前不校验**——原因写在
+     * {@link com.minibrowser.server.m2.ws.WsTicketService} 的类注释里（M1 还没有 JWT 解析器）。
+     * 接住它而不是干脆不声明，是为了让 M1 落地那天只改服务层，接口形状不用动。
+     */
+    @PostMapping("/{sessionId}/ws-ticket")
+    public WsTicketDtos.WsTicket createWsTicket(
+            @RequestHeader(value = "X-Project-Id", required = false) String projectId,
+            @RequestHeader(value = "Authorization", required = false) String authorization,
+            @PathVariable String sessionId) {
+        return wsTickets.issue(requireProject(projectId), sessionId, authorization);
     }
 
     private static String requireProject(String projectId) {

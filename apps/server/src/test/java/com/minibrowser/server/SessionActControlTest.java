@@ -23,6 +23,7 @@ import com.minibrowser.server.m2.service.ObservationRegistry;
 import com.minibrowser.server.m2.service.SessionService;
 import com.minibrowser.server.m2.storage.ObjectStore;
 import com.minibrowser.server.m2.worker.WorkerGateway;
+import com.minibrowser.server.m2.ws.WsConnectionRegistry;
 import java.time.Instant;
 import java.util.Optional;
 import org.junit.jupiter.api.BeforeEach;
@@ -57,7 +58,8 @@ class SessionActControlTest {
         worker = mock(WorkerGateway.class);
         store = mock(ObjectStore.class);
         observations = new ObservationRegistry();
-        service = new SessionService(repo, worker, store, observations, new ObjectMapper(),
+        service = new SessionService(repo, worker, store, observations,
+                new WsConnectionRegistry(new ObjectMapper(), 8), new ObjectMapper(),
                 4, 70, 85, 300);
     }
 

@@ -68,7 +68,32 @@ public interface WorkerGateway {
      */
     byte[] snapshot(String sessionId, int quality);
 
+    /**
+     * 执行一条**人工键鼠**（WS 上行 {@code input}）。
+     *
+     * <p>与 {@link #act} 的区别不只是"谁发起的"：{@code act} 等页面反应并回报
+     * {@code ok / pageChanged}，因为调用方（M3/M6）要靠它判断下一步；人工输入**不等也不回报**，
+     * 人的眼睛就是判据，画面本来就会在下一帧里出现。所以这里的契约只有"执行了/失败了"。
+     *
+     * @throws WorkerUnavailableException worker 上没有这个会话，或调用失败
+     */
+    void input(String sessionId, InputCommand cmd);
+
     record WorkerHandle(String workerId, String baseUrl) {
+    }
+
+    /**
+     * 一条人工输入。形状与契约 {@code InputEventPayload} 一致——这一层是"给 worker 的输入"，
+     * 但这里**故意不另立一套命名**：{@code act} 那层之所以要 {@code TargetSpec}，是因为
+     * 契约的 {@code Target} 有三种定位方式而 worker 只需要一种；而人工键鼠没有这种压缩，
+     * 换一套名字只会让"契约字段"和"worker 字段"多一次翻译、多一处能对不上的地方。
+     *
+     * @param kind    mouse / key / wheel / text
+     * @param action  move / down / up / click / double / press / type / insert / scroll
+     */
+    record InputCommand(String kind, String action, Integer x, Integer y, String button,
+                        Integer clickCount, String key, String text, List<String> modifiers,
+                        Integer deltaX, Integer deltaY) {
     }
 
     record Bounds(int x, int y, int width, int height) {

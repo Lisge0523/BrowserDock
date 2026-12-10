@@ -172,6 +172,35 @@ public class BrowserSessionService {
         return screenshot(sessionId, quality);
     }
 
+    /**
+     * 执行一条人工键鼠。
+     *
+     * <p><b>排在会话线程上，且不等页面反应</b>：{@code Page} 不是线程安全的，所以只能排在
+     * 和 act/observe 同一条单线程上；但它不像 {@code act} 那样等页面稳定——人的操作是连续的
+     * （拖选、连击），每一步都等"网络空闲"会让整个交互变成幻灯片。
+     * 所以这里只保证"事件发出去了"，页面变成什么样由随后的画面告诉人。
+     *
+     * <p>超时 5 秒：这条线程上可能正压着一次 act（最长几十秒）。真排到队尾时，
+     * 与其让人攥着鼠标干等，不如明确失败——所以超时值给得比 act 短得多。
+     */
+    public void input(String sessionId, PageInput.Command cmd) {
+        Session s = require(sessionId);
+        try {
+            s.submit(() -> {
+                PageInput.apply(s.page, cmd);
+                return null;
+            }).get(5, TimeUnit.SECONDS);
+        } catch (SessionNotFound e) {
+            throw e;
+        } catch (java.util.concurrent.TimeoutException e) {
+            // 会话线程被别的东西占着（多半是一次还没跑完的 act）。单独一类，因为
+            // server 侧对它的处置不该是"重置输入状态"，而只是"这次没赶上"。
+            throw new IllegalStateException("会话线程被占用，这条输入没能赶在 5s 内执行", e);
+        } catch (Exception e) {
+            throw new IllegalStateException("执行人工输入失败: " + e.getMessage(), e);
+        }
+    }
+
     /** 观察结果。jpeg 可能为 null（截图失败），节点表始终有值（可能为空）。 */
     public record Snapshot(PageProbe.Probe probe, byte[] jpeg) {
     }
