@@ -3877,6 +3877,6 @@
     "C3": "任务事件流只追加不修改，时间戳服务器 UTC 毫秒",
     "C4": "证据帧与回放清单的对象 key，时间轴与 C3 事件一一对应",
     "C5": "Profile 只传引用，明文永不出服务边界",
-    "C6": "官方 v2 submission schema，开发与正式结果分库存放。**2026-12-13 冻结口径：C6 由 M6 自持，不参与本次真源冻结** —— 本文件内 C6 没有任何 path 与 schema，`EvalTaskResult` 也不在此定义；M6 后续要进真源须走 PR"
+    "C6": "官方 v2 submission schema，开发与正式结果分库存放。**冻结待补**：schema 由 M6 补入本文件（PR #23 的 eval_run / eval_task / eval_result 字段）；补入之前，本文件内 C6 无 path 无 schema，**不算已冻结**"
   }
 }
