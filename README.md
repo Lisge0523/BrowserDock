@@ -178,6 +178,21 @@ hello 字段、降帧与纠偏帧），4 个票据用例（一次性/过期/上�
 | `annotationLibrary` / `documentationProvider` | `none` | 否则生成 swagger/springdoc 注解，白背两个依赖 |
 | `generateApis` / `generateSupportingFiles` | `false` | 会生成 `ApiClient`/`ApiException`，并且让 66 个 model 都 `import` 它们（第一次用 `java` generator 就是这样编译失败的） |
 
+### 还有一处不在 pom 里，同样不能改：Dockerfile 必须 COPY 契约
+
+`inputSpec` 指向 `${project.basedir}/../../packages/contracts/openapi/v0.1.json`，也就是仓库根下的
+`packages/contracts/openapi/`。`apps/server/Dockerfile` 因此显式多了一行
+`COPY packages/contracts/openapi ./packages/contracts/openapi`。
+
+这行看起来像"没人用的多余 COPY"，其实删了必挂 —— 2026-12-10 首次提 PR 就这么踩过一次：CI 的
+`check` job（跑 `./mvnw -B test`）全绿，只有 `Docker images` 的 server 那个 job 红，原因只是镜像
+里没有契约文件，`generate-sources` 直接报
+`Could not find /app/packages/contracts/openapi/v0.1.json on the classpath`。
+两个构建入口的 context 都是仓库根（`docker-build.yml` 的 `context: .` 与
+`deploy/docker-compose.yml` 一致），仓库根也没有 `.dockerignore`，所以路径能取到。
+
+**只拷 `openapi/` 这个子目录、不拷整个 `packages/`**：后者含 `node_modules` 和前端构建产物。
+
 ### 实测与预期的一处差异（要知道）
 
 预期是 `@Nullable String`，**实际是 `ErrorCodeEnum errorCode = null`** —— inline enum 会生成嵌套
@@ -200,7 +215,8 @@ M2 没重生成那天，Jackson 读到未知枚举值会直接抛错。现在 M2
 ## 已知边界与风险（骨架阶段）
 
 - **前端包体积 1MB**：Element Plus 全量引入导致，骨架阶段不优化；Week 2 各模块做完页面后按需引入再拆包。
-- **Java DTO 未自动生成**：目前只有 TS 类型生成，Java DTO 需 Week 1 补 openapi-generator；在那之前禁止手写副本。
+- **Java DTO 未自动生成**：~~需 Week 1 补 openapi-generator~~ —— 2026-12-10 已接入，但只生成 model、
+  不替换现有手写 DTO（两边并存，见上文「契约 → Java 模型」）。手写 DTO 仍禁止脱离契约自造字段。
 - **Worker 会话是内存 Map**：进程重启即丢失，恢复靠 server 侧 READY + worker 失联检测。
 - **控制权 CAS 不用 Redis**（2026-12-10）：`control_version` 就在 `browser_session` 表里，
   转让是一条 `UPDATE ... SET version = version + 1 WHERE id = ? AND version = ?`，

@@ -4,6 +4,17 @@ FROM maven:3.9-eclipse-temurin-17 AS build
 WORKDIR /app
 COPY pom.xml ./pom.xml
 COPY apps/server/pom.xml ./apps/server/pom.xml
+
+# 这一行别删，它不是"没人用的 COPY"：apps/server/pom.xml 里 openapi-generator 插件的
+# inputSpec 写的是 ${project.basedir}/../../packages/contracts/openapi/v0.1.json，
+# 即 <仓库根>/packages/contracts/openapi/v0.1.json。Dockerfile 若不把它带进来，
+# mvn 会在 generate-sources 阶段直接挂：
+#   Could not find /app/packages/contracts/openapi/v0.1.json on the classpath
+# 构建上下文是仓库根（docker-build.yml 与 deploy/docker-compose.yml 都是 context: .），
+# 所以能取到；仓库根没有 .dockerignore，也不会被过滤掉。
+# 只拷 openapi/ 一个子目录、不拷整个 packages/ —— 后者含 node_modules 和前端产物。
+COPY packages/contracts/openapi ./packages/contracts/openapi
+
 COPY apps/server/src ./apps/server/src
 
 # 与 browser-worker 同一套做法：把宿主 ~/.m2/repository 当种子灌进构建期缓存。
