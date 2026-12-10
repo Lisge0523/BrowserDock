@@ -144,9 +144,9 @@ java -jar apps/server/target/server-0.1.0-SNAPSHOT.jar
 - 留存：`ObjectStoreJanitor` 改成两档——24h 档保留 `snap-` 与 `rec-`/`recf-`，
   30 天档只保留 `snap-`。**不改这一条，录像会在第 24 小时被静默删掉。**
 
-`./mvnw -pl apps/server test` 现有 61 个测试：13 个 control/act/snapshots 规则用例
+`./mvnw -pl apps/server test` 现有 62 个测试：14 个 control/act/snapshots 规则用例
 （版本不符/帧过期/控制权在人手上不得碰页面、业务失败走 200+ok=false、白名单按域名后缀匹配挡掉
-evilexample.com、存证帧永不被 24h 清理），11 个 WS 握手/上行帧用例（4401/4403/4404/4429/1000 各一条、
+evilexample.com、存证帧永不被 24h 清理、worker 起不来时只记日志不假装落库），11 个 WS 握手/上行帧用例（4401/4403/4404/4429/1000 各一条、
 hello 字段、降帧与纠偏帧），4 个票据用例（一次性/过期/上限淘汰/空票），16 个录像用例
 （key 编 offsetMs、清单同源、0 帧也 READY、游标不 +1、默认不丢第一帧、limit 越界、404/403/留存过期、
 重启后「接着录 + 补写清单」），11 个对象存储用例（签名/穿越/清理/三档留存/列前缀）。
@@ -190,11 +190,18 @@ hello 字段、降帧与纠偏帧），4 个票据用例（一次性/过期/上�
   一期没有任何代码删会话行（契约里会话终止后长期保留，报告要按它统计）。
 - **重启续录只在持久库下有意义**：默认 profile 是 H2 内存库，重启之后连会话行都没了
   （`RecordingService.recover` 自然扫不到东西）。验收/长任务用的是 postgres profile。
-- **一个已知但未修的坑（不属于录像）**：`SessionService.create` 是 `@Transactional`，
-  worker 起不来那条路径先 `repo.save(FAILED)` 再 `throw ApiException`，而 `ApiException`
-  是 `RuntimeException` → 整个事务回滚 → **那条 FAILED 记录实际没落库**，注释里写的
-  "失败时能查到记录"目前是假的。修法是 `@Transactional(noRollbackFor = ApiException.class)`，
-  但那会改变 create 的事务语义，先记在这里等组长拍板。
+- **`create` 失败不留记录，这是定案不是待修（2026-12-10 定）**：`SessionService.create` 带
+  `@Transactional`，worker 起不来时抛 `ApiException`（`RuntimeException`）→ 连那条刚 save 的
+  会话行一起回滚，库里查不到。**这正是契约要的**：create 的 404/409/410/503 都写着「未创建可执行
+  会话、不占用并发额度、响应体不含 sessionId、调用方不需要调 stop」。所以 catch 里不再做
+  `setStatus("FAILED")` + `repo.save` —— 那些赋值一样会回滚，写着只会让读代码的人以为落了库
+  （2026-12-10 之前就是这样，注释在撒谎）。启动失败的抓手改成 503 message 里的会话 id（对 M2 日志）。
+  **已否掉 `@Transactional(noRollbackFor = ApiException.class)`**：那等于把 create 的语义从
+  「要么成功、要么没有」改成「半成功」，而且留下的行调用方根本没有 id，只能翻库才看得见。
+- **`SessionResponse.wsUrl` 一期不返回**：契约里它可选（不在 required），M2 从不填。帧通道地址与票
+  统一走 `POST /sessions/{id}/ws-ticket`（同时给 `wsUrl` + 5 分钟一次性 `ticket`）。2026-12-10 已把
+  契约里那句自相矛盾的描述（原写「带一次性 ticket 的 WS 地址」，与 `WsTicket.wsUrl` 的「不含 ticket」
+  打架）改成实情。
 - **Docker 镜像已实测可构建**（2026-12-09）：`deploy-server`（540MB）与 `deploy-browser-worker`（2.05GB）都能在本机构建；worker 镜像内 Chromium 实跑通过（headless 渲染正常、依赖无缺失、应用 2.2s 起在 8081）。
   构建 worker 前**建议**在 `deploy/.env` 写 `M2_REPO=<本机 ~/.m2/repository 绝对路径>`：`driver-bundle` 是 165MB 单文件，容器内直连 Maven Central 会在 13MB 处断流；配了就走宿主缓存，实测 maven 阶段 0 下载。不配也能构建，只是要联网硬拉。
   另：`eclipse-temurin:17-jre` 是浮动 tag，2026-12-09 已指向 Ubuntu 25.10，`libasound2` 改名 `libasound2t64`；Dockerfile 里改成了「固定名先装、改过名的逐个试」，发行版换代不用再动它。

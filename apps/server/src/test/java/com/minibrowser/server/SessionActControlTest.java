@@ -8,6 +8,7 @@ import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
@@ -315,5 +316,27 @@ class SessionActControlTest {
         assertThat(e.getStatus()).isEqualTo(503);
         assertThat(e.getCode()).isEqualTo("worker-unavailable");
         verify(store, never()).put(anyString(), any(), anyString());
+    }
+
+    @Test
+    @DisplayName("worker 起不来时 create 抛 503 且 message 带会话 id，不再往库里塞一条 FAILED 幽灵行")
+    void createFailureDoesNotPersistFailedRow() {
+        when(worker.start(anyString(), anyInt(), anyInt()))
+                .thenThrow(new WorkerGateway.WorkerUnavailableException("chromium 启动超时"));
+
+        ApiException ex = catchThrowableOfType(
+                () -> service.create(PROJECT,
+                        new com.minibrowser.server.m2.api.SessionDtos.CreateRequest(
+                                null, null, "run", null, null, null, null)),
+                ApiException.class);
+
+        assertThat(ex.getStatus()).isEqualTo(503);
+        assertThat(ex.getCode()).isEqualTo("worker-unavailable");
+        // message 必须带 id：create 是 @Transactional，抛 ApiException 会把整条会话行一起回滚，
+        // 事后在库里查不到它。运维唯一能拿去的抓手就是这个 id。
+        assertThat(ex.getMessage()).contains("会话 ").contains("未创建成功");
+        // 只有进 try 之前那一次 save。catch 里若再 save 一次，等于"假装落库"：
+        // 事务随后照旧回滚，而调用方没有 id，那条 FAILED 行只能靠翻库才发现。
+        verify(repo, times(1)).save(any());
     }
 }

@@ -109,7 +109,7 @@ export interface SessionResponse {
   status: SessionStatus
   control: ControlState
   viewport?: Viewport
-  /** 带一次性 ticket 的 WS 地址，5 分钟有效；过期用 /ws-ticket 重取 */
+  /** 帧通道绝对地址，**不含 ticket**。一期 M2 不返回这个字段（它不在 required 里），取地址一律调 POST /sessions/{id}/ws-ticket：那个接口同时给地址和 5 分钟一次性 ticket。地址是地址、票是票，别指望一个 URL 里两样都有——拼在一起会诱导调用方把带票的地址写进日志 */
   wsUrl?: string
   recording?: Recording
   failReason?: FailReason
@@ -284,6 +284,7 @@ export interface SnapshotRef {
 
 export interface WsTicket {
   ticket: string
+  /** 帧通道绝对地址，不含 ticket；调用方自己拼 ?ticket=<ticket>。票一次性、默认 300s：连过一次或过期就作废，重连必须重新调本接口换票 */
   wsUrl: string
   /** 一次性，默认 300s */
   expiresInSeconds: number

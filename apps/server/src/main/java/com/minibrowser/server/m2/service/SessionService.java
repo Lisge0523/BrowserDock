@@ -100,8 +100,19 @@ public class SessionService {
         repo.save(e);
 
         // 起浏览器是唯一会失败的外部调用，且慢。放在保存之后、标 READY 之前：
-        // 失败时会话已经有一条 FAILED 记录，能查到"什么时候、哪一步挂的"。
         // 反过来先起浏览器再落库，进程起来了但库没写进去，那个浏览器就没人能回收。
+        //
+        // 注意：启动失败时**不会**留下 FAILED 记录，别指望在库里查到它。本方法带
+        // @Transactional，而 ApiException 是 RuntimeException，一抛整个事务回滚，
+        // 连上面刚 save 的那条 CREATING 行一起消失。这正是契约要的——create 的
+        // 404 / 409 / 410 / 503 都写着"未创建可执行会话、不占用并发额度、响应体不含
+        // sessionId、调用方不需要调 stop"。硬留一条调用方拿不到 id 的 FAILED 行，
+        // 只会变成只有翻库才能发现的幽灵行。
+        // 所以 catch 里也不写 setStatus("FAILED")：那几行赋值同样会回滚，写着反而
+        // 让后来人以为落了库（2026-12-10 之前就是这么写的，注释在撒谎）。
+        // 真要让启动失败可查，只有两条路：503 带上 sessionId（现在 message 里带了），
+        // 或者另开一张启动失败表。**不是**给本方法加 noRollbackFor —— 那等于把
+        // create 的语义从"要么成功、要么没有"改成"半成功"，之后每个 catch 都会照抄。
         try {
             WorkerGateway.WorkerHandle handle = worker.start(
                     e.getId(), e.getViewportWidth(), e.getViewportHeight());
@@ -116,19 +127,12 @@ public class SessionService {
             recordings.begin(e, req.recording() == null ? null : req.recording().fps());
             return SessionDtos.SessionResponse.from(e, recordings.recordingOf(e));
         } catch (WorkerGateway.WorkerUnavailableException ex) {
-            log.error("M2 会话 {} 启动失败", e.getId(), ex);
-            e.setStatus("FAILED");
-            e.setFailCode("WORKER_LOST");
-            e.setFailMessage(truncate("浏览器 worker 未能启动会话：" + ex.getMessage(), 512));
-            e.setStoppedAt(Instant.now());
-            if (e.isRecordingEnabled()) {
-                // 一条帧都没录到。标 FAILED 而不是留 RECORDING：留 RECORDING 会让
-                // /recording 永远返回"正在录"，而实际上这个浏览器从来没起来过。
-                e.setRecordingStatus("FAILED");
-            }
-            repo.save(e);
+            // 只记日志 + 抛错。这里**故意不**把 e 标成 FAILED 再 save：事务马上回滚，
+            // 那几步等于没执行，写出来只是给读代码的人一个错误印象。
+            log.error("M2 会话 {} 启动失败（事务将回滚，库里不会留下这条会话）", e.getId(), ex);
             throw new ApiException(503, "worker-unavailable",
-                    "浏览器 worker 不可用，会话未创建成功。可稍后重建会话");
+                    "浏览器 worker 不可用，会话 " + e.getId() + " 未创建成功。可稍后重建会话；"
+                            + "排查时用这个 id 去对 M2 日志");
         }
     }
 
@@ -1012,9 +1016,5 @@ public class SessionService {
             sb.append('"').append(v.replace("\\", "\\\\").replace("\"", "\\\"")).append('"');
         }
         return sb.append(']').toString();
-    }
-
-    private static String truncate(String s, int max) {
-        return s.length() <= max ? s : s.substring(0, max);
     }
 }
