@@ -274,10 +274,19 @@ export interface SnapshotRequest {
   step?: number
 }
 
+export interface MediaUrl {
+  /** 原样回显请求里的对象 key，省得调用方自己拼 */
+  key: string
+  /** 新的预签名 URL，可直接给 <img src>；形状与 SnapshotRef.url 完全一致 */
+  url: string
+  /** 本地址的过期时刻，Unix 秒。到期再调一次换签即可，不要缓存过夜 */
+  expiresAt: number
+}
+
 export interface SnapshotRef {
   /** 永久对象 key，写进 C3 的 screenshotKey */
   key: string
-  /** 预签名 URL */
+  /** 预签名 URL，默认 300 秒有效。**过期后不能续期**：存证帧调 POST /media/{key}/re-sign 换一条新地址；临时截图重新观察即可，不必换签 */
   url: string
   capturedAt: number
 }
