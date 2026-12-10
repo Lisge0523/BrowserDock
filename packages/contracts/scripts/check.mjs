@@ -6,6 +6,8 @@
 import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { dirname, resolve } from 'node:path'
+// 与生成器共用同一份渲染实现与同一个降级阈值，避免「校验口径」和「生成口径」分叉。
+import { renderTypes, MAX_INLINE_DEPTH } from './generate.mjs'
 
 const here = dirname(fileURLToPath(import.meta.url))
 const specPath = resolve(here, '../openapi/v0.1.json')
@@ -159,6 +161,85 @@ const overlapEventCodes = (schemas.RunFailReason?.enum ?? []).filter((v) =>
 )
 if (overlapEventCodes.length > 0) {
   fail(`RunFailReason 与 StepErrorCode 有重叠值: ${overlapEventCodes.join(', ')}——两套必须互斥`)
+}
+
+// ---- 生成物同步：src/types.ts 必须等于「用真源重新生成」的结果 ----
+//
+// 为什么必须逐字比：这是本周唯一反复出现的事故类型。12-09 C5 那份 patch 改完忘了跑
+// gen:types，类型结构是对的、description 是旧的；今天并入 C5 的 7 条 path 时同样是
+// 先改 JSON、后补跑。人记不住这一步，但脚本记得。
+//
+// 比对用的必须是 generate.mjs 导出的同一个函数，不能在 check 里另写一套解析——
+// 两套实现一旦分叉，红绿灯本身就不可信了。
+const typesPath = resolve(here, '../src/types.ts')
+const typesText = readFileSync(typesPath, 'utf8')
+const expectedTypes = renderTypes(spec)
+if (typesText !== expectedTypes) {
+  const got = typesText.split('\n')
+  const want = expectedTypes.split('\n')
+  let i = 0
+  while (i < Math.max(got.length, want.length) && got[i] === want[i]) i += 1
+  fail(
+    `src/types.ts 与真源不同步（第 ${i + 1} 行起）——先跑 npm run gen:types\n` +
+      `  已提交: ${(got[i] ?? '<文件结束>').trim().slice(0, 100)}\n` +
+      `  应为  : ${(want[i] ?? '<文件结束>').trim().slice(0, 100)}`,
+  )
+}
+
+// ---- 生成结果里不许出现静默降级 ----
+//
+// generate.mjs 有两条降级路径，都会让「契约写得很清楚」变成「TS 里是个黑盒」，而且不报错：
+//   1) inlineObject：内联对象没有任何 properties，或嵌套深度超过 MAX_INLINE_DEPTH
+//      → Record<string, unknown>
+//   2) tsType 兜底：没有 $ref/oneOf/allOf/enum/type/properties 可认
+//      → unknown
+// 降级本身不是错——契约允许自由 JSON。错的是**悄悄发生**：所以只放行契约里显式写了
+// additionalProperties: true 的（TaskEvent.payload、RunDetail.result 那两处），
+// 其余任何一处降级都必须先在这里登记，逼人回去看契约到底想表达什么。
+//
+// 注意也不支持「类型化 additionalProperties」（additionalProperties: {$ref: X}）：
+// 生成器目前只会吐 Record<string, unknown>，真需要类型化 map 就先把它提到 components 里。
+const degraded = []
+const scanSchema = (node, where, depth) => {
+  if (!node || typeof node !== 'object' || node.$ref) return
+  if (Array.isArray(node.oneOf) && node.oneOf.length > 0) {
+    node.oneOf.forEach((d, i) => scanSchema(d, `${where}.oneOf[${i}]`, depth + 1))
+    return
+  }
+  if (Array.isArray(node.allOf) && node.allOf.length > 0) {
+    node.allOf.forEach((d, i) => scanSchema(d, `${where}.allOf[${i}]`, depth + 1))
+    return
+  }
+  if (Array.isArray(node.enum) && node.enum.length > 0) return
+  if (node.type === 'array') {
+    scanSchema(node.items, `${where}[]`, depth + 1)
+    return
+  }
+  if (node.type === 'object' || node.properties) {
+    const props = node.properties ?? {}
+    if (Object.keys(props).length === 0) {
+      if (node.additionalProperties !== true) {
+        degraded.push(`${where}：空对象且没写 additionalProperties: true → Record<string, unknown>`)
+      }
+      return
+    }
+    if (depth > MAX_INLINE_DEPTH) {
+      degraded.push(
+        `${where}：内联嵌套超过 ${MAX_INLINE_DEPTH} 层 → Record<string, unknown>（提到 components 里单独定义）`,
+      )
+      return
+    }
+    for (const [field, def] of Object.entries(props)) {
+      scanSchema(def, `${where}.${field}`, depth + 1)
+    }
+    return
+  }
+  if (['integer', 'number', 'boolean', 'string'].includes(node.type)) return
+  degraded.push(`${where}：缺 type/properties/$ref，生成器只能给 unknown`)
+}
+for (const [name, schema] of Object.entries(schemas)) scanSchema(schema, name, 0)
+if (degraded.length > 0) {
+  fail(`生成结果会静默降级成 unknown 的地方:\n  - ${degraded.join('\n  - ')}`)
 }
 
 console.log(
