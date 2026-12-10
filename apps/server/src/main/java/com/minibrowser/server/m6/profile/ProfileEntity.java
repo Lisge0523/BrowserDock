@@ -51,6 +51,14 @@ public class ProfileEntity {
     @Column(name = "key_version", nullable = false)
     private int keyVersion = 1;
 
+    /** 不透明引用 prf_<profileId>@v<currentVersion>；响应必返，M2 只透传。 */
+    @Column(name = "profile_ref", length = 96)
+    private String profileRef;
+
+    /** 版本元数据保留截止；max(被取代/删除后 30d, 关联任务 evidenceRetentionUntil)。 */
+    @Column(name = "retention_until")
+    private Instant retentionUntil;
+
     @Column(name = "created_by", length = 64)
     private String createdBy;
 
@@ -141,6 +149,25 @@ public class ProfileEntity {
 
     public void setKeyVersion(int keyVersion) {
         this.keyVersion = keyVersion;
+    }
+
+    public String getProfileRef() {
+        if (profileRef == null && id != null) {
+            return "prf_" + id + "@v" + currentVersion;
+        }
+        return profileRef;
+    }
+
+    public void setProfileRef(String profileRef) {
+        this.profileRef = profileRef;
+    }
+
+    public Instant getRetentionUntil() {
+        return retentionUntil;
+    }
+
+    public void setRetentionUntil(Instant retentionUntil) {
+        this.retentionUntil = retentionUntil;
     }
 
     public String getCreatedBy() {

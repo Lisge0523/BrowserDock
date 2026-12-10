@@ -101,6 +101,8 @@ CREATE TABLE IF NOT EXISTS profile (
   status            VARCHAR(16)   NOT NULL DEFAULT 'UNVERIFIED',
   current_version   INT           NOT NULL DEFAULT 1,
   key_version       INT           NOT NULL DEFAULT 1,
+  profile_ref       VARCHAR(96),
+  retention_until   TIMESTAMP,
   created_by        VARCHAR(64),
   created_at        TIMESTAMP     NOT NULL,
   updated_at        TIMESTAMP     NOT NULL,
