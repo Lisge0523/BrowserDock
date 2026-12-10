@@ -1,0 +1,90 @@
+name: Docker images
+
+# 目的只有一个：把「只有人肉构建才暴露」的问题变成 CI 红。
+# 2026-12-09 踩过的三个坑，全是本地缓存掩盖、换个干净环境才炸：
+#   1) eclipse-temurin:17-jre 是浮动 tag，指到 Ubuntu 25.10 之后 libasound2 改名 libasound2t64
+#      → apt-get exit 100，构建直接失败；
+#   2) Playwright Java 在 Playwright.create() 时发现内核不全，会自己去补装 86.7MB Firefox，
+#      首个 CDN 30s 超时，建会话 503 —— 构建却完全绿，只有真跑起来才看到；
+#   3) 缺 libasound2 / libatspi2.0 这类运行库时，镜像能建出来，容器一跑 chrome 就起不来。
+# (1) 靠构建失败就能拦住；(2)(3) 必须把镜像跑起来才拦得住，所以下面有一条运行期检查。
+#
+# 这里**不跑** docker compose 全栈冒烟（postgres/redis + 真建会话）。
+# 那需要一个活的 worker + 浏览器，放 CI 里太容易抖；等 /act 那条链合完再单独加一个 job。
+
+on:
+  push:
+    branches: [main]
+    paths: &build-inputs
+      - 'pom.xml'
+      - 'apps/server/**'
+      - 'apps/browser-worker/**'
+      - 'deploy/docker-compose.yml'
+      - 'deploy/.m2/**'
+      - '.github/workflows/docker-build.yml'
+  pull_request:
+    paths: *build-inputs
+
+# PR 上连着推几次时，前一次的构建结果已经没意义了，直接掐掉省额度。
+# main 上不掐：那条构建结果是要拿来判断「现在的 main 还能不能出镜像」的。
+concurrency:
+  group: docker-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - image: server
+            dockerfile: apps/server/Dockerfile
+          - image: browser-worker
+            dockerfile: apps/browser-worker/Dockerfile
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: docker/setup-buildx-action@v3
+
+      # context 取仓库根、dockerfile 按模块分、additional context 叫 m2repo —— 与
+      # deploy/docker-compose.yml 逐字一致。改这里必须同步改那边，反之亦然。
+      #
+      # CI 里 m2repo 指向仓库自带的 deploy/.m2（只有 .gitkeep），种子为空 → Dockerfile
+      # 里那个 `cp -a /m2seed/.` 复制不到东西，退化成联网下载。这条路和本地「宿主
+      # ~/.m2 当种子」走的是同一个 if 分支，所以 CI 绿 = 本地也能绿，不会掩盖问题。
+      # 代价是首次构建要全量拉依赖（worker 还含 165MB 的 playwright driver-bundle，
+      # 约 8~12 分钟）。之后的构建命中 gha 层缓存，通常 1~2 分钟。
+      - name: Build ${{ matrix.image }}
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: ${{ matrix.dockerfile }}
+          build-contexts: m2repo=deploy/.m2
+          tags: m2/${{ matrix.image }}:ci
+          load: true
+          cache-from: type=gha,scope=${{ matrix.image }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.image }}
+
+      # 只看「构建成功」不够：缺运行库时镜像照样能建出来，容器一跑才崩。
+      # 所以把 chrome 真起一次 —— ldd 查 not found，再 headless dump 一次 DOM。
+      - name: 运行期检查：镜像里的 chrome 真能起来
+        if: matrix.image == 'browser-worker'
+        run: |
+          set -euo pipefail
+          docker run --rm --entrypoint sh m2/browser-worker:ci -c '
+            set -e
+            CHROME=$(ls -d /ms-playwright/chromium-*/chrome-linux/chrome | head -1)
+            echo "chrome = $CHROME"
+            if ldd "$CHROME" | grep -q "not found"; then
+              echo "!! 缺共享库，apt 少装了："
+              ldd "$CHROME" | grep "not found"
+              exit 1
+            fi
+            "$CHROME" --headless --no-sandbox --disable-gpu \
+              --disable-dev-shm-usage --dump-dom about:blank
+          '
+
+      - name: 镜像体积（只记录，不拦）
+        run: docker image ls m2/${{ matrix.image }}:ci --format '{{.Repository}}:{{.Tag}} {{.Size}}'
