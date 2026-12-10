@@ -54,6 +54,50 @@
         }
       }
     },
+    "/media/{key}/re-sign": {
+      "post": {
+        "tags": ["C4 产物"],
+        "operationId": "reSignMediaUrl",
+        "summary": "C4 为已存在对象换签一个新地址（300 秒有效）",
+        "description": "存证帧的对象 key 是永久的，但 GET /media/{key} 的地址只有 300 秒且**不可续期**。历史 run 的证据图过期后，会话多半已终止、重新观察也拿不到同一张图，只能靠本接口换签。\n\n**key 必须是本项目会话产生的对象**：服务端要知道这个 key 属于哪个会话，再反查 projectId；对不上返 403 project-mismatch 而不是 404 —— 404 等于告诉调用方「这个 key 在别的项目里确实存在」。注意归属**不能靠切 key 字符串**判断：key 里嵌着 sessionId，而 sessionId 自身含 `-`（`s-1` 与 `s-1-x` 会串），必须由写对象的一方同时登记归属。\n\n换签签发的是同一把 HMAC 签名（key+exp+sig），地址形状与 SnapshotRef.url 一致，拿到就能直接 <img src>。本接口没有频率限制也不消耗额度，过期了重调即可。",
+        "parameters": [
+          {
+            "name": "key",
+            "in": "path",
+            "required": true,
+            "schema": { "type": "string" },
+            "description": "对象 key，单段、不含斜杠（如 snap-<sessionId>-<uuid>.jpg）。由服务端在 /snapshots 或 /observation 的响应里给出，不要自己拼"
+          },
+          { "$ref": "#/components/parameters/ProjectId" }
+        ],
+        "responses": {
+          "200": {
+            "description": "换签成功",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/MediaUrl" } } }
+          },
+          "400": {
+            "description": "key 不是合法的对象 key：空、含斜杠、或前缀不是服务端签发的形状。code = invalid-argument",
+            "content": { "application/problem+json": { "schema": { "$ref": "#/components/schemas/ErrorBody" } } }
+          },
+          "401": {
+            "description": "JWT 缺失或过期。code = unauthenticated",
+            "content": { "application/problem+json": { "schema": { "$ref": "#/components/schemas/ErrorBody" } } }
+          },
+          "403": {
+            "description": "key 属于别的项目的会话。code = project-mismatch",
+            "content": { "application/problem+json": { "schema": { "$ref": "#/components/schemas/ErrorBody" } } }
+          },
+          "404": {
+            "description": "key 格式合法但对象不存在（超过保留期被清理）。code = media-not-found",
+            "content": { "application/problem+json": { "schema": { "$ref": "#/components/schemas/ErrorBody" } } }
+          },
+          "500": {
+            "description": "未预期错误；响应体带 correlationId，请记录后报给 M2",
+            "content": { "application/problem+json": { "schema": { "$ref": "#/components/schemas/ErrorBody" } } }
+          }
+        }
+      }
+    },
     "/sessions": {
       "post": {
         "tags": ["C2 会话"],
@@ -2553,7 +2597,7 @@
           "status": { "$ref": "#/components/schemas/SessionStatus" },
           "control": { "$ref": "#/components/schemas/ControlState" },
           "viewport": { "$ref": "#/components/schemas/Viewport" },
-          "wsUrl": { "type": "string", "description": "带一次性 ticket 的 WS 地址，5 分钟有效；过期用 /ws-ticket 重取" },
+          "wsUrl": { "type": "string", "description": "帧通道绝对地址，**不含 ticket**。一期 M2 不返回这个字段（它不在 required 里），取地址一律调 POST /sessions/{id}/ws-ticket：那个接口同时给地址和 5 分钟一次性 ticket。地址是地址、票是票，别指望一个 URL 里两样都有——拼在一起会诱导调用方把带票的地址写进日志" },
           "recording": { "$ref": "#/components/schemas/Recording" },
           "failReason": { "$ref": "#/components/schemas/FailReason" },
           "createdAt": { "type": "integer", "format": "int64", "description": "UTC 毫秒" },
@@ -2742,12 +2786,21 @@
           "step": { "type": "integer", "description": "对应 M3 的步骤号，仅用于命名，M2 不解释" }
         }
       },
+      "MediaUrl": {
+        "type": "object",
+        "required": ["key", "url", "expiresAt"],
+        "properties": {
+          "key": { "type": "string", "description": "原样回显请求里的对象 key，省得调用方自己拼" },
+          "url": { "type": "string", "description": "新的预签名 URL，可直接给 <img src>；形状与 SnapshotRef.url 完全一致" },
+          "expiresAt": { "type": "integer", "format": "int64", "description": "本地址的过期时刻，Unix 秒。到期再调一次换签即可，不要缓存过夜" }
+        }
+      },
       "SnapshotRef": {
         "type": "object",
         "required": ["key", "url", "capturedAt"],
         "properties": {
           "key": { "type": "string", "description": "永久对象 key，写进 C3 的 screenshotKey" },
-          "url": { "type": "string", "description": "预签名 URL" },
+          "url": { "type": "string", "description": "预签名 URL，默认 300 秒有效。**过期后不能续期**：存证帧调 POST /media/{key}/re-sign 换一条新地址；临时截图重新观察即可，不必换签" },
           "capturedAt": { "type": "integer", "format": "int64" }
         }
       },
@@ -2756,7 +2809,7 @@
         "required": ["ticket", "wsUrl", "expiresInSeconds"],
         "properties": {
           "ticket": { "type": "string" },
-          "wsUrl": { "type": "string" },
+          "wsUrl": { "type": "string", "description": "帧通道绝对地址，不含 ticket；调用方自己拼 ?ticket=<ticket>。票一次性、默认 300s：连过一次或过期就作废，重连必须重新调本接口换票" },
           "expiresInSeconds": { "type": "integer", "description": "一次性，默认 300s" }
         }
       },
@@ -3824,6 +3877,6 @@
     "C3": "任务事件流只追加不修改，时间戳服务器 UTC 毫秒",
     "C4": "证据帧与回放清单的对象 key，时间轴与 C3 事件一一对应",
     "C5": "Profile 只传引用，明文永不出服务边界",
-    "C6": "官方 v2 submission schema，开发与正式结果分库存放"
+    "C6": "官方 v2 submission schema，开发与正式结果分库存放。**冻结待补**：schema 由 M6 补入本文件（PR #23 的 eval_run / eval_task / eval_result 字段）；补入之前，本文件内 C6 无 path 无 schema，**不算已冻结**"
   }
 }

@@ -109,7 +109,7 @@ export interface SessionResponse {
   status: SessionStatus
   control: ControlState
   viewport?: Viewport
-  /** 带一次性 ticket 的 WS 地址，5 分钟有效；过期用 /ws-ticket 重取 */
+  /** 帧通道绝对地址，**不含 ticket**。一期 M2 不返回这个字段（它不在 required 里），取地址一律调 POST /sessions/{id}/ws-ticket：那个接口同时给地址和 5 分钟一次性 ticket。地址是地址、票是票，别指望一个 URL 里两样都有——拼在一起会诱导调用方把带票的地址写进日志 */
   wsUrl?: string
   recording?: Recording
   failReason?: FailReason
@@ -274,16 +274,26 @@ export interface SnapshotRequest {
   step?: number
 }
 
+export interface MediaUrl {
+  /** 原样回显请求里的对象 key，省得调用方自己拼 */
+  key: string
+  /** 新的预签名 URL，可直接给 <img src>；形状与 SnapshotRef.url 完全一致 */
+  url: string
+  /** 本地址的过期时刻，Unix 秒。到期再调一次换签即可，不要缓存过夜 */
+  expiresAt: number
+}
+
 export interface SnapshotRef {
   /** 永久对象 key，写进 C3 的 screenshotKey */
   key: string
-  /** 预签名 URL */
+  /** 预签名 URL，默认 300 秒有效。**过期后不能续期**：存证帧调 POST /media/{key}/re-sign 换一条新地址；临时截图重新观察即可，不必换签 */
   url: string
   capturedAt: number
 }
 
 export interface WsTicket {
   ticket: string
+  /** 帧通道绝对地址，不含 ticket；调用方自己拼 ?ticket=<ticket>。票一次性、默认 300s：连过一次或过期就作废，重连必须重新调本接口换票 */
   wsUrl: string
   /** 一次性，默认 300s */
   expiresInSeconds: number

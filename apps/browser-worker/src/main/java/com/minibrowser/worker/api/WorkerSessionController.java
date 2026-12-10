@@ -1,6 +1,7 @@
 package com.minibrowser.worker.api;
 
 import com.minibrowser.worker.service.BrowserSessionService;
+import com.minibrowser.worker.service.PageAction;
 import com.minibrowser.worker.service.PageProbe;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
@@ -100,20 +101,53 @@ public class WorkerSessionController {
      * 这个给 server 的 C2 observation 用，图是附件、节点表才是主体。
      * 两个都留着是有意的——只截图的路径更短（无 evaluate 开销），
      * 用在后续 snapshot/录像关键帧上。
+     *
+     * <p>{@code observationId} 由 server 生成后带下来：worker 用它把这次的元素表
+     * 存进页面上下文，后续 {@code /act} 里的 ref 就是对着这张表反查的。
+     * 不带也能跑（只是 act 会一直报 stale），这样纯抓图/调试调用不受影响。
      */
     @GetMapping("/{sessionId}/observation")
     public ResponseEntity<WorkerObservation> observation(
             @PathVariable String sessionId,
-            @RequestParam(defaultValue = "70") int quality) {
+            @RequestParam(defaultValue = "70") int quality,
+            @RequestParam(required = false) String observationId) {
         try {
             return ResponseEntity.ok(WorkerObservation.from(
-                    sessions.observe(sessionId, quality, PageProbe.MAX_NODES)));
+                    sessions.observe(sessionId, quality, PageProbe.MAX_NODES, observationId)));
         } catch (BrowserSessionService.SessionNotFound e) {
             return ResponseEntity.notFound().build();
         } catch (IllegalStateException e) {
             // 500 与 503 的分界：页面读不到（导航中、脚本崩）是 503，可重试；
             // worker 代码 bug 是 500。这里只有前者会走到，所以统一 503。
             return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE).build();
+        }
+    }
+
+    /**
+     * 执行一个原子动作。**这是 worker 唯一一条会"改动页面"的接口。**
+     *
+     * <p>返回三种状态，语义分得很开，不要合并：
+     * <ul>
+     *   <li>200 + {@code ok=false}：动作确实执行了，但没命中（元素没了、点不动、超时）。
+     *       这是**业务失败**，调用方该重新观察，而不是重试同一个请求。</li>
+     *   <li>409 + {@code observation-stale}：连执行都没执行——你手里的 observationId
+     *       不是这一帧。两者的区别是"页面可能已经变了"和"页面肯定没被碰过"。</li>
+     *   <li>503：worker 这边坏了/会话不在了。</li>
+     * </ul>
+     */
+    @PostMapping("/{sessionId}/act")
+    public ResponseEntity<Object> act(@PathVariable String sessionId, @RequestBody ActRequest req) {
+        try {
+            return ResponseEntity.status(HttpStatus.OK).body((Object) sessions.act(sessionId, req.toCommand()));
+        } catch (BrowserSessionService.SessionNotFound e) {
+            return ResponseEntity.status(HttpStatus.NOT_FOUND)
+                    .body(Map.of("code", "session-not-found"));
+        } catch (BrowserSessionService.StaleObservation e) {
+            return ResponseEntity.status(HttpStatus.CONFLICT)
+                    .body(Map.of("code", "observation-stale"));
+        } catch (IllegalStateException e) {
+            return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
+                    .body(Map.of("message", e.getMessage() == null ? "执行动作失败" : e.getMessage()));
         }
     }
 
@@ -132,11 +166,65 @@ public class WorkerSessionController {
         }
     }
 
+    /**
+     * 人工键鼠。给 server 的 WS 上行 {@code input} 用。
+     *
+     * <p>返回 204 而不是 200+body：这条调用**没有任何可回报的结果**——人的眼睛就是判据，
+     * 页面变成什么样由下一帧画面告诉人。返一个 {@code {ok:true}} 只会让调用方以为
+     * "这一步成功了"，而实际上它只是"事件发出去了"。
+     *
+     * <p>失败只有两种：404（会话不在本 worker 上）和 503（会话线程被占着，或 Playwright 报错）。
+     * 没有 400——参数校验在 server 侧就做完了（它才知道会话的 viewport，坐标越界要在那里拦）。
+     */
+    @PostMapping("/{sessionId}/input")
+    public ResponseEntity<Void> input(@PathVariable String sessionId, @RequestBody InputRequest req) {
+        try {
+            sessions.input(sessionId, req.toCommand());
+            return ResponseEntity.noContent().build();
+        } catch (BrowserSessionService.SessionNotFound e) {
+            return ResponseEntity.notFound().build();
+        } catch (IllegalStateException | IllegalArgumentException e) {
+            return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE).build();
+        }
+    }
+
+    /** 一条人工输入。字段与契约 {@code InputEventPayload} 同形，但这是内部结构。 */
+    public record InputRequest(String kind, String action, Integer x, Integer y, String button,
+                               Integer clickCount, String key, String text,
+                               java.util.List<String> modifiers,
+                               Integer deltaX, Integer deltaY) {
+
+        com.minibrowser.worker.service.PageInput.Command toCommand() {
+            return new com.minibrowser.worker.service.PageInput.Command(
+                    kind, action, x, y, button, clickCount, key, text, modifiers, deltaX, deltaY);
+        }
+    }
+
     public record StartRequest(String sessionId, Viewport viewport) {
         public record Viewport(Integer width, Integer height) {
         }
     }
 
     public record NavigateRequest(String url) {
+    }
+
+    /**
+     * 动作请求。字段和契约 {@code ActRequest} 同形，但**这是内部结构**：
+     * 契约改了这边不一定跟着改，中间那层映射在 server 的 {@code HttpWorkerGateway} 里。
+     */
+    public record ActRequest(String action, String observationId, Integer ref, Target target,
+                             String text, String key, String optionValue,
+                             Integer deltaX, Integer deltaY, Integer ms, String url) {
+
+        public record Target(String role, String name, Integer nth, String selector, Integer x, Integer y) {
+        }
+
+        PageAction.Command toCommand() {
+            return new PageAction.Command(action, observationId, ref,
+                    target == null ? null
+                            : new PageAction.Target(target.role(), target.name(), target.nth(),
+                                    target.selector(), target.x(), target.y()),
+                    text, key, optionValue, deltaX, deltaY, ms, url);
+        }
     }
 }
