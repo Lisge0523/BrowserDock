@@ -1,0 +1,40 @@
+package com.minibrowser.server.m6.profile;
+
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.autoconfigure.orm.jpa.DataJpaTest;
+
+import java.time.Instant;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+@DataJpaTest
+class ProfileRepositoryTest {
+
+    @Autowired
+    private ProfileRepository repository;
+
+    @Test
+    void saveFindAndCas() {
+        ProfileEntity profile = new ProfileEntity();
+        profile.setId("prof_test");
+        profile.setProjectId("proj_1");
+        profile.setName("demo");
+        profile.setCreatedBy("u1");
+        repository.save(profile);
+
+        ProfileEntity found = repository.findByIdAndDeletedAtIsNull("prof_test").orElseThrow();
+        assertThat(found.getName()).isEqualTo("demo");
+        assertThat(found.getCurrentVersion()).isEqualTo(1);
+        assertThat(repository.existsByProjectIdAndNameAndDeletedAtIsNull("proj_1", "demo")).isTrue();
+
+        int updated = repository.casUpdateStorage(
+                "prof_test", 1, 2, ProfileStatus.VALID, Instant.now());
+        assertThat(updated).isEqualTo(1);
+
+        ProfileEntity after = repository.findById("prof_test").orElseThrow();
+        assertThat(after.getCurrentVersion()).isEqualTo(2);
+        assertThat(after.getKeyVersion()).isEqualTo(2);
+        assertThat(after.getStatus()).isEqualTo(ProfileStatus.VALID);
+    }
+}

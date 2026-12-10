@@ -87,3 +87,104 @@ CREATE TABLE IF NOT EXISTS browser_session_event (
 
 -- 按会话倒序取最近事件（回放按 seq 升序拉，索引方向无所谓）
 CREATE INDEX IF NOT EXISTS idx_bse_session_seq ON browser_session_event (session_id, seq);
+
+
+-- ============================================================================
+-- M6 · C5 Profile 元信息（登录态密文不在这里，在对象存储）
+-- H2 2.x 与 PostgreSQL 10+ 都可执行；不要写 JSONB/TIMESTAMPTZ。
+-- ============================================================================
+CREATE TABLE IF NOT EXISTS profile (
+  id                VARCHAR(40)   NOT NULL,
+  project_id        VARCHAR(64)   NOT NULL,
+  name              VARCHAR(128)  NOT NULL,
+  site              VARCHAR(255),
+  status            VARCHAR(16)   NOT NULL DEFAULT 'UNVERIFIED',
+  current_version   INT           NOT NULL DEFAULT 1,
+  key_version       INT           NOT NULL DEFAULT 1,
+  created_by        VARCHAR(64),
+  created_at        TIMESTAMP     NOT NULL,
+  updated_at        TIMESTAMP     NOT NULL,
+  last_verified_at  TIMESTAMP,
+  last_used_at      TIMESTAMP,
+  deleted_at        TIMESTAMP,
+  CONSTRAINT pk_profile PRIMARY KEY (id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_profile_project_name
+  ON profile (project_id, name);
+
+CREATE INDEX IF NOT EXISTS idx_profile_project_status
+  ON profile (project_id, status);
+
+
+-- ============================================================================
+-- M6 · C6 评测（执行态 + 判定态）
+-- ============================================================================
+CREATE TABLE IF NOT EXISTS eval_run (
+  id                VARCHAR(40)   NOT NULL,
+  project_id        VARCHAR(64)   NOT NULL,
+  taskset_version   VARCHAR(64)   NOT NULL,
+  subset_id         VARCHAR(64)   NOT NULL,
+  model_version     VARCHAR(64)   NOT NULL,
+  prompt_version    VARCHAR(64)   NOT NULL,
+  mode              VARCHAR(8)    NOT NULL,
+  status            VARCHAR(16)   NOT NULL DEFAULT 'QUEUED',
+  max_steps         INT,
+  max_budget        DECIMAL(12,4),
+  task_ids          VARCHAR(4000),
+  total_tasks       INT           NOT NULL DEFAULT 0,
+  finished_tasks    INT           NOT NULL DEFAULT 0,
+  created_by        VARCHAR(64),
+  created_at        TIMESTAMP     NOT NULL,
+  started_at        TIMESTAMP,
+  finished_at       TIMESTAMP,
+  CONSTRAINT pk_eval_run PRIMARY KEY (id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_eval_run_project_created
+  ON eval_run (project_id, created_at DESC);
+
+CREATE INDEX IF NOT EXISTS idx_eval_run_status
+  ON eval_run (status);
+
+CREATE TABLE IF NOT EXISTS eval_task (
+  id                VARCHAR(40)   NOT NULL,
+  run_id            VARCHAR(40)   NOT NULL,
+  task_id           VARCHAR(128)  NOT NULL,
+  task_version      VARCHAR(64),
+  status            VARCHAR(16)   NOT NULL DEFAULT 'QUEUED',
+  attempt           INT           NOT NULL DEFAULT 0,
+  started_at        TIMESTAMP,
+  finished_at       TIMESTAMP,
+  CONSTRAINT pk_eval_task PRIMARY KEY (id),
+  CONSTRAINT uq_eval_task_run_task UNIQUE (run_id, task_id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_eval_task_run_status
+  ON eval_task (run_id, status);
+
+CREATE TABLE IF NOT EXISTS eval_result (
+  id                VARCHAR(40)   NOT NULL,
+  task_pk           VARCHAR(40)   NOT NULL,
+  run_id            VARCHAR(40)   NOT NULL,
+  outcome           VARCHAR(16)   NOT NULL,
+  failure_category  VARCHAR(32)   NOT NULL DEFAULT 'NONE',
+  judge_source      VARCHAR(16),
+  steps             INT,
+  latency_ms        INT,
+  token_in          INT,
+  token_out         INT,
+  cached_tokens     INT,
+  cost              DECIMAL(12,6),
+  trajectory_key    VARCHAR(512),
+  screenshot_key    VARCHAR(512),
+  created_at        TIMESTAMP     NOT NULL,
+  CONSTRAINT pk_eval_result PRIMARY KEY (id),
+  CONSTRAINT uq_eval_result_task UNIQUE (task_pk)
+);
+
+CREATE INDEX IF NOT EXISTS idx_eval_result_run_outcome
+  ON eval_result (run_id, outcome);
+
+CREATE INDEX IF NOT EXISTS idx_eval_result_run_failure
+  ON eval_result (run_id, failure_category);
