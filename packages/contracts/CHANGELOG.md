@@ -36,6 +36,10 @@
 
 ---
 
+| 12-10 | （本 PR） | **C4 加一条换签接口 + 三个冻结口径落真源**：① 新增 `POST /media/{key}/re-sign`（`reSignMediaUrl`，归 C4）与 schema `MediaUrl`（`{key, url, expiresAt}`），解决「存证帧 key 永久、地址只有 300 秒」这个洞——之前只能重新观察，但观察回来的是**新截图**，不是原来那张存证帧。② `SnapshotRef.url` 的 description 补上「过期不能续期，走 re-sign」，`media-url-invalid` 码表按「临时截图重新观察 / 存证帧换签」分两路写。③ `ws/v0.1.md` §4 第 4 条写死**降帧单向**：服务端只在降帧那一刻推一次 `status{fps:5}`，之后不推不改，恢复满帧唯一路径是重连。④ §7.1 `status` 负载补 `fps?`，并写明带 `fps` 的 `status` **不改变会话状态**。⑤ `x-contracts.C6` 改成实情：**C6 由 M6 自持，不参与本次冻结**，本文件内零 path 零 schema、`EvalTaskResult` 也不在此定义。计数 35/39/74/31 → **36/40/75/31**，只增不重排 | **M2（Java）**：重跑 `./mvnw -B -pl apps/server clean generate-sources`，生成类 75 → **76**（多一个 `MediaUrl`），`SnapshotRef` 只变注释。**这条 path 目前是契约先行、服务端未实现**：`403 project-mismatch` 要求「这个 key 属于哪个会话」可查，而现在的 key 是 `snap-<sessionId>-<label>-<uuid>`，sessionId 自己带 `-`，字符串反解有歧义——Week2 要先补 `key → sessionId` 的归属索引（对象表加一列，或落库时同时写一条映射），再落实现。别只照 key 前缀 split 一下，那样 `s-1` 和 `s-1-x` 会串。**M4 / M5 前端**：`gen:types` 后多一个 `MediaUrl` 接口，零引用所以页面不变；要展示「存证帧看大图」就调 re-sign，别拿 `screenshotKey` 反拼 `/media/`——路径前缀不是契约。**M3**：`run.finished` 里的 `screenshotKey` 仍是永久 key，取图方式从「重新观察」（会拿到新图）改成「re-sign」（还是那张）；`TaskDetail.result` 回放历史存证帧现在能用了。**M6**：C6 口径这次正式定了——你的评测结果不进 base 真源，`EvalTaskResult` 你自己持有的那份就是唯一真源，进真源须单开 PR |
+
+---
+
 ## 加一行的判断标准
 
 改了 `openapi/v0.1.json` 才写，纯文档 / 纯脚本改动写「无契约变更」但不留空行——**留空行比漏记更糟**。
