@@ -6,6 +6,7 @@ import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
+import org.springframework.web.servlet.resource.NoResourceFoundException;
 
 import java.util.Map;
 
@@ -46,5 +47,23 @@ public class ApiExceptionHandler {
         return ResponseEntity.status(500)
                 .contentType(MediaType.parseMediaType("application/problem+json"))
                 .body(wrapped.toProblemBody());
+    }
+
+    /**
+     * 路径压根不存在（拼错地址、少一段 {@code /api}）：404，**不是 500**。
+     *
+     * <p>这条是被冒烟测试撞出来的：没有它，{@code /actuator/health}、{@code /api/session}
+     * 这类手滑都会走到上面的兜底，变成一条"服务内部错误"+ 一整段 ERROR 堆栈。
+     * 结果是两件坏事同时发生——调用方（和监控）以为 M2 挂了，而真正该被看见的 500
+     * 被这些噪音淹掉。
+     *
+     * <p>为什么**不**给一个 {@code ErrorCode} 枚举值：那个枚举描述的是"已定义接口的错误"，
+     * 而这里连接口都没匹配上，任何现编的码都是越权。所以直接返回一个无体的 404，
+     * 与 Spring 对未知路径的默认行为一致，只是不再经过 {@code problem+json} 的包装。
+     */
+    @ExceptionHandler(NoResourceFoundException.class)
+    public ResponseEntity<Void> handleNoResource(NoResourceFoundException ex) {
+        log.debug("M2 未知路径: {}", ex.getResourcePath());
+        return ResponseEntity.notFound().build();
     }
 }

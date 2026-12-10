@@ -65,6 +65,23 @@ public interface ObjectStore {
      *   <li>**不因为单个文件删不掉就中断**——记日志继续，下次再删。</li>
      *   <li>**不做同步阻塞的长任务**：调用方是定时任务，但实现里不要开大事务、不要锁全表。</li>
      * </ul>
+     *
+     * @param keepKeyPrefixes 永不删除的 key 前缀。存证帧（C4 {@code /snapshots}）走这条豁免，
+     *                        因为契约对它写的是「永久保留」而不是「24h 生命周期」。
+     *                        前缀匹配按 key 的字面开头算——key 是单段的，所以"前缀"就是
+     *                        {@code snap-} 这样的字符串开头。
      */
-    int cleanupOlderThan(java.time.Duration maxAge);
+    int cleanupOlderThan(java.time.Duration maxAge, java.util.Set<String> keepKeyPrefixes);
+
+    /**
+     * 只删临时对象的便捷重载（不保留任何前缀）。
+     *
+     * <p>测试与"我就是想清空"的场景用它；生产路径必须用带 {@code keepKeyPrefixes} 的那个，
+     * 否则存证帧（C4 {@code /snapshots}）会被当成过期截图删掉——而契约里它写的是
+     * 「证据帧永久保留」。这个区别不是可选的：删掉之后没有任何代码会报错，
+     * 只有等到有人点开一份历史运行的证据才发现图没了。
+     */
+    default int cleanupOlderThan(java.time.Duration maxAge) {
+        return cleanupOlderThan(maxAge, java.util.Set.of());
+    }
 }

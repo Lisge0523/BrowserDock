@@ -51,8 +51,11 @@ public final class PageProbe {
     /**
      * 在**创建该 Page 的线程上**调用。Playwright 的 Page 不是线程安全的，
      * 跨线程调用通常不报错，只是偶发拿到上一帧的数据——这种 bug 最难查，所以不要图省事。
+     *
+     * @param observationId 本次观察的 id，元素表按它存进页面上下文，供 act 解析 ref 用。
+     *                      传 {@code null} 表示不留元素表（纯展示用途的探测）。
      */
-    public static Probe probe(Page page, int maxNodes) {
+    public static Probe probe(Page page, int maxNodes, String observationId) {
         String url = page.url();
         String title = safeTitle(page);
 
@@ -64,7 +67,11 @@ public final class PageProbe {
 
         List<?> raw;
         try {
-            raw = (List<?>) page.evaluate(JS);
+            // 把 obsId 传进 JS：元素表必须和"交付给调用方的那一份"是同一次遍历的产物，
+            // 否则拿 ref 反查出来的可能是另一个元素——比取不到更危险。
+            raw = (List<?>) page.evaluate(JS, Map.of(
+                    "obsId", observationId == null ? "" : observationId,
+                    "maxNodes", maxNodes));
         } catch (RuntimeException e) {
             // 页面正在导航时 evaluate 会抛 "Execution context was destroyed"。
             // 这不是"页面坏了"，是"这一刻读不到"——交回空表比抛 500 更有用，
@@ -121,7 +128,7 @@ public final class PageProbe {
      * 而且那些节点的 role 全是 generic、name 全是整段文本，对决策没有增量信息。
      */
     private static final String JS = """
-            () => {
+            (cfg) => {
               const SEL = 'a[href],button,input,select,textarea,[role],[contenteditable],[tabindex],[onclick]';
 
               const roleOf = (el) => {
@@ -174,6 +181,11 @@ public final class PageProbe {
               };
 
               const out = [];
+              // 与 out 一一对应的"活元素"数组。out 是交给 Java 的纯数据（过一遍 JSON），
+              // 元素本身留在页面上下文里——act 拿 ref 反查时，必须命中同一次遍历的那个元素。
+              // 不留这一份的话，act 只能靠 role+name 重新找，DOM 一变就会点到邻居，
+              // 而日志上看到的是"成功的点击"。
+              const els = [];
               const seen = new Set();
               for (const el of document.querySelectorAll(SEL)) {
                 if (seen.has(el)) continue;
@@ -195,6 +207,7 @@ public final class PageProbe {
                 let value = '';
                 if (typeof el.value === 'string') value = el.value;
 
+                els.push(el);
                 out.push({
                   role: role,
                   name: nameOf(el),
@@ -208,6 +221,21 @@ public final class PageProbe {
                   focused: document.activeElement === el,
                   inViewport: inVp
                 });
+              }
+              // 截断的语义要和 Java 侧一致：调用方只拿到前 maxNodes 个，元素表也就只留这些。
+              // 不裁的话，一个超出范围的 ref 反而能命中一个"调用方看不见的元素"。
+              if (cfg && cfg.maxNodes > 0 && els.length > cfg.maxNodes) {
+                els.length = cfg.maxNodes;
+              }
+              // 只留最新一份：旧元素表留着没有用（ref 跨观察即失效，契约写死的），
+              // 反而会把已经脱离文档的 DOM 子树吊在内存里。id 用于 act 时对账。
+              if (cfg && cfg.obsId) {
+                try {
+                  window.__m2_refs = { id: cfg.obsId, els: els, meta: out };
+                } catch (e) {
+                  // 页面可能冻结了 window（罕见），这时 act 会拿不到元素并返回
+                  // TARGET_NOT_FOUND —— 调用方重新观察即可，不该让观察本身失败
+                }
               }
               return out;
             }

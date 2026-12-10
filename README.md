@@ -87,6 +87,23 @@ java -jar apps/server/target/server-0.1.0-SNAPSHOT.jar
 - `./mvnw test` ✅ 1 个冒烟测试通过（Spring 上下文加载）
 - `java -jar server.jar` ✅ 启动后 `/api/health` 返回 UP
 
+## M2 已接上的操作（2026-12-10 端到端实测）
+
+`create` / `get` / `list` / `stop` / `observation` / `control` / `act` / `snapshots` 八个动作
+全部在真 Chromium 上跑通过一次完整回路：建会话 → 观察 → `act(navigate)` 进 example.com →
+再观察 → `act(click)` 点 "Learn more" 真的跳到 iana.org → 白名单外的导航返
+`200 + error.code=NAVIGATION_BLOCKED`（页面没被碰）→ `snapshots` 落一张 85KB 永久存证帧
+并回读 200 → `control` 转 HUMAN 后 agent 的 `act` 返 409 → 用旧版本号转让返 409
+`session-version-conflict` → 正确版本转回 AGENT。
+
+还差 `ws-ticket` + WS 帧通道，以及录像链路的两个读接口（`/recording`、`/recording/frames`）
+——后者 worker 侧采帧逻辑还没有，`SessionDtos.Recording` 也还缺 manifest/startedAt/durationMs
+等字段，M4 的回放页要等这条链。
+
+`./mvnw -pl apps/server test` 现有 27 个测试（其中 13 个是 control/act/snapshots 的规则用例，
+钉住"版本不符/帧过期/控制权在人手上不得碰页面""业务失败走 200+ok=false""白名单按域名后缀匹配、
+挡掉 evilexample.com""存证帧永不被 24h 清理"这几条）。
+
 > 坑已修复：父 POM 用 `spring-boot-dependencies` 导入而非继承 `spring-boot-starter-parent` 时，
 > 子模块必须显式绑定 `spring-boot-maven-plugin` 的 `repackage` goal，否则打出的 jar 只有 4KB、
 > `java -jar` 起不来。两个子模块 pom 已加 executions。
@@ -95,7 +112,11 @@ java -jar apps/server/target/server-0.1.0-SNAPSHOT.jar
 
 - **前端包体积 1MB**：Element Plus 全量引入导致，骨架阶段不优化；Week 2 各模块做完页面后按需引入再拆包。
 - **Java DTO 未自动生成**：目前只有 TS 类型生成，Java DTO 需 Week 1 补 openapi-generator；在那之前禁止手写副本。
-- **Worker 会话是内存 Map**：进程重启即丢失，控制权锁未实现；M2 认领人需用 Redis 改造。
+- **Worker 会话是内存 Map**：进程重启即丢失，恢复靠 server 侧 READY + worker 失联检测。
+- **控制权 CAS 不用 Redis**（2026-12-10）：`control_version` 就在 `browser_session` 表里，
+  转让是一条 `UPDATE ... SET version = version + 1 WHERE id = ? AND version = ?`，
+  受影响行数为 0 就返 409。加一层 Redis 只会多一个"缓存和库不一致"的失败模式，
+  而一期的会话量（单 worker 4 个）根本不需要它。worker 始终是无状态执行手，不做权限判断。
 - **WebSocket 帧协议未纳入 OpenAPI**：screencast 的帧格式需在 Worker 实现时补 schema。
 - **前端页面都是占位**：路由与 meta.module 已固定，认领后只替换 component，别改路径。
 - **Docker 镜像已实测可构建**（2026-12-09）：`deploy-server`（540MB）与 `deploy-browser-worker`（2.05GB）都能在本机构建；worker 镜像内 Chromium 实跑通过（headless 渲染正常、依赖无缺失、应用 2.2s 起在 8081）。

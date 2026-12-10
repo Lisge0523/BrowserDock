@@ -127,6 +127,34 @@ class ObjectStoreTest {
     }
 
     @Test
+    @DisplayName("存证帧永不被清理：snap- 前缀的对象哪怕放一年也要留着")
+    void cleanupKeepsPermanentPrefix(@TempDir Path root) throws Exception {
+        LocalFileObjectStore s = store(root);
+        String tempKey = s.put("obs/s-1", bytes("temp"), "image/jpeg");
+        String snapKey = s.put("snap/s-1/step-7", bytes("evidence"), "image/jpeg");
+
+        Instant longAgo = Instant.now().minus(Duration.ofDays(365));
+        Files.setLastModifiedTime(root.resolve(tempKey), FileTime.from(longAgo));
+        Files.setLastModifiedTime(root.resolve(snapKey), FileTime.from(longAgo));
+
+        // 不传豁免前缀时两个都删 —— 这是"便捷重载"的真实语义，也是为什么生产路径
+        // 必须传豁免：契约对 Screenshot.key 承诺 24h，对存证帧承诺的是永久。
+        assertThat(s.cleanupOlderThan(Duration.ofHours(24), java.util.Set.of())).isEqualTo(2);
+
+        String temp2 = s.put("obs/s-1", bytes("temp2"), "image/jpeg");
+        String snap2 = s.put("snap/s-1/step-8", bytes("evidence2"), "image/jpeg");
+        Files.setLastModifiedTime(root.resolve(temp2), FileTime.from(longAgo));
+        Files.setLastModifiedTime(root.resolve(snap2), FileTime.from(longAgo));
+
+        assertThat(snap2).startsWith("snap-");
+        assertThat(s.cleanupOlderThan(Duration.ofHours(24), java.util.Set.of("snap-")))
+                .as("只该删掉临时那张")
+                .isEqualTo(1);
+        assertThat(s.read(snap2)).as("存证帧不能被清理掉").isEqualTo(bytes("evidence2"));
+        assertThat(s.read(temp2)).isNull();
+    }
+
+    @Test
     @DisplayName("清理是幂等的：没东西可删时返回 0，不抛异常")
     void cleanupIsIdempotent(@TempDir Path root) {
         LocalFileObjectStore s = store(root);

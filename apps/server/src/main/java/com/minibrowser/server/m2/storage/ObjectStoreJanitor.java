@@ -7,6 +7,7 @@ import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 
 import java.time.Duration;
+import java.util.Set;
 
 /**
  * 定时把过期的截图对象删掉。
@@ -34,6 +35,15 @@ public class ObjectStoreJanitor {
 
     private static final Logger log = LoggerFactory.getLogger(ObjectStoreJanitor.class);
 
+    /**
+     * 永不清理的 key 前缀。存证帧（C4 {@code /snapshots}）的 key 形如
+     * {@code snap-<sessionId>-<label>-<uuid>.jpg}，按契约要「永久保留」。
+     *
+     * <p>写成常量而不是配置，是因为它对应的是契约语义，不是运维口味：
+     * 把它配成可关的开关，等于给了"某天有人改个环境变量就把全组证据删光"的机会。
+     */
+    private static final Set<String> PERMANENT_PREFIXES = Set.of("snap-");
+
     private final ObjectStore store;
     private final long retentionHours;
 
@@ -48,7 +58,7 @@ public class ObjectStoreJanitor {
             fixedDelayString = "${app.m2.objectstore.cleanup-interval-ms:3600000}")
     public void purgeExpired() {
         try {
-            int deleted = store.cleanupOlderThan(Duration.ofHours(retentionHours));
+            int deleted = store.cleanupOlderThan(Duration.ofHours(retentionHours), PERMANENT_PREFIXES);
             if (deleted > 0) {
                 // 只在真的删了东西时打 INFO：一小时一条「删了 0 个」会把有用的日志淹掉
                 log.info("M2 对象存储清理完成：删除 {} 个超过 {}h 的对象", deleted, retentionHours);

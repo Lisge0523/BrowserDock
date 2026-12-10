@@ -2,11 +2,15 @@ package com.minibrowser.server.m2.service;
 
 import com.minibrowser.server.m2.domain.BrowserSessionEntity;
 import com.minibrowser.server.m2.domain.BrowserSessionRepository;
+import com.minibrowser.server.m2.api.ActDtos;
 import com.minibrowser.server.m2.api.ApiException;
+import com.minibrowser.server.m2.api.ControlDtos;
 import com.minibrowser.server.m2.api.ObservationDtos;
 import com.minibrowser.server.m2.api.SessionDtos;
+import com.minibrowser.server.m2.api.SnapshotDtos;
 import com.minibrowser.server.m2.storage.ObjectStore;
 import com.minibrowser.server.m2.worker.WorkerGateway;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
@@ -16,8 +20,11 @@ import org.springframework.data.domain.Sort;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.net.URI;
+import java.net.URISyntaxException;
 import java.time.Instant;
 import java.util.List;
+import java.util.Locale;
 import java.util.UUID;
 
 /**
@@ -48,23 +55,29 @@ public class SessionService {
     private final WorkerGateway worker;
     private final ObjectStore store;
     private final ObservationRegistry observations;
+    private final ObjectMapper json;
     private final int maxSessions;
     private final int screenshotQuality;
+    private final int snapshotQuality;
     private final int maxNodes;
 
     public SessionService(BrowserSessionRepository repo,
                           WorkerGateway worker,
                           ObjectStore store,
                           ObservationRegistry observations,
+                          ObjectMapper json,
                           @Value("${app.m2.max-sessions:4}") int maxSessions,
                           @Value("${app.m2.screenshot-quality:70}") int screenshotQuality,
+                          @Value("${app.m2.snapshot-quality:85}") int snapshotQuality,
                           @Value("${app.m2.observation-max-nodes:300}") int maxNodes) {
         this.repo = repo;
         this.worker = worker;
         this.store = store;
         this.observations = observations;
+        this.json = json;
         this.maxSessions = maxSessions;
         this.screenshotQuality = screenshotQuality;
+        this.snapshotQuality = snapshotQuality;
         this.maxNodes = maxNodes;
     }
 
@@ -175,17 +188,20 @@ public class SessionService {
                     "会话当前状态是 " + e.getStatus() + "，只有 READY 才能观察");
         }
 
+        // observationId 必须在调 worker **之前**生成并一起送下去：worker 要用它做元素表的 key，
+        // 之后 act 的 ref 就凭这个 id 反查同一个元素。让 worker 自己编一个再回传，
+        // 等于多一次"传丢了就对不上"的机会。
+        long capturedAt = System.currentTimeMillis();
+        String observationId = UUID.randomUUID().toString();
+
         WorkerGateway.Capture cap;
         try {
-            cap = worker.capture(sessionId, screenshotQuality, maxNodes);
+            cap = worker.capture(sessionId, observationId, screenshotQuality, maxNodes);
         } catch (WorkerGateway.WorkerUnavailableException ex) {
             log.error("M2 会话 {} 观察失败", sessionId, ex);
             throw new ApiException(503, "worker-unavailable",
                     "浏览器 worker 暂时取不到这一帧，可稍后重试");
         }
-
-        long capturedAt = System.currentTimeMillis();
-        String observationId = UUID.randomUUID().toString();
 
         ObservationDtos.Screenshot shot = null;
         if (cap.jpeg() != null && cap.jpeg().length > 0) {
@@ -236,6 +252,204 @@ public class SessionService {
     }
 
     /**
+     * 转让控制权。take 与 release 是同一个操作的两个方向，用 CAS + 版本号区分谁先到。
+     *
+     * <p>**版本不符直接 409，不排队、不自动重试**（契约原文）。排队是个很诱人的写法：
+     * 两个人同时抢控制权，让后到的等一下前一个做完——结果就是两个客户端都"成功"了，
+     * 而浏览器上只有一个人在动，日志上却写着两次转让。CAS 会明确地让一个人失败，
+     * 失败的那方知道"我该重新看一遍现在是谁在控制"。
+     *
+     * <p><b>同一持有者的重复请求是 no-op</b>，不递增版本：M3 一次网络抖动重发
+     * {@code AGENT→AGENT}，如果版本被推走，所有在途的 act 会一起 409——
+     * 一次重试毁掉一整个步骤窗口，这个代价比"少递增一次"大得多。这条路径也不校验
+     * {@code expectedVersion}：请求的目标状态已经成立，把真实版本如实告诉对方，
+     * 比回一个它无法自行解决的 409 有用。
+     */
+    @Transactional
+    public SessionDtos.Control transferControl(String projectId, String sessionId,
+                                               ControlDtos.ControlRequest req) {
+        if (req == null) {
+            throw new ApiException(400, "invalid-argument", "请求体不能为空");
+        }
+        if (req.holder() == null || !ControlDtos.HOLDERS.contains(req.holder())) {
+            throw new ApiException(400, "invalid-argument", "holder 只能是 AGENT 或 HUMAN");
+        }
+        if (req.expectedVersion() == null) {
+            throw new ApiException(400, "invalid-argument",
+                    "expectedVersion 必填。没有它就无法判断你看到的是不是最新状态");
+        }
+        if (req.reason() != null && !ControlDtos.REASONS.contains(req.reason())) {
+            throw new ApiException(400, "invalid-argument",
+                    "reason 只能是 " + String.join(" / ", ControlDtos.REASONS));
+        }
+
+        BrowserSessionEntity e = load(projectId, sessionId);
+        requireReady(e, "转让控制权");
+
+        if (req.holder().equals(e.getControlHolder())) {
+            return controlOf(e);
+        }
+
+        int updated = repo.casControl(sessionId, req.expectedVersion(), req.holder(), Instant.now());
+        if (updated == 0) {
+            // 走到这里说明"读到的版本"和"写的时候的版本"之间有人插了一脚。
+            // 不重试、不补救：调用方必须重新 getSession 看现在是谁、版本几。
+            BrowserSessionEntity now = load(projectId, sessionId);
+            throw new ApiException(409, "session-version-conflict",
+                    "控制权版本已变化：你带的 expectedVersion=" + req.expectedVersion()
+                            + "，服务端现在是 " + now.getControlVersion()
+                            + "（holder=" + now.getControlHolder() + "）。"
+                            + "重新 getSession 拿最新版本再来，服务端不排队");
+        }
+
+        BrowserSessionEntity fresh = load(projectId, sessionId);
+        log.info("M2 会话 {} 控制权 {} -> {}，version={}，reason={}",
+                sessionId, e.getControlHolder(), fresh.getControlHolder(),
+                fresh.getControlVersion(), req.reason());
+        return controlOf(fresh);
+    }
+
+    /**
+     * 执行一个原子动作。
+     *
+     * <p><b>不加 {@code @Transactional}</b>，理由和 {@link #observe} 一样：中间要调 worker，
+     * 一次点击可能几百毫秒到十几秒（页面在加载）。包在事务里就是把一条数据库连接按在那儿
+     * 陪等 HTTP，并发一上来连接池先耗尽。
+     *
+     * <p><b>三道路闸的顺序是有讲究的</b>：先校验请求（400，不碰库）、再校验状态与版本（409，
+     * 不碰页面）、最后才碰页面。任何一道在"已经点到页面上"之后才拦，都会留下一半执行、
+     * 一半报错的局面——那种局面调用方无法从错误码推断自己该做什么。
+     */
+    public ActDtos.ActResult act(String projectId, String sessionId, ActDtos.ActRequest req) {
+        validateAct(req);
+
+        BrowserSessionEntity e = load(projectId, sessionId);
+        requireReady(e, "执行动作");
+
+        if (!"AGENT".equals(e.getControlHolder())) {
+            // 为什么必须是 AGENT：控制权在 HUMAN 手里的意思是"有人正在手动操作这个页面"，
+            // 这时候还让 agent 点鼠标，就是两个人抢一个鼠标。这不是权限问题（同一个项目
+            // 的调用方有权调这个接口），是状态问题，所以用 session-state-conflict。
+            throw new ApiException(409, "session-state-conflict",
+                    "控制权当前在 " + e.getControlHolder() + " 手里，M2 不会替你操作页面。"
+                            + "先用 POST /sessions/" + sessionId + "/control 把控制权要回来");
+        }
+        if (req.expectedVersion() != e.getControlVersion()) {
+            throw new ApiException(409, "session-version-conflict",
+                    "expectedVersion=" + req.expectedVersion() + "，服务端是 " + e.getControlVersion()
+                            + "。控制权已经转过手，重新 getSession 拿最新版本再来");
+        }
+
+        // observationId 前置校验：**在碰页面之前**。契约的原话是"不是最新一帧一律 409 且不执行"。
+        // 这一条拦的是"拿旧 ref 点到一个已经变成别的东西的元素"——那种点错了的点击，
+        // 事后从日志上完全看不出来，只会表现为"agent 莫名其妙点进了别的页面"。
+        ObservationRegistry.Latest latest = observations.get(sessionId).orElse(null);
+        if (latest == null || !latest.observationId().equals(req.observationId())) {
+            throw new ApiException(409, "observation-stale",
+                    latest == null
+                            // 两种"没有最新帧"要分开说：从没观察过，和刚被上一次 act 作废过。
+                            // 混成一句"请重新观察"会让 M3 以为自己的时序逻辑没问题，
+                            // 而真相是它拿的是自己上一步用完的那个 id。
+                            ? "本会话当前没有有效的观察帧（还没 observe 过，或上一帧已被 act 作废）。"
+                              + "请重新 observation 后再操作"
+                            : "observationId=" + req.observationId() + " 不是最近一帧（最近一次是 "
+                              + latest.observationId() + "）。ref 只在那一帧内有效，请重新 observation");
+        }
+
+        if ("navigate".equals(req.action())) {
+            String host = hostOf(req.url());
+            if (host == null) {
+                throw new ApiException(400, "invalid-argument",
+                        "navigate 的 url 必须是 http/https 绝对地址");
+            }
+            if (!domainAllowed(e.getAllowedDomains(), host)) {
+                // 200 + ok=false 而不是 403：allowedDomains 是**这个会话**的约束，
+                // 不是调用方缺权限。返回 403 会让调用方以为整个客户端都不该用 M2，
+                // 而事实只是"这一步越界了"——它该换地址、或者换一个放开白名单的会话。
+                return new ActDtos.ActResult(false, req.action(), 0, false, false,
+                        e.getCurrentUrl(), controlOf(e),
+                        new ActDtos.ActError(ActDtos.ActError.NAVIGATION_BLOCKED,
+                                "目标域名 " + host + " 不在本会话的 allowedDomains 白名单里，导航被拒"));
+            }
+        }
+
+        long startedAt = System.nanoTime();
+        WorkerGateway.ActOutcome out;
+        try {
+            out = worker.act(sessionId, toCommand(req));
+        } catch (WorkerGateway.StaleObservationException ex) {
+            // worker 那边的元素表和 observationId 对不上（server 重启、并发观察、
+            // 页面导航过后的上下文重建都可能）。页面没被碰过，但这一帧确实作废了。
+            observations.invalidate(sessionId);
+            throw new ApiException(409, "observation-stale",
+                    "worker 上的元素表已经不是这一帧了（页面可能刚导航过或被重新观察过），请重新 observation");
+        } catch (WorkerGateway.WorkerUnavailableException ex) {
+            log.error("M2 会话 {} 执行动作失败", sessionId, ex);
+            throw new ApiException(503, "worker-unavailable",
+                    "浏览器 worker 暂时执行不了这个动作，可稍后重试；若持续如此请重建会话");
+        }
+        int durationMs = (int) ((System.nanoTime() - startedAt) / 1_000_000);
+
+        // 契约（ObservationRegistry 的原文）："act 执行后该 ID 即失效，下一步必须重新观察"。
+        // 失败也要作废——元素没找到、点不动，说明这一帧已经不可信了，
+        // 再拿同一个 observationId 重试只会得到同样的失败。
+        observations.invalidate(sessionId);
+
+        // act 是"人/agent 在动这个页面"，算活跃，续期空闲计时。
+        // 这跟 observe 不续期不矛盾：看一眼不等于在用，动一下才算。
+        Instant now = Instant.now();
+        e.setLastActiveAt(now);
+        e.setIdleSince(now);
+        if (out.url() != null && !out.url().isBlank()) {
+            e.setCurrentUrl(out.url());
+        }
+        repo.save(e);
+
+        return new ActDtos.ActResult(out.ok(), req.action(), durationMs,
+                out.pageChanged(), out.staleRef(), out.url(), controlOf(e), errorOf(out));
+    }
+
+    /**
+     * 把当前帧永久存为证据，返回对象 key。**这是唯一一个"不清理"的对象**。
+     *
+     * <p>和观察时的临时截图分开，是因为两者的生命周期差两个数量级：临时截图 24 小时回收，
+     * 证据帧要留到验收结束（甚至更久）。混在一起的后果只有一个——要么存储被灌满，
+     * 要么该留的证据被清理掉，而清理掉之后没人会发现，直到答辩那天要点开录像。
+     *
+     * <p>不续期空闲计时、不改 control、不动 observation：存一张图不等于"我在操作会话"，
+     * 它跟 observe 一样是个只读动作（尽管它写了一个新对象）。
+     */
+    public SnapshotDtos.SnapshotRef createSnapshot(String projectId, String sessionId,
+                                                  SnapshotDtos.SnapshotRequest req) {
+        BrowserSessionEntity e = load(projectId, sessionId);
+        // 409 而不是 503：会话不在 READY 就没有"当前帧"可取，这是状态问题。
+        // 契约对这条 409 的原文就是"会话非 READY（无帧可取）"。
+        requireReady(e, "存证");
+
+        byte[] jpeg;
+        try {
+            jpeg = worker.snapshot(sessionId, snapshotQuality);
+        } catch (WorkerGateway.WorkerUnavailableException ex) {
+            log.error("M2 会话 {} 取存证帧失败", sessionId, ex);
+            throw new ApiException(503, "worker-unavailable",
+                    "浏览器 worker 暂时取不到这一帧，可稍后重试");
+        }
+        if (jpeg == null || jpeg.length == 0) {
+            // 没有图就等于没有证据。这里**不能**返回一个 key 指向空文件：
+            // M3 会把 key 写进事件轨迹，之后所有人点开都是裂图，而没人知道是存的时候就空的。
+            throw new ApiException(503, "worker-unavailable",
+                    "这一刻没截到图（页面可能正在导航），可稍后重试");
+        }
+
+        long capturedAt = System.currentTimeMillis();
+        // label/step 只参与命名，M2 不解释它们的含义（契约原文"仅用于命名"）。
+        String prefix = "snap/" + sessionId + "/" + objectLabel(req);
+        String key = store.put(prefix, jpeg, "image/jpeg");
+        log.info("M2 会话 {} 存证帧 {}（{} 字节，label={}）", sessionId, key, jpeg.length, objectLabel(req));
+        return new SnapshotDtos.SnapshotRef(key, store.url(key), capturedAt);
+    }
+
+    /**
      * 取会话，并把"不存在"和"不是你的"分开。
      *
      * <p>这里刻意**不**用 {@code findByIdAndProjectId} 一条 SQL 查完。那条路更"安全"
@@ -255,6 +469,239 @@ public class SessionService {
                     "该会话不属于项目 " + projectId + "。这是越权，不要重试");
         }
         return e;
+    }
+
+    /** 需要"页面上某个具体元素"的动作。其余（key / scroll / navigate / wait）不需要定位。 */
+    private static final List<String> NEEDS_ELEMENT = List.of("click", "type", "select", "hover");
+
+    private void requireReady(BrowserSessionEntity e, String what) {
+        if (!"READY".equals(e.getStatus())) {
+            throw new ApiException(409, "session-state-conflict",
+                    "会话当前状态是 " + e.getStatus() + "，只有 READY 才能" + what);
+        }
+    }
+
+    private static SessionDtos.Control controlOf(BrowserSessionEntity e) {
+        return new SessionDtos.Control(e.getControlHolder(), e.getControlVersion(),
+                e.getControlChangedAt() == null ? null : e.getControlChangedAt().toEpochMilli());
+    }
+
+    /**
+     * 动作请求的**结构**校验，只管"这个请求自己说不说得通"，不看会话状态。
+     *
+     * <p>放在碰数据库之前：一个 {@code action=type} 却没带 {@code text} 的请求，
+     * 不该先花一次数据库查询、再花一次 409 判断，最后才告诉它"你少了个字段"。
+     * 而且 400 和 409 混杂着返回，会让调用方以为"多试几次就能过"。
+     */
+    private void validateAct(ActDtos.ActRequest req) {
+        if (req == null) {
+            throw new ApiException(400, "invalid-argument", "请求体不能为空");
+        }
+        String action = req.action();
+        if (action == null || !ActDtos.ACTIONS.contains(action)) {
+            throw new ApiException(400, "invalid-argument",
+                    "action 只能是 " + String.join(" / ", ActDtos.ACTIONS));
+        }
+        if (req.expectedVersion() == null) {
+            throw new ApiException(400, "invalid-argument",
+                    "expectedVersion 必填（取自最近一次 observation 的 control.version）");
+        }
+        if (req.observationId() == null || req.observationId().isBlank()) {
+            throw new ApiException(400, "invalid-argument",
+                    "observationId 必填。ref 只在它所属的那一帧里有效");
+        }
+        if (req.ref() != null && req.ref() < 0) {
+            throw new ApiException(400, "invalid-argument",
+                    "ref 是元素在 observation.nodes 里的下标，不能为负");
+        }
+        switch (action) {
+            case "type" -> {
+                if (req.text() == null) {
+                    throw new ApiException(400, "invalid-argument",
+                            "action=type 必须给 text（空串表示清空输入框）");
+                }
+            }
+            case "key" -> {
+                if (isBlank(req.key())) {
+                    throw new ApiException(400, "invalid-argument",
+                            "action=key 必须给 key，如 Enter / Tab / Escape");
+                }
+            }
+            case "select" -> {
+                if (isBlank(req.optionValue())) {
+                    throw new ApiException(400, "invalid-argument",
+                            "action=select 必须给 optionValue");
+                }
+            }
+            case "navigate" -> {
+                if (isBlank(req.url())) {
+                    throw new ApiException(400, "invalid-argument",
+                            "action=navigate 必须给 url");
+                }
+            }
+            case "wait" -> {
+                Integer ms = req.ms();
+                if (ms == null) {
+                    throw new ApiException(400, "invalid-argument", "action=wait 必须给 ms");
+                }
+                // 上限 10000 是契约写死的（maximum: 10000）。M2 不做隐式等待，
+                // 所以这里的 ms 是唯一的等待来源，超过 10s 的等待应该由调用方拆成多次。
+                if (ms < 0 || ms > 10_000) {
+                    throw new ApiException(400, "invalid-argument",
+                            "ms 必须在 0~10000 之间，M2 不做隐式等待");
+                }
+            }
+            default -> {
+                // click / scroll / hover：没有额外必填项
+            }
+        }
+
+        if (NEEDS_ELEMENT.contains(action)) {
+            ActDtos.Target t = req.target();
+            boolean hasRoleOrSelector = t != null && (!isBlank(t.role()) || !isBlank(t.selector()));
+            boolean coordsOnly = t != null && t.x() != null && t.y() != null && !hasRoleOrSelector;
+            if (req.ref() == null && !hasRoleOrSelector && !coordsOnly) {
+                throw new ApiException(400, "invalid-argument",
+                        "action=" + action + " 需要 ref，或 target 里的 role+name / selector / 坐标");
+            }
+            if (coordsOnly && !"click".equals(action)) {
+                throw new ApiException(400, "invalid-argument",
+                        "坐标定位只支持 click；action=" + action + " 请给 ref 或 selector");
+            }
+        }
+    }
+
+    private static WorkerGateway.ActCommand toCommand(ActDtos.ActRequest req) {
+        ActDtos.Target t = req.target();
+        return new WorkerGateway.ActCommand(
+                req.action(), req.observationId(), req.ref(),
+                t == null ? null
+                        : new WorkerGateway.TargetSpec(t.role(), t.name(), t.nth(), t.selector(), t.x(), t.y()),
+                req.text(), req.key(), req.optionValue(),
+                req.deltaX(), req.deltaY(), req.ms(), req.url());
+    }
+
+    /**
+     * worker 的执行结果 → 契约的 {@code ActError}。
+     *
+     * <p>成功的分支返回 null，靠 {@code @JsonInclude(NON_NULL)} 让 {@code error} 整个字段消失。
+     * 契约里这个字段是可空对象，不是"值为 null 的字符串"——两者的区别在生成出来的 TS 类型上
+     * 是 {@code error?: ActError} 和 {@code error: ActError | null}，调用方写起来完全不一样。
+     */
+    private static ActDtos.ActError errorOf(WorkerGateway.ActOutcome out) {
+        if (out.ok()) {
+            return null;
+        }
+        String code = ActDtos.ActError.CODES.contains(out.errorCode())
+                ? out.errorCode()
+                // worker 回来的码不在封闭枚举里 = worker 与契约不同步的 bug。
+                // 把那串现编的码原样丢给调用方，它的 switch 只会掉进 default，
+                // 还会以为我们偷偷加了新能力；归一成 EVALUATION_ERROR 至少是诚实的。
+                : ActDtos.ActError.EVALUATION_ERROR;
+        return new ActDtos.ActError(code, out.errorMessage());
+    }
+
+    /** 取 URL 的 host（小写）。非 http/https 或解析不出 host 时返回 null。 */
+    private static String hostOf(String url) {
+        try {
+            URI u = new URI(url);
+            String scheme = u.getScheme();
+            if (scheme == null
+                    || !("http".equalsIgnoreCase(scheme) || "https".equalsIgnoreCase(scheme))) {
+                return null;
+            }
+            String host = u.getHost();
+            return isBlank(host) ? null : host.toLowerCase(Locale.ROOT);
+        } catch (URISyntaxException e) {
+            return null;
+        }
+    }
+
+    /**
+     * 域名后缀匹配（契约原文"导航白名单（域名后缀匹配）"）。
+     *
+     * <p>{@code endsWith("." + d)} 里的那个点是全部安全性所在：少了它，
+     * 白名单里的 {@code example.com} 会放过 {@code evilexample.com}——
+     * 一个专门注册来钓这种写法的域名。
+     */
+    private boolean domainAllowed(String allowedDomainsJson, String host) {
+        List<String> allowed = parseDomains(allowedDomainsJson);
+        if (allowed.isEmpty()) {
+            return true;    // 契约：为空表示不限
+        }
+        String h = host.toLowerCase(Locale.ROOT);
+        for (String raw : allowed) {
+            if (raw == null) {
+                continue;
+            }
+            String d = raw.trim().toLowerCase(Locale.ROOT);
+            if (d.startsWith("*.")) {
+                d = d.substring(2);
+            } else if (d.startsWith(".")) {
+                d = d.substring(1);
+            }
+            if (d.isEmpty()) {
+                continue;
+            }
+            if (h.equals(d) || h.endsWith("." + d)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** 解析不出时**按全部拒绝**处理，见返回值处的原因。 */
+    private static final List<String> DENY_ALL = List.of(" ");
+
+    private List<String> parseDomains(String jsonText) {
+        if (isBlank(jsonText)) {
+            return List.of();
+        }
+        try {
+            String[] arr = json.readValue(jsonText, String[].class);
+            return List.of(arr);
+        } catch (Exception e) {
+            // 白名单是安全边界，边界读坏时默认"不限"等于没有白名单。
+            // 所以这里给一个永远匹配不上的哨兵值，让所有导航都被拒，
+            // 而不是让这个会话突然可以访问任何域名。
+            log.warn("M2 allowedDomains 解析失败，本会话按全部拒绝处理: {}", jsonText);
+            return DENY_ALL;
+        }
+    }
+
+    /**
+     * label/step → 对象 key 里的一段安全文本。
+     *
+     * <p>必须自己洗一遍：本地对象存储对 key 的形状要求是 {@code [A-Za-z0-9._-]}，
+     * 前缀不合法时它会把整个前缀退化成 {@code misc}——那样所有会话的存证帧都挤到一个
+     * 前缀里，按会话排查/清理就没了抓手，而且这个退化是静默的（只在日志里）。
+     * 非 ASCII 字符（中文标签）同样按不合法处理：契约允许传，但不代表要出现在 key 里。
+     */
+    private static String objectLabel(SnapshotDtos.SnapshotRequest req) {
+        if (req == null) {
+            return "frame";
+        }
+        StringBuilder sb = new StringBuilder();
+        String label = req.label();
+        if (label != null) {
+            for (int i = 0; i < label.length() && sb.length() < 24; i++) {
+                char c = label.charAt(i);
+                boolean safe = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
+                        || (c >= '0' && c <= '9') || c == '_' || c == '-';
+                sb.append(safe ? c : '-');
+            }
+        }
+        if (req.step() != null) {
+            if (!sb.isEmpty()) {
+                sb.append('-');
+            }
+            sb.append('s').append(req.step());
+        }
+        return sb.isEmpty() ? "frame" : sb.toString();
+    }
+
+    private static boolean isBlank(String s) {
+        return s == null || s.isBlank();
     }
 
     private void checkCapacity() {

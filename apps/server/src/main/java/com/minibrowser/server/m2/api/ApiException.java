@@ -66,6 +66,7 @@ public class ApiException extends RuntimeException {
             case "session-not-found" -> "会话不存在或已被回收";
             case "session-state-conflict" -> "当前状态不允许此操作";
             case "session-version-conflict" -> "控制权版本已变化";
+            case "observation-stale" -> "观察帧已过期，请重新观察";
             case "worker-capacity-exhausted" -> "没有可用的浏览器容量";
             case "worker-unavailable" -> "浏览器 worker 不可用";
             case "media-url-invalid" -> "对象地址无效或已过期";

@@ -1,0 +1,310 @@
+package com.minibrowser.server;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.catchThrowableOfType;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
+import static org.mockito.Mockito.when;
+
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.minibrowser.server.m2.api.ActDtos;
+import com.minibrowser.server.m2.api.ApiException;
+import com.minibrowser.server.m2.api.ControlDtos;
+import com.minibrowser.server.m2.api.SnapshotDtos;
+import com.minibrowser.server.m2.domain.BrowserSessionEntity;
+import com.minibrowser.server.m2.domain.BrowserSessionRepository;
+import com.minibrowser.server.m2.service.ObservationRegistry;
+import com.minibrowser.server.m2.service.SessionService;
+import com.minibrowser.server.m2.storage.ObjectStore;
+import com.minibrowser.server.m2.worker.WorkerGateway;
+import java.time.Instant;
+import java.util.Optional;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
+
+/**
+ * 守住 C2 三件套（control / act / snapshots）里**最容易被"顺手优化"掉**的那几条规则。
+ *
+ * <p>这些规则有个共同点：写错了不会让任何一段正常流程失败。版本 CAS 放宽一点、
+ * observationId 不校验、控制权不判、白名单少一个点，所有 demo 都能跑通，
+ * 只有真出问题时（同一会话被两个人同时操作、agent 拿旧 ref 点进别的页面、
+ * 导航被绕过访问到白名单外的站点）才会暴露，而那时已经查不清了。
+ *
+ * <p>**不用 {@code @SpringBootTest}**：这里验证的是状态机判断，不是数据库映射。
+ * 起一个带 H2 的上下文要两秒，而且会把"哪条规则错了"淹在一堆启动日志里。
+ */
+class SessionActControlTest {
+
+    private static final String PROJECT = "prj-1";
+    private static final String SESSION = "s-1";
+
+    private BrowserSessionRepository repo;
+    private WorkerGateway worker;
+    private ObjectStore store;
+    private ObservationRegistry observations;
+    private SessionService service;
+
+    @BeforeEach
+    void setUp() {
+        repo = mock(BrowserSessionRepository.class);
+        worker = mock(WorkerGateway.class);
+        store = mock(ObjectStore.class);
+        observations = new ObservationRegistry();
+        service = new SessionService(repo, worker, store, observations, new ObjectMapper(),
+                4, 70, 85, 300);
+    }
+
+    /** 一个 READY、AGENT 持有、version=3 的会话——大多数用例的起点。 */
+    private BrowserSessionEntity readySession() {
+        BrowserSessionEntity e = BrowserSessionEntity.newSession();
+        e.setId(SESSION);
+        e.setProjectId(PROJECT);
+        e.setStatus("READY");
+        e.setControlHolder("AGENT");
+        e.setControlVersion(3);
+        e.setControlChangedAt(Instant.now());
+        e.setViewportWidth(1280);
+        e.setViewportHeight(720);
+        e.setAllowedDomains("[\"example.com\"]");
+        e.setRecordingEnabled(false);
+        e.setIdleTimeoutSeconds(600);
+        e.setCreatedAt(Instant.now());
+        when(repo.findById(SESSION)).thenReturn(Optional.of(e));
+        return e;
+    }
+
+    private static ActDtos.ActRequest click(int expectedVersion, String observationId) {
+        return new ActDtos.ActRequest("click", observationId, 0, null,
+                null, null, null, null, null, null, null, expectedVersion);
+    }
+
+    private static String codeOf(Throwable t) {
+        return t instanceof ApiException api ? api.getCode() : "不是 ApiException: " + t;
+    }
+
+    @Test
+    @DisplayName("expectedVersion 不符 → 409，且一个字都不往页面上发")
+    void actRejectsStaleVersion() {
+        readySession();
+        observations.put(SESSION, "obs-1", 1L);
+
+        ApiException e = catchThrowableOfType(
+                () -> service.act(PROJECT, SESSION, click(2, "obs-1")), ApiException.class);
+
+        assertThat(e.getStatus()).isEqualTo(409);
+        assertThat(e.getCode()).isEqualTo("session-version-conflict");
+        // 这条断言才是重点：版本不对时 worker 一次都不该被调用，
+        // 否则"被拒绝的请求"照样在页面上点了一下，调用方却以为什么都没发生
+        verifyNoInteractions(worker);
+    }
+
+    @Test
+    @DisplayName("observationId 不是最新一帧 → 409 observation-stale，同样不执行")
+    void actRejectsStaleObservation() {
+        readySession();
+        observations.put(SESSION, "obs-1", 1L);
+
+        ApiException e = catchThrowableOfType(
+                () -> service.act(PROJECT, SESSION, click(3, "obs-0")), ApiException.class);
+
+        assertThat(e.getCode()).isEqualTo("observation-stale");
+        verifyNoInteractions(worker);
+    }
+
+    @Test
+    @DisplayName("从没观察过就来 act → 409，不是 500 也不是\"当它是最新的\"")
+    void actRejectsWhenNeverObserved() {
+        readySession();
+
+        ApiException e = catchThrowableOfType(
+                () -> service.act(PROJECT, SESSION, click(3, "obs-x")), ApiException.class);
+
+        assertThat(e.getCode()).isEqualTo("observation-stale");
+        verifyNoInteractions(worker);
+    }
+
+    @Test
+    @DisplayName("控制权在 HUMAN 手里时 agent 不能动页面 → 409")
+    void actRejectsWhenHumanHoldsControl() {
+        BrowserSessionEntity e = readySession();
+        e.setControlHolder("HUMAN");
+        observations.put(SESSION, "obs-1", 1L);
+
+        ApiException ex = catchThrowableOfType(
+                () -> service.act(PROJECT, SESSION, click(3, "obs-1")), ApiException.class);
+
+        assertThat(ex.getStatus()).isEqualTo(409);
+        assertThat(ex.getCode()).isEqualTo("session-state-conflict");
+        verifyNoInteractions(worker);
+    }
+
+    @Test
+    @DisplayName("会话非 READY 时 act / snapshots 都是 409，不是 503")
+    void nonReadySessionIsStateConflict() {
+        BrowserSessionEntity e = readySession();
+        e.setStatus("STOPPING");
+        observations.put(SESSION, "obs-1", 1L);
+
+        assertThat(codeOf(catchThrowableOfType(
+                () -> service.act(PROJECT, SESSION, click(3, "obs-1")), ApiException.class)))
+                .isEqualTo("session-state-conflict");
+
+        assertThat(codeOf(catchThrowableOfType(
+                () -> service.createSnapshot(PROJECT, SESSION, new SnapshotDtos.SnapshotRequest("x", 1)),
+                ApiException.class)))
+                .isEqualTo("session-state-conflict");
+        verifyNoInteractions(worker);
+    }
+
+    @Test
+    @DisplayName("导航白名单按域名后缀匹配，且必须挡掉 evilexample.com 这种")
+    void navigateWhitelistBlocksLookalikeDomain() {
+        BrowserSessionEntity e = readySession();
+        observations.put(SESSION, "obs-1", 1L);
+
+        ActDtos.ActRequest req = new ActDtos.ActRequest("navigate", "obs-1", null, null,
+                null, null, null, null, null, null, "https://evilexample.com/x", 3);
+        ActDtos.ActResult blocked = service.act(PROJECT, SESSION, req);
+
+        // 200 + ok=false：越界不是"你没权限"，是"这一步不行"，调用方该换地址
+        assertThat(blocked.ok()).isFalse();
+        assertThat(blocked.error().code()).isEqualTo(ActDtos.ActError.NAVIGATION_BLOCKED);
+        verifyNoInteractions(worker);
+        // 越界时页面没被碰过，所以 observation 必须还有效——否则调用方被迫重观察一次
+        assertThat(observations.get(SESSION)).isPresent();
+
+        // 同一白名单下合法的子域要放行
+        when(worker.act(eq(SESSION), any())).thenReturn(
+                new WorkerGateway.ActOutcome(true, true, false, "https://www.example.com/", null, null));
+        ActDtos.ActResult ok = service.act(PROJECT, SESSION, new ActDtos.ActRequest(
+                "navigate", "obs-1", null, null, null, null, null, null, null, null,
+                "https://www.example.com/login", 3));
+        assertThat(ok.ok()).isTrue();
+        assertThat(e.getStatus()).isEqualTo("READY");
+    }
+
+    @Test
+    @DisplayName("业务失败是 200 + ok=false，而且这一帧作废（同一个 observationId 不能再用）")
+    void businessFailureIs200AndInvalidatesObservation() {
+        readySession();
+        observations.put(SESSION, "obs-1", 1L);
+        when(worker.act(eq(SESSION), any())).thenReturn(
+                new WorkerGateway.ActOutcome(false, false, true, "https://example.com/",
+                        ActDtos.ActError.TARGET_NOT_FOUND, "元素已不存在"));
+
+        ActDtos.ActResult r = service.act(PROJECT, SESSION, click(3, "obs-1"));
+
+        assertThat(r.ok()).isFalse();
+        assertThat(r.staleRef()).isTrue();
+        assertThat(r.error().code()).isEqualTo("TARGET_NOT_FOUND");
+        assertThat(r.control().version()).as("act 成功不递增版本").isEqualTo(3);
+        assertThat(observations.get(SESSION))
+                .as("act 执行后旧 observationId 必须失效，契约原文")
+                .isEmpty();
+    }
+
+    @Test
+    @DisplayName("worker 回来的错误码不在封闭枚举里时，归一成 EVALUATION_ERROR")
+    void unknownWorkerErrorCodeIsNormalized() {
+        readySession();
+        observations.put(SESSION, "obs-1", 1L);
+        when(worker.act(eq(SESSION), any())).thenReturn(
+                new WorkerGateway.ActOutcome(false, false, false, null, "SOME_NEW_CODE", "x"));
+
+        ActDtos.ActResult r = service.act(PROJECT, SESSION, click(3, "obs-1"));
+
+        assertThat(r.error().code())
+                .as("现编的码会让调用方的 switch 掉进 default，还会以为是新能力")
+                .isEqualTo(ActDtos.ActError.EVALUATION_ERROR);
+    }
+
+    @Test
+    @DisplayName("control 同一持有者重复请求是 no-op：不动 CAS、不推版本")
+    void controlSameHolderIsNoop() {
+        readySession();
+
+        var state = service.transferControl(PROJECT, SESSION,
+                new ControlDtos.ControlRequest("AGENT", 99, "agent_handover"));
+
+        assertThat(state.version()).as("重试一次就把版本推走，会让所有在途 act 全部 409").isEqualTo(3);
+        verify(repo, never()).casControl(anyString(), anyInt(), anyString(), any());
+    }
+
+    @Test
+    @DisplayName("control 的 CAS 落空 → 409 session-version-conflict")
+    void controlCasLost() {
+        readySession();
+        when(repo.casControl(eq(SESSION), eq(3), eq("HUMAN"), any())).thenReturn(0);
+
+        ApiException e = catchThrowableOfType(
+                () -> service.transferControl(PROJECT, SESSION,
+                        new ControlDtos.ControlRequest("HUMAN", 3, "user_takeover")),
+                ApiException.class);
+
+        assertThat(e.getStatus()).isEqualTo(409);
+        assertThat(e.getCode()).isEqualTo("session-version-conflict");
+    }
+
+    @Test
+    @DisplayName("control 参数非法一律 400，不许把未知 holder / reason 写到库里去")
+    void controlValidatesEnums() {
+        readySession();
+
+        assertThat(codeOf(catchThrowableOfType(
+                () -> service.transferControl(PROJECT, SESSION,
+                        new ControlDtos.ControlRequest("ROBOT", 3, null)), ApiException.class)))
+                .isEqualTo("invalid-argument");
+        assertThat(codeOf(catchThrowableOfType(
+                () -> service.transferControl(PROJECT, SESSION,
+                        new ControlDtos.ControlRequest("HUMAN", null, null)), ApiException.class)))
+                .isEqualTo("invalid-argument");
+        assertThat(codeOf(catchThrowableOfType(
+                () -> service.transferControl(PROJECT, SESSION,
+                        new ControlDtos.ControlRequest("HUMAN", 3, "because-i-say-so")), ApiException.class)))
+                .isEqualTo("invalid-argument");
+        verify(repo, never()).casControl(anyString(), anyInt(), anyString(), any());
+    }
+
+    @Test
+    @DisplayName("snapshots 存的是永久 key：前缀带 snap-，且带上 label 与步骤号")
+    void snapshotWritesPermanentKey() {
+        BrowserSessionEntity e = readySession();
+        when(worker.snapshot(eq(SESSION), anyInt())).thenReturn(new byte[]{1, 2, 3});
+        when(store.put(anyString(), any(), eq("image/jpeg"))).thenReturn("snap-s-1-step-7-s7-uid.jpg");
+        when(store.url(anyString())).thenReturn("http://localhost:8080/api/media/snap-s-1-step-7-s7-uid.jpg");
+
+        SnapshotDtos.SnapshotRef ref = service.createSnapshot(PROJECT, SESSION,
+                new SnapshotDtos.SnapshotRequest("step-7", 7));
+
+        assertThat(ref.key()).startsWith("snap-");
+        assertThat(ref.url()).contains("/media/");
+        assertThat(ref.capturedAt()).isGreaterThan(0);
+        // 前缀必须带 label：清理任务按 snap- 前缀豁免，而人按 label 找图
+        verify(store).put("snap/s-1/step-7-s7", new byte[]{1, 2, 3}, "image/jpeg");
+        // 存证不是"我在操作会话"，不该续期空闲计时，否则一个只截图不动的会话永远回收不掉
+        assertThat(e.getIdleSince()).as("存证不该改空闲计时").isNull();
+        assertThat(e.getLastActiveAt()).as("存证不该改活跃时间").isNull();
+    }
+
+    @Test
+    @DisplayName("取不到帧时 snapshots 返 503，绝不返回一个指向空对象的 key")
+    void snapshotWithoutFrameIsUnavailable() {
+        readySession();
+        when(worker.snapshot(eq(SESSION), anyInt())).thenReturn(new byte[0]);
+
+        ApiException e = catchThrowableOfType(
+                () -> service.createSnapshot(PROJECT, SESSION, new SnapshotDtos.SnapshotRequest(null, null)),
+                ApiException.class);
+
+        assertThat(e.getStatus()).isEqualTo(503);
+        assertThat(e.getCode()).isEqualTo("worker-unavailable");
+        verify(store, never()).put(anyString(), any(), anyString());
+    }
+}

@@ -108,12 +108,15 @@ public class BrowserSessionService {
      * <p>截图失败**不阻塞**观察：契约里 {@code screenshot} 本来就是可空字段
      * （页面 hidden、渲染超时）。返回空字节，服务端据此把 screenshot 置 null，
      * 调用方按无图继续——把"没法截图"升级成"观察失败"会让一个次要能力拖垮主链路。
+     *
+     * @param observationId 本次观察的 id。元素表按它留在页面上下文里，act 时凭它反查 ref。
+     *                      为 null 表示不记（只看一眼的用途）。
      */
-    public Snapshot observe(String sessionId, int quality, int maxNodes) {
+    public Snapshot observe(String sessionId, int quality, int maxNodes, String observationId) {
         Session s = require(sessionId);
         try {
             return s.submit(() -> {
-                PageProbe.Probe probe = PageProbe.probe(s.page, maxNodes);
+                PageProbe.Probe probe = PageProbe.probe(s.page, maxNodes, observationId);
                 byte[] jpeg = null;
                 try {
                     jpeg = s.page.screenshot(new Page.ScreenshotOptions()
@@ -122,6 +125,9 @@ public class BrowserSessionService {
                 } catch (RuntimeException e) {
                     log.debug("会话 {} 截图失败，按无图继续: {}", sessionId, e.toString());
                 }
+                // 和元素表同一个线程、同一帧：act 的"是不是最新一帧"必须在这里定，
+                // 放到别的线程判断就会出现"probe 刚写完、act 读到旧 id"的窗口。
+                s.lastObservationId = observationId;
                 return new Snapshot(probe, jpeg);
             }).get(30, TimeUnit.SECONDS);
         } catch (SessionNotFound e) {
@@ -129,6 +135,41 @@ public class BrowserSessionService {
         } catch (Exception e) {
             throw new IllegalStateException("观察失败: " + e.getMessage(), e);
         }
+    }
+
+    /**
+     * 执行一个原子动作。
+     *
+     * <p><b>为什么 stale 检查放在会话线程里，而不是在入口处查一个 volatile 字段</b>：
+     * observation 和 act 都排在同一条单线程上，谁先谁后由队列决定。放在入口查，
+     * 会出现"入口判定 obsId 是新的、轮到 act 执行时页面已经被下一次观察换掉了"的窗口——
+     * 而那正是 ref 指向另一个元素的最坏情况。
+     */
+    public PageAction.Outcome act(String sessionId, PageAction.Command cmd) {
+        Session s = require(sessionId);
+        try {
+            return s.submit(() -> {
+                if (s.lastObservationId == null || !s.lastObservationId.equals(cmd.observationId())) {
+                    throw new StaleObservation(sessionId);
+                }
+                return PageAction.run(s.page, cmd);
+            }).get(45, TimeUnit.SECONDS);
+        } catch (SessionNotFound e) {
+            throw e;
+        } catch (java.util.concurrent.ExecutionException e) {
+            Throwable cause = e.getCause();
+            if (cause instanceof StaleObservation stale) {
+                throw stale;
+            }
+            throw new IllegalStateException("执行动作失败: " + (cause == null ? e : cause.getMessage()), cause);
+        } catch (Exception e) {
+            throw new IllegalStateException("执行动作失败: " + e.getMessage(), e);
+        }
+    }
+
+    /** 存证截图：只要一张 JPEG，不要节点表。给 C4 的 {@code /snapshots} 用。 */
+    public byte[] snapshot(String sessionId, int quality) {
+        return screenshot(sessionId, quality);
     }
 
     /** 观察结果。jpeg 可能为 null（截图失败），节点表始终有值（可能为空）。 */
@@ -171,6 +212,19 @@ public class BrowserSessionService {
         }
     }
 
+    /**
+     * 请求里的 observationId 不是这一帧。
+     *
+     * <p>worker 这一层也查一遍，不是不信任 server：server 查的是"内存登记表里的最新 id"，
+     * 而元素表在**页面上下文**里，两者可能因为重启、并发观察而错位。真错位时，
+     * 按旧 id 去反查会命中一个完全不同的元素——宁可 409 让调用方重新观察。
+     */
+    public static class StaleObservation extends RuntimeException {
+        public StaleObservation(String sessionId) {
+            super("会话 " + sessionId + " 的 observationId 不是最新一帧");
+        }
+    }
+
     /** 一个会话的全部 Playwright 对象 + 它专属的单线程。 */
     private static final class Session {
         final String sessionId;
@@ -184,6 +238,11 @@ public class BrowserSessionService {
         BrowserContext context;
         Page page;
         volatile boolean open;
+        /**
+         * 最近一次观察的 id。元素表在页面上下文里按这个 id 存着，act 凭它确认"你要的 ref
+         * 属于这一帧"。跨观察即失效（契约写死），所以只需要留最新的一个。
+         */
+        volatile String lastObservationId;
 
         Session(String sessionId, int width, int height, boolean headless) {
             this.sessionId = sessionId;

@@ -19,6 +19,7 @@ import java.time.Instant;
 import java.util.ArrayList;
 import java.util.HexFormat;
 import java.util.List;
+import java.util.Set;
 import java.util.UUID;
 import java.util.regex.Pattern;
 import java.util.stream.Stream;
@@ -169,7 +170,7 @@ public class LocalFileObjectStore implements ObjectStore {
      * 定时删系统的机器。
      */
     @Override
-    public int cleanupOlderThan(Duration maxAge) {
+    public int cleanupOlderThan(Duration maxAge, Set<String> keepKeyPrefixes) {
         long cutoffMillis = Instant.now().minus(maxAge).toEpochMilli();
         List<Path> victims = new ArrayList<>();
         try (Stream<Path> walk = Files.walk(root)) {
@@ -182,6 +183,10 @@ public class LocalFileObjectStore implements ObjectStore {
                             return false;
                         }
                     })
+                    // 存证帧豁免：契约对它的承诺是"永久保留"。这一句是整个方法里唯一
+                    // 一条"不删"的规则，删掉它不会报错、不会报警，只会在若干天后
+                    // 让一份历史运行的证据静默消失。
+                    .filter(p -> !kept(p.getFileName().toString(), keepKeyPrefixes))
                     .forEach(victims::add);
         } catch (IOException e) {
             log.warn("扫描对象目录失败，本轮不清理: {}", e.toString());
@@ -200,6 +205,19 @@ public class LocalFileObjectStore implements ObjectStore {
             }
         }
         return deleted;
+    }
+
+    /** key 是否命中某个"永不删除"的前缀。key 是单段的，所以等价于字符串 startsWith。 */
+    private static boolean kept(String fileName, Set<String> keepKeyPrefixes) {
+        if (keepKeyPrefixes == null || keepKeyPrefixes.isEmpty()) {
+            return false;
+        }
+        for (String prefix : keepKeyPrefixes) {
+            if (prefix != null && !prefix.isEmpty() && fileName.startsWith(prefix)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /**

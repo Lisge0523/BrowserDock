@@ -47,6 +47,9 @@ app:
     # 起 Chromium 是慢操作（冷启动 3~8s），超时给短了会把"慢"误判成"挂了"
     worker-start-timeout-ms: ${WORKER_START_TIMEOUT_MS:15000}
     worker-stop-timeout-ms: ${WORKER_STOP_TIMEOUT_MS:5000}
+    # act 是唯一"同步等页面反应"的调用：worker 侧单动作上限 8s、导航 15s、wait 最多 10s。
+    # 40s 是"确实卡死了"和"页面就是慢"的分界；复用 start 的 15s 会把正常但慢的导航误判成挂了。
+    worker-act-timeout-ms: ${WORKER_ACT_TIMEOUT_MS:40000}
     # 一期硬上限：一个 worker 跑 4 个 720p 大约吃 1.5GB，够验收用
     max-sessions: ${M2_MAX_SESSIONS:4}
     # 一次观察最多交回多少节点。超了截断并置 truncated=true——截断只发生在体积保护，
@@ -54,6 +57,9 @@ app:
     observation-max-nodes: ${M2_OBSERVATION_MAX_NODES:300}
     # 截图 JPEG 质量。70 对应一张 720p 页面约 50~70KB，肉眼够看清文字。
     screenshot-quality: ${M2_SCREENSHOT_QUALITY:70}
+    # 存证帧（C4 /snapshots）单独给高一点：它是给人看复盘用的，会被放大、被贴进评测报告，
+    # 一张糊图等于没存。这些帧是永久保留的，体积换清晰度是划算的。
+    snapshot-quality: ${M2_SNAPSHOT_QUALITY:85}
     # 对象存储。一期没有可用的 MinIO（镜像源全拒），所以先落到本地磁盘。
     # 切回 MinIO 时只换 ObjectStore 的实现类，这个配置段整体换掉即可，契约不用动。
     objectstore:

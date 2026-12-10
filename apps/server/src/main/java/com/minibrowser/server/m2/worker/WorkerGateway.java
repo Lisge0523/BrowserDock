@@ -39,8 +39,34 @@ public interface WorkerGateway {
      *
      * <p>截图**可能为 null**（页面 hidden、渲染超时）。契约里 screenshot 本来就是可空字段，
      * 不能因为没截到图就让整次观察失败。
+     *
+     * @param observationId 本次观察的 id。worker 用它把元素表存在页面上下文里，
+     *                      后续 {@link #act} 的 ref 就凭它反查——所以这个 id 必须由
+     *                      调用方生成后一起传下去，不能让 worker 自己编一个。
      */
-    Capture capture(String sessionId, int quality, int maxNodes);
+    Capture capture(String sessionId, String observationId, int quality, int maxNodes);
+
+    /**
+     * 执行一个原子动作。
+     *
+     * <p>**业务失败不抛异常**：元素找不到、点不动、超时都是 {@code ok=false} 的正常返回，
+     * 由 Service 原样交给调用方（契约：200 + ok=false）。抛异常表达不了"执行了但没成功"，
+     * 而这两件事对调用方的意义完全不同——一个该重新观察，一个该重试。
+     *
+     * @throws StaleObservationException observationId 不是 worker 记着的那一帧
+     * @throws WorkerUnavailableException worker 上没有这个会话 / 调用失败
+     */
+    ActOutcome act(String sessionId, ActCommand cmd);
+
+    /**
+     * 只要一张当前帧的 JPEG，不要节点表。给 C4 的 {@code /snapshots} 用。
+     *
+     * <p>为什么不复用 {@link #capture}：存证帧不需要元素表，而多一次 evaluate
+     * 就多一次"页面正在导航读不到"的失败机会。存证这件事只关心"这一刻长什么样"。
+     *
+     * @return 截图字节；取不到图时为 {@code null}（调用方按 503 处理，不是 500）
+     */
+    byte[] snapshot(String sessionId, int quality);
 
     record WorkerHandle(String workerId, String baseUrl) {
     }
@@ -59,6 +85,33 @@ public interface WorkerGateway {
     record Capture(String url, String title, int viewportWidth, int viewportHeight,
                    List<Node> nodes, int nodeTotal, boolean truncated,
                    byte[] jpeg, int shotWidth, int shotHeight) {
+    }
+
+    /**
+     * 一个动作。字段是 worker 的输入形状，不是契约形状——两者的映射在
+     * {@code HttpWorkerGateway} 里，这样契约改字段不会逼 worker 跟着改。
+     */
+    record ActCommand(String action, String observationId, Integer ref, TargetSpec target,
+                      String text, String key, String optionValue,
+                      Integer deltaX, Integer deltaY, Integer ms, String url) {
+    }
+
+    /** 三种定位方式，优先级 role+name > selector > 坐标（契约 {@code Target} 的原文）。 */
+    record TargetSpec(String role, String name, Integer nth, String selector, Integer x, Integer y) {
+    }
+
+    /**
+     * @param staleRef 指定了元素却没命中。已经是"执行过但没成"，不要再拿同一个 ref 重试
+     */
+    record ActOutcome(boolean ok, boolean pageChanged, boolean staleRef, String url,
+                      String errorCode, String errorMessage) {
+    }
+
+    /** observationId 不是最新一帧。这不是失败，是"你得先重新观察"。 */
+    class StaleObservationException extends RuntimeException {
+        public StaleObservationException(String sessionId) {
+            super("会话 " + sessionId + " 的 observationId 已过期");
+        }
     }
 
     class WorkerUnavailableException extends RuntimeException {
