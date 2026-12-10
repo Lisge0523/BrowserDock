@@ -44,8 +44,9 @@
 | `event-` | M3 | 预留（事件校验类），暂无 |
 | `artifact-` | M4 | `artifact-not-found` |
 | `recording-` | M4 | `recording-not-found` |
-| `profile-` | M6 产出；其中 409 的三个码由 **C2 真源**定义 | `profile-version-invalid`、`profile-not-found`、`profile-deleted`、`profile-version-conflict`、`profile-login-required`、`profile-not-verified` |
-| `storage-` `eval-` | M6 | 预留（产物引用 / 评测），暂无 |
+| `profile-` | M6 产出；其中 409 的三个码由 **C2 真源**定义 | `profile-version-invalid`、`profile-not-found`、`profile-deleted`、`profile-version-conflict`、`profile-login-required`、`profile-not-verified`、`profile-ref-invalid`、`profile-storage-invalid` |
+| `storage-` | M6 | `storage-ref-expired`、`storage-ref-consumed`、`storage-ref-invalid` |
+| `eval-` | M6 | 预留（评测），暂无 |
 
 **已知错位（待 M1 网关上线后迁移）**：`unauthenticated` 与 `project-mismatch` 语义上属 M1，目前由 M2 的接口输出。M1 网关接入后由 M1 统一产，M2 不再自产 401/403 的这两个码。
 
@@ -68,6 +69,11 @@
 | `profile-login-required` | 409 | Profile 存档里的登录态已失效，必须人工重新登录 | 跳 Profile 登录流程，**不要**自动重试；提示用户重新登录该 Profile |
 | `profile-not-verified` | 409 | 登录态存在但未通过可用性校验，当前不允许拿去跑任务 | 让用户在 Profile 页完成校验后再建会话；**不要**绕过校验直接重试 |
 | `profile-version-invalid` | 400 | `profileVersion` 指向的 Profile 版本不存在（版本号本身合法、成对参数也齐，只是该版本查不到）。**与 `invalid-argument` 分开**：成对校验缺失属参数结构错，改参数重提即可；版本不存在要用户重新选 Profile，客户端动作不同 | 提示「该版本不存在，请重新选择 Profile」并重开选择器；**不要**当作参数错误自动重试 |
+| `profile-ref-invalid` | 400 | `profileRef` 本身坏了：不符合 `^prf_[A-Za-z0-9_]+@v[1-9][0-9]*$`、解析不出版本号，或与路径里的 `profileId` 对不上。**与 `invalid-argument` 分开**：请求结构没问题，坏的是这个不透明引用 | 让用户重选 Profile 重新拿 ref；**不要**当成参数错重提同一个 ref，也**不要**降级成匿名会话 |
+| `profile-storage-invalid` | 422 | 写入新版本时密文侧不合法：`storageStateCipher` 解不开、`sha256` 对不上、`keyVersion` 不认识。**不是瞬时错误** | 让上游修数据后重提；**不要**自动重试，重试不会变好 |
+| `storage-ref-expired` | 410 | 一次性 `storageRef` 的 TTL（600s）已到，worker 兑换时过期。ref 只在建会话时领一次，**run 中途不会失效** | 向 C5 重领一个 ref 再兑换；不要复用旧值 |
+| `storage-ref-consumed` | 410 | ref 已被兑换过（一次性）。常见于兑换成功后重试，或同一 ref 被两个 worker 抢 | 重领新 ref；**不要**把已消费的 ref 重投 |
+| `storage-ref-invalid` | 410 | ref 未知或伪造：签发记录里查不到。**与"过期/已用"分开**——那两个是正常生命周期，这个是异常 | 拒绝并记安全日志；**不要**重试，重试也不会签发出来 |
 | `profile-not-found` | 404 | `profileRef` 指向的 Profile 从未签发过（不存在）。由 C5 `loadProfile` 产生，C2 建会话时原样透传 | 刷新 `/profiles` 列表后重选；**不要**自动重试，也**不要**降级为匿名会话（否则会拿到「看似成功、其实是新 Profile」的会话） |
 | `profile-deleted` | 410 | `profileRef` 指向的 Profile 已删除（墓碑，`profileId` 永不复用）。已 pin 的 in-flight 会话不受影响，只阻止新建 | 回 `/profiles` 重选；不要重建同 id 的 Profile |
 | `worker-capacity-exhausted` | 429 | 项目并发会话数已达上限 | 退避重试（指数退避，≥30s）；UI 提示"排队中"，不要当成故障 |

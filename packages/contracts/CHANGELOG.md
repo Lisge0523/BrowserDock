@@ -6,7 +6,7 @@
 
 **计数以 `npm run check:contracts` 的输出为准，不要在文档里手抄。**
 
-当前：`6 条契约，30 个操作，64 个 schema，26 个错误码`
+当前：`6 条契约，30 个操作，64 个 schema，31 个错误码`
 
 ---
 
@@ -30,6 +30,7 @@
 
 | 12-09 21:45 | #18 `530bf06` | **`TaskEvent.errorCode` 收窄为三套值域并集**：`type:string` + `nullable` + `enum`(20) = `RunFailReason`(12) ∪ `StepErrorCode`(5) ∪ C5 的 profile 三码，三套互不相交；`description` 改成「按 type 分派，同一事件只能取自己那一套」。`check.mjs` 同一个 PR 加 5 条断言（并集覆盖 / 重复值 / 未知值 / 两套互斥 / 必须是 enum 而非裸 `string`），不单独开 PR —— 脚本是共享热点，合一次比解两次冲突便宜 | **M4 / M5 前端**：`errorCode` 从 `string\|null` 变 20 字面量联合 + `null`。拼错（`LOGIN_REQUIREDD`）和照大写那套写 kebab（`PROFILE_LOGIN_REQUIRED`）现在**编译期报 TS2820 并给 Did you mean**；但**用错套拦不住**（`run.finished` 里填 `profile-login-required` 零报错，`TaskEvent` 不是 discriminated union），仍要 `switch(type)` + review。若代码里对 `errorCode` 做过 `as string` 宽化，会把这层保护抹掉，改回直接赋值。**M2（Java）**：重跑 generator，`enum + nullable` 是 OAS 3.0 标准组合，出 `String + @Nullable`，不会像 `oneOf` 那样被包成 `JsonNullable`。**M3 自己**：`RunFailReason`/`StepErrorCode` 加码必须同步并集，否则 `check:contracts` 直接红。**⚠️ 时序：C5 冻结在前、本收窄在后 —— C5 冻结快照（`c5.patch.json`/`v0.2.json`）里 `TaskEvent.errorCode` 仍是裸 `string`，不要拿冻结快照去验收 C3 的 `TaskEvent`，以合入后的 main 真源为准** |
 | 12-09 23:10 | #19（待合） | **修 C3 侧 `profileId` 约束塌陷**：`RunTaskRequest.profileId` 的 `pattern` 原为 `^prof_`（只校验前缀，等于不校验），改为与 C5 完全一致的 `^prof_[A-Za-z0-9_]+$`；`TaskDetail.profileId` 补上同一 `pattern` + `maxLength: 64`（保持 `nullable`，匿名任务仍为 `null`）。纯约束收紧，字段集合与 `required` 不动，`src/types.ts` 只变两行注释 | **M2**：Java 侧重跑 generator 后，`profileId` 会多出 `@Pattern(...)` + `@Size(max=64)` 校验。**只要 ID 来自 C5 的 `ProfileMeta.profileId` 就不会被拒**；如果哪里自造过 `prof_xxx` 之外的值（空格、连字符、大写 ULID 之外的后缀），现在会 400 而不是静默透传。**M6（C5）**：不动 C5，本改动不在你的 overlay 里，C5 侧 5 处 pattern 本来就是完整写法；**M3 自己**：`TaskDetail` 是 C3 的任务记录回显，加约束后 `gen:types` 无结构变化 |
+| 12-10 11:35 | 直推 main（无 PR 号） | **补齐 C5 overlay 早就在吐的 5 个错误码**：`profile-ref-invalid`（400）、`profile-storage-invalid`（422）、`storage-ref-expired` / `storage-ref-consumed` / `storage-ref-invalid`（410）追加进 `ErrorCode`（26→31），README 的前缀归属表与码表同步补上。起因：`ErrorBody.code` 是 `$ref ErrorCode`，这 5 个码 C5 一直在返回、base 却不认，M2 原样透传时前端类型上直接不合法，`switch` 也漏分支 | **M4 / M5 前端**：`ErrorCode` 多 5 个字面量，重跑 `gen:types`；写了穷尽 `switch`（无 `default`）的会报未覆盖，补 5 个分支即可；用 `default` 兜底的则是静默落进兜底，需要手工补。**M6（C5）**：base 与 overlay 的 `ErrorCode` 现在都是 31 个、**逐个一致**，你那份「整份替换」从此不会再吞码；但 base 以后每加一个码仍会通知你重同步。**M3 / M2**：不涉及——只增不减，无接口、无字段、无 `required` 变化 |
 
 ---
 
