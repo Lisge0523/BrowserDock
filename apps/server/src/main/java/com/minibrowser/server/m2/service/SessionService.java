@@ -58,6 +58,7 @@ public class SessionService {
     private final WorkerGateway worker;
     private final ObjectStore store;
     private final ObservationRegistry observations;
+    private final RecordingService recordings;
     private final WsConnectionRegistry viewers;
     private final ObjectMapper json;
     private final int maxSessions;
@@ -69,6 +70,7 @@ public class SessionService {
                           WorkerGateway worker,
                           ObjectStore store,
                           ObservationRegistry observations,
+                          RecordingService recordings,
                           WsConnectionRegistry viewers,
                           ObjectMapper json,
                           @Value("${app.m2.max-sessions:4}") int maxSessions,
@@ -79,6 +81,7 @@ public class SessionService {
         this.worker = worker;
         this.store = store;
         this.observations = observations;
+        this.recordings = recordings;
         this.viewers = viewers;
         this.json = json;
         this.maxSessions = maxSessions;
@@ -108,13 +111,21 @@ public class SessionService {
             e.setIdleSince(Instant.now());
             e.setLastActiveAt(Instant.now());
             repo.save(e);
-            return SessionDtos.SessionResponse.from(e);
+            // 录像从"会话可用"这一刻开始，时间轴零点就是 readyAt（见 RecordingService 的类注释）。
+            // 放在 save 之后：万一落库失败，不要让一个正在采帧的 recorder 指向一条不存在的会话。
+            recordings.begin(e, req.recording() == null ? null : req.recording().fps());
+            return SessionDtos.SessionResponse.from(e, recordings.recordingOf(e));
         } catch (WorkerGateway.WorkerUnavailableException ex) {
             log.error("M2 会话 {} 启动失败", e.getId(), ex);
             e.setStatus("FAILED");
             e.setFailCode("WORKER_LOST");
             e.setFailMessage(truncate("浏览器 worker 未能启动会话：" + ex.getMessage(), 512));
             e.setStoppedAt(Instant.now());
+            if (e.isRecordingEnabled()) {
+                // 一条帧都没录到。标 FAILED 而不是留 RECORDING：留 RECORDING 会让
+                // /recording 永远返回"正在录"，而实际上这个浏览器从来没起来过。
+                e.setRecordingStatus("FAILED");
+            }
             repo.save(e);
             throw new ApiException(503, "worker-unavailable",
                     "浏览器 worker 不可用，会话未创建成功。可稍后重建会话");
@@ -123,7 +134,8 @@ public class SessionService {
 
     @Transactional(readOnly = true)
     public SessionDtos.SessionResponse get(String projectId, String sessionId) {
-        return SessionDtos.SessionResponse.from(load(projectId, sessionId));
+        BrowserSessionEntity e = load(projectId, sessionId);
+        return SessionDtos.SessionResponse.from(e, recordings.recordingOf(e));
     }
 
     @Transactional(readOnly = true)
@@ -154,18 +166,33 @@ public class SessionService {
             // （进程重启、事务回滚）。留着的那条连接会让前端一直画一张永不更新的图，
             // 而它自己没有任何办法知道会话已经没了——画面不更新和"页面是静态的"长得一样。
             viewers.closeSession(sessionId, WsCloseCode.NORMAL, "会话已结束");
+            // 幂等路径也要收尾录像：上一次可能死在"关了浏览器、还没写清单"之间。
+            // 那时候 recording_status 会永远停在 RECORDING，/recording 就永远说"正在录"。
+            Instant at = e.getStoppedAt() == null ? Instant.now() : e.getStoppedAt();
+            recordings.finish(e, at).ifPresent(finished -> {
+                recordings.applyTo(e, finished);
+                repo.save(e);
+            });
             return;
         }
         e.setStatus("STOPPING");
         e.setStopReason("api");
         repo.save(e);
 
+        // 录像先断流、再关浏览器。顺序反了的话，关进程那一两秒里还会冒出新帧，
+        // 它们既不在清单里、又会让 frameCount 和 frames.length 对不上。
+        recordings.freeze(sessionId);
+
         // 同步关浏览器：一期只有一个 worker、会话量小，异步化带来的"STOPPING 卡住"
         // 比省下的那几百毫秒更麻烦。等 Week2 上多 worker 再说。
         worker.stop(sessionId);
 
+        Instant stoppedAt = Instant.now();
         e.setStatus("STOPPED");
-        e.setStoppedAt(Instant.now());
+        e.setStoppedAt(stoppedAt);
+        // 清单在关浏览器**之后**写：durationMs 要算到真正的停止时刻，而不是关进程之前那一刻。
+        // 帧早就冻结了，所以这里不存在"清单里少了几帧"的问题。
+        recordings.finish(e, stoppedAt).ifPresent(finished -> recordings.applyTo(e, finished));
         repo.save(e);
 
         // 会话没了，最近一次观察的凭据必须一起废掉。留着它不会造成安全问题
@@ -930,6 +957,14 @@ public class SessionService {
             // 那会让调用方以为自己拿到了视频，等到验收才发现没有。
             throw new ApiException(400, "invalid-argument",
                     "recording.mode 一期只支持 KEYFRAMES；VIDEO 是 Week4 的预留能力");
+        }
+        if (req.recording() != null && req.recording().fps() != null
+                && (req.recording().fps() < 2 || req.recording().fps() > 10)) {
+            // 契约把 fps 框在 2~10 并写了下界理由（1fps 满足不了"按步骤定位"的回放精度）。
+            // 这里显式拒而不是夹到边界：夹了之后调用方以为拿到了自己要的帧率，
+            // 回放时才发现关键帧比预期少一半，而这种偏差没人会去查参数。
+            throw new ApiException(400, "invalid-argument",
+                    "recording.fps 必须在 2~10 之间（1fps 达不到按步骤定位的精度）");
         }
     }
 

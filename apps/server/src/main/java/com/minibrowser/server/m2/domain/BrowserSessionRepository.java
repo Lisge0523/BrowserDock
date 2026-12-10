@@ -9,6 +9,7 @@ import org.springframework.data.repository.query.Param;
 
 import java.time.Instant;
 import java.util.Collection;
+import java.util.List;
 import java.util.Optional;
 
 /**
@@ -31,6 +32,15 @@ public interface BrowserSessionRepository extends JpaRepository<BrowserSessionEn
 
     /** 容量判断用：CREATING / READY / STOPPING 都占着 worker，只有终态才释放。 */
     long countByStatusIn(Collection<String> statuses);
+
+    /**
+     * 按状态捞一批。**只有一个调用方**：启动时的录像恢复扫描
+     * （{@code RecordingService.recover}），它要找出"录像还挂在 RECORDING"的行。
+     *
+     * <p>不加 {@code Pageable}：这一批的规模天然被 {@code max-sessions} 和"30 天留存期"框住，
+     * 分页只会让调用方多写一层循环，而漏掉一页的后果正是"某些录像永远停在正在录"。
+     */
+    List<BrowserSessionEntity> findByStatusIn(Collection<String> statuses);
 
     /**
      * 控制权的 CAS 转让。**必须是一条 SQL**，不能在 Java 里"读出来比一下再写回去"。

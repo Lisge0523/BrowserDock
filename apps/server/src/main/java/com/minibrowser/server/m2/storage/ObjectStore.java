@@ -24,8 +24,40 @@ public interface ObjectStore {
      */
     String put(String prefix, byte[] data, String contentType);
 
+    /**
+     * 用**指定的 key** 存对象，不追加随机后缀。已存在则覆盖。
+     *
+     * <p>为什么 {@link #put} 不够：录像帧的 key 里写着它的时间轴偏移
+     * （{@code recf-<sid>-000012345.jpg}），清单的 key 是固定的 {@code rec-<sid>-manifest.json}。
+     * 这两者都不能带随机后缀——清单要能原地重写，帧的 key 要能被反解出 offsetMs，
+     * 否则"录到的帧"和"时间轴"就成了两份互相对不上的数据。
+     *
+     * <p>调用方自己保证 key 的唯一性；同一个 key 重复写等于覆盖，这对清单是想要的行为。
+     */
+    String putAt(String key, byte[] data, String contentType);
+
     /** 生成一个短期可读地址。有效期由实现配置决定，契约承诺 5 分钟。 */
     String url(String key);
+
+    /**
+     * 生成一个**指定有效期**的可读地址。
+     *
+     * <p>为录像而加：契约里截图的地址是 5 分钟（{@code Screenshot.url}），
+     * 而录像清单与帧的地址是 1 小时（{@code m2.recording.presign-ttl}）。同一个签名公式、
+     * 只是 {@code exp} 不同——所以是同一个方法带一个参数，而不是两套签名实现。
+     */
+    String url(String key, long ttlSeconds);
+
+    /**
+     * 列出以 {@code prefix} 开头的 key，按字典序返回。
+     *
+     * <p>这是"对象存储即真源"的兑现方式：录像清单在会话结束时由**列目录**重算，
+     * 而不是靠进程内存里那份列表。进程重启、清单写到一半断电，都不会让已落盘的帧
+     * 变成无主数据——帧的 key 里带着 offsetMs，列出来就能重建时间轴。
+     *
+     * <p>找不到东西返回空列表，不返回 null、不抛异常。
+     */
+    java.util.List<String> list(String prefix);
 
     /**
      * 按 key 读回字节。key 不存在或已过期清理掉时返回 {@code null}。

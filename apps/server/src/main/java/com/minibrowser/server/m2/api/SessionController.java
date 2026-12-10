@@ -1,6 +1,8 @@
 package com.minibrowser.server.m2.api;
 
+import com.minibrowser.server.m2.service.RecordingService;
 import com.minibrowser.server.m2.service.SessionService;
+import org.springframework.http.CacheControl;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -14,7 +16,7 @@ import org.springframework.web.bind.annotation.RestController;
 
 /**
  * C2 会话的 HTTP 面。已接上的操作：create / get / list / stop / observation /
- * control / act / snapshots / ws-ticket。
+ * control / act / snapshots / ws-ticket / recording / recording-frames。
  *
  * <p>帧通道本身不在这个类里——它是 WebSocket，挂在 {@code /ws/sessions/{id}/frames}
  * （见 {@code com.minibrowser.server.m2.ws.WsConfig}）。这里只签发握手用的一次性 ticket。
@@ -27,11 +29,14 @@ import org.springframework.web.bind.annotation.RestController;
 public class SessionController {
 
     private final SessionService sessions;
+    private final RecordingService recordings;
     private final com.minibrowser.server.m2.ws.WsTicketService wsTickets;
 
     public SessionController(SessionService sessions,
+                             RecordingService recordings,
                              com.minibrowser.server.m2.ws.WsTicketService wsTickets) {
         this.sessions = sessions;
+        this.recordings = recordings;
         this.wsTickets = wsTickets;
     }
 
@@ -143,6 +148,43 @@ public class SessionController {
             @RequestHeader(value = "Authorization", required = false) String authorization,
             @PathVariable String sessionId) {
         return wsTickets.issue(requireProject(projectId), sessionId, authorization);
+    }
+
+    /**
+     * C4：取录像状态与时间轴清单地址。
+     *
+     * <p><b>{@code Cache-Control: no-store} 是契约写死的响应头</b>，不是顺手加的：
+     * 响应里带一个 1 小时有效的签名地址，一旦被浏览器或网关缓存，"重新请求拿一条新地址"
+     * 这条恢复路径就失效了——调用方会一直拿到同一条已经过期的 URL，还以为 M2 在发坏地址。
+     *
+     * <p>本接口**不校验会话是否存在**，只认 recording 字段（会话回收后 30 天内仍可查），
+     * 详细口径见 {@link SessionService} 之外那个 {@code RecordingService} 的类注释。
+     */
+    @GetMapping("/{sessionId}/recording")
+    public ResponseEntity<SessionDtos.Recording> getRecording(
+            @RequestHeader(value = "X-Project-Id", required = false) String projectId,
+            @PathVariable String sessionId) {
+        return ResponseEntity.ok()
+                .cacheControl(CacheControl.noStore())
+                .body(recordings.get(requireProject(projectId), sessionId));
+    }
+
+    /**
+     * C4：分页取回放帧（预签名直链）。
+     *
+     * <p>{@code afterOffsetMs} 的默认值是 <b>-1</b>，不是 0：第一帧的 offsetMs 就是 0，
+     * 默认 0 又要求"严格大于"，会永久丢掉第一帧——而丢的正是"页面刚打开"那一张。
+     *
+     * <p>参数刻意声明成基本类型 + 默认值，让越界（limit>500、afterOffsetMs<-1）由服务层
+     * 抛 {@code invalid-argument} 的 400：契约要求显式拒绝，不许静默截断。
+     */
+    @GetMapping("/{sessionId}/recording/frames")
+    public RecordingDtos.FramesPage listRecordingFrames(
+            @RequestHeader(value = "X-Project-Id", required = false) String projectId,
+            @PathVariable String sessionId,
+            @RequestParam(defaultValue = "-1") long afterOffsetMs,
+            @RequestParam(defaultValue = "200") int limit) {
+        return recordings.framesByPage(requireProject(projectId), sessionId, afterOffsetMs, limit);
     }
 
     private static String requireProject(String projectId) {

@@ -88,8 +88,21 @@ public class LocalFileObjectStore implements ObjectStore {
 
     @Override
     public String put(String prefix, byte[] data, String contentType) {
-        String key = normalizePrefix(prefix) + "-" + UUID.randomUUID() + ext(contentType);
+        return putAt(normalizePrefix(prefix) + "-" + UUID.randomUUID() + ext(contentType), data, contentType);
+    }
+
+    /**
+     * 精确 key 写入。{@code key} 必须已经是合法形状——**不做 normalize**，因为
+     * 录像帧的 key 是由 offsetMs 拼出来的，被"顺手洗一遍"就等于把时间轴洗掉了。
+     * 形状不合法直接抛：这是 M2 自己生成的 key，不合法说明是代码 bug，
+     * 静默改成 {@code misc} 只会让问题延后到"清单里的 key 全都读不出来"。
+     */
+    @Override
+    public String putAt(String key, byte[] data, String contentType) {
         Path target = resolve(key);
+        if (target == null) {
+            throw new IllegalArgumentException("对象 key 形状非法: " + key);
+        }
         try {
             Files.write(target, data, StandardOpenOption.CREATE, StandardOpenOption.TRUNCATE_EXISTING,
                     StandardOpenOption.WRITE);
@@ -101,7 +114,12 @@ public class LocalFileObjectStore implements ObjectStore {
 
     @Override
     public String url(String key) {
-        long exp = Instant.now().getEpochSecond() + urlTtlSeconds;
+        return url(key, urlTtlSeconds);
+    }
+
+    @Override
+    public String url(String key, long ttlSeconds) {
+        long exp = Instant.now().getEpochSecond() + ttlSeconds;
         return publicBaseUrl + "/media/" + key + "?exp=" + exp + "&sig=" + sign(key, exp);
     }
 
@@ -143,6 +161,12 @@ public class LocalFileObjectStore implements ObjectStore {
         }
         if (key.endsWith(".webm")) {
             return "video/webm";
+        }
+        if (key.endsWith(".json")) {
+            // 录像清单（rec-<sid>-manifest.json）走这条。漏了它的话 /media/{key} 会按
+            // application/octet-stream 返回，浏览器直接下载而不是解析——而清单本来就是给
+            // 前端 fetch 解析用的，那一步失败看起来像"录像坏了"。
+            return "application/json";
         }
         return "application/octet-stream";
     }
@@ -205,6 +229,30 @@ public class LocalFileObjectStore implements ObjectStore {
             }
         }
         return deleted;
+    }
+
+    /**
+     * 列对象目录。root 下是平铺的单段 key（见 {@link #KEY_SHAPE}），所以只扫一层，
+     * 不用 {@code Files.walk}——那是给"以后真弄成目录树"留的，现在用不上。
+     *
+     * <p>{@code Files.list} 必须 try-with-resources：它返回的流持有一个目录句柄，
+     * 不关的话在 Windows 上会把这个目录锁住，后面的 rename/delete 会莫名其妙失败。
+     */
+    @Override
+    public List<String> list(String prefix) {
+        String p = prefix == null ? "" : prefix;
+        try (Stream<Path> files = Files.list(root)) {
+            return files.filter(Files::isRegularFile)
+                    .map(f -> f.getFileName().toString())
+                    .filter(name -> name.startsWith(p))
+                    .sorted()
+                    .toList();
+        } catch (IOException e) {
+            // 列不出来不是"没有对象"，是存储坏了。返空列表会让调用方以为录像 0 帧，
+            // 所以这里至少留一条 warn，且不吞掉原因。
+            log.warn("列出对象前缀 {} 失败: {}", p, e.toString());
+            return List.of();
+        }
     }
 
     /** key 是否命中某个"永不删除"的前缀。key 是单段的，所以等价于字符串 startsWith。 */

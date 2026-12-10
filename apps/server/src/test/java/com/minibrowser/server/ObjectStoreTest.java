@@ -166,4 +166,72 @@ class ObjectStoreTest {
         // 边界：0 秒保留期等于"全删"，语义要成立
         assertThat(s.cleanupOlderThan(Duration.ZERO)).isEqualTo(1);
     }
+
+    @Test
+    @DisplayName("录像对象活过 24h 那一档，但要死在 30 天那一档")
+    void janitorKeepsRecordingForThirtyDays(@TempDir Path root) throws Exception {
+        LocalFileObjectStore s = store(root);
+        com.minibrowser.server.m2.storage.ObjectStoreJanitor janitor =
+                new com.minibrowser.server.m2.storage.ObjectStoreJanitor(s, 24, 30);
+
+        String screenshot = s.put("obs/s-1", bytes("tmp"), "image/jpeg");
+        String frame = s.putAt("recf-s-1-000000500.jpg", bytes("frame"), "image/jpeg");
+        String manifest = s.putAt("rec-s-1-manifest.json", bytes("{}"), "application/json");
+        String evidence = s.put("snap/s-1/step-1", bytes("proof"), "image/jpeg");
+
+        // 25 小时前：临时截图该没了，录像和存证必须还在
+        Instant yesterdayAndHour = Instant.now().minus(Duration.ofHours(25));
+        for (String key : new String[]{screenshot, frame, manifest, evidence}) {
+            Files.setLastModifiedTime(root.resolve(key), FileTime.from(yesterdayAndHour));
+        }
+        janitor.purgeExpired();
+
+        assertThat(s.read(screenshot)).as("临时截图超过 24h 该被清掉").isNull();
+        assertThat(s.read(frame)).as("录像帧必须活过 24h——契约承诺的是 30 天").isEqualTo(bytes("frame"));
+        assertThat(s.read(manifest)).as("清单同理，少一份清单整条录像就读不出来").isEqualTo(bytes("{}"));
+        assertThat(s.read(evidence)).as("存证帧永久保留").isEqualTo(bytes("proof"));
+
+        // 31 天前：录像也要清掉，存证仍然在
+        Instant overAMonth = Instant.now().minus(Duration.ofDays(31));
+        for (String key : new String[]{frame, manifest, evidence}) {
+            Files.setLastModifiedTime(root.resolve(key), FileTime.from(overAMonth));
+        }
+        janitor.purgeExpired();
+
+        assertThat(s.read(frame)).as("过了 30 天留存期该被清掉").isNull();
+        assertThat(s.read(manifest)).isNull();
+        assertThat(s.read(evidence)).as("存证帧放多久都不能删").isEqualTo(bytes("proof"));
+    }
+
+    @Test
+    @DisplayName("list 按前缀列对象，且只列自己前缀下的")
+    void listFiltersByPrefix(@TempDir Path root) {
+        LocalFileObjectStore s = store(root);
+        s.putAt("recf-s-1-000000500.jpg", bytes("a"), "image/jpeg");
+        s.putAt("recf-s-1-000001000.jpg", bytes("b"), "image/jpeg");
+        s.putAt("recf-s-2-000000000.jpg", bytes("c"), "image/jpeg");
+        s.putAt("rec-s-1-manifest.json", bytes("{}"), "application/json");
+
+        assertThat(s.list("recf-s-1-"))
+                .containsExactly("recf-s-1-000000500.jpg", "recf-s-1-000001000.jpg");
+        assertThat(s.list("recf-s-1-")).as("字典序必须等于时间序，否则重建清单要额外排序")
+                .isSorted();
+        assertThat(s.list("nothing-here-")).isEmpty();
+    }
+
+    @Test
+    @DisplayName("清单地址可以指定有效期，且验签不受 TTL 影响")
+    void urlWithExplicitTtl(@TempDir Path root) {
+        LocalFileObjectStore s = store(root);
+        String key = s.putAt("rec-s-1-manifest.json", bytes("{}"), "application/json");
+
+        String url = s.url(key, 3600);
+        long exp = Long.parseLong(url.substring(url.indexOf("exp=") + 4, url.indexOf("&sig=")));
+        String sig = url.substring(url.indexOf("sig=") + 4);
+
+        assertThat(exp - Instant.now().getEpochSecond()).isBetween(3590L, 3610L);
+        assertThat(s.verify(key, exp, sig)).isTrue();
+        assertThat(s.contentType(key)).as("清单必须是 application/json，否则浏览器只会下载不会解析")
+                .isEqualTo("application/json");
+    }
 }

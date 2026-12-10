@@ -121,10 +121,35 @@ java -jar apps/server/target/server-0.1.0-SNAPSHOT.jar
 还差录像链路的两个读接口（`/recording`、`/recording/frames`）：worker 侧采帧逻辑还没有，
 `SessionDtos.Recording` 也还缺 manifest/startedAt/durationMs 等字段，M4 的回放页要等这条链。
 
-`./mvnw -pl apps/server test` 现有 42 个测试：13 个 control/act/snapshots 规则用例
+## M2 录像与回放（2026-12-10 端到端实测）
+
+`GET /sessions/{id}/recording` + `GET /sessions/{id}/recording/frames` 已接上，
+采帧由 server 侧的 `RecordingPump` 按会话的 `recording.fps`（默认 2）从 worker 拉，
+
+**不新增任何列、不改契约**。真 Chromium 实测（2fps、录 5 秒）：
+
+- 建会话即 `recording{status:"RECORDING", startedAt, retentionUntil}`；
+  `startedAt` **恒等于 `readyAt`**——时间轴零点复用库里已有的那一列，所以它能扛住进程重启。
+- 收尾：`frameCount=9`、`durationMs=5223`、`manifestKey=rec-<sid>-manifest.json`、
+  `manifestUrl` 是 **1 小时**签名地址（截图那档是 5 分钟）。
+- 清单 `{version:1, startedAt, durationMs, frames:[{offsetMs, frameKey}]}` 与接口字段**同源**：
+  `frames.length == frameCount`、`offsetMs` 严格递增且 ≤ `durationMs`、第一帧 571ms。
+- 分页：`limit=3` → `nextAfterOffsetMs` = 本页末条 offsetMs **原值不 +1**，第二页严格大于、
+  两页无重复；默认 `afterOffsetMs=-1` 能取到第一帧；`hasMore=false` 时游标字段**整个消失**。
+- 错误码：越权 `403 project-mismatch`；不存在的会话是 **`404 recording-not-found`**
+  （不是 `session-not-found`，否则 M4 会去重建一个本来能读的录像）；`limit=501` / `afterOffsetMs=-2` /
+  `limit=abc` 都是 `400 invalid-argument`（**不静默截断**，非整数也不是 500）。
+- 并发：录像 2fps 与 WS 帧通道同时跑，实测 **WS 9.3fps + 录像 1.8fps**（目标 10 / 2），
+  两条都是"排在会话线程上的截图"，没有互相拖垮。
+- 留存：`ObjectStoreJanitor` 改成两档——24h 档保留 `snap-` 与 `rec-`/`recf-`，
+  30 天档只保留 `snap-`。**不改这一条，录像会在第 24 小时被静默删掉。**
+
+`./mvnw -pl apps/server test` 现有 61 个测试：13 个 control/act/snapshots 规则用例
 （版本不符/帧过期/控制权在人手上不得碰页面、业务失败走 200+ok=false、白名单按域名后缀匹配挡掉
 evilexample.com、存证帧永不被 24h 清理），11 个 WS 握手/上行帧用例（4401/4403/4404/4429/1000 各一条、
-hello 字段、降帧与纠偏帧），4 个票据用例（一次性/过期/上限淘汰/空票）。
+hello 字段、降帧与纠偏帧），4 个票据用例（一次性/过期/上限淘汰/空票），16 个录像用例
+（key 编 offsetMs、清单同源、0 帧也 READY、游标不 +1、默认不丢第一帧、limit 越界、404/403/留存过期、
+重启后「接着录 + 补写清单」），11 个对象存储用例（签名/穿越/清理/三档留存/列前缀）。
 
 > 坑已修复：父 POM 用 `spring-boot-dependencies` 导入而非继承 `spring-boot-starter-parent` 时，
 > 子模块必须显式绑定 `spring-boot-maven-plugin` 的 `repackage` goal，否则打出的 jar 只有 4KB、
@@ -151,6 +176,25 @@ hello 字段、降帧与纠偏帧），4 个票据用例（一次性/过期/上�
   ①无处可做。Controller 已经接住 `Authorization` 头、服务层留了参数位，M1 落地只改方法体。
   现状含义：**同项目内任何持有 projectId 的调用方能订阅任意会话画面**（一期可接受，但不是零风险）。
 - **前端页面都是占位**：路由与 meta.module 已固定，认领后只替换 component，别改路径。
+- **录像帧的 key 是单段的、目录是平铺的**：`recf-<sid>-<offsetMs 九位>.jpg`，没有子目录。
+  这是对象存储 key 形状的硬约束（`/media/{key}` 只有一个 path 变量），换来的是"列目录就能重建时间轴"；
+  代价是同一目录里对象数会随录像线性增长。`LocalFileObjectStore.list` 每次扫一层目录，
+  万级对象时是毫秒级——真到十万级要换 MinIO 或改成按 `rec-<sid>-` 前缀分桶。
+- **录像清单在每次分页时读一次盘**：不做缓存。清单可能几百 KB，但一天也没几个读者；
+  而缓存引入的失效逻辑会让"回放少最后几秒"变成一个没人能归因的 bug。
+- **`recording.fps` 不落库**：建会话时传的 fps 只活在 recorder 里，进程重启后回到默认 2。
+  影响只是"重启前后采样密度不同"，时间轴仍然对得上（offsetMs 由绝对时间算）。
+  要持久化得加列，而那条"恰好 31 列"的断言就得跟着改——等真有人需要再动。
+- **录像与 `browser_session` 是同一行**：契约要求「recording 记录自带 projectId 冗余列」，
+  而本实现里两者本来就在同一行、同一个 `project_id`，不可能分叉。代价是**会话行不能删**；
+  一期没有任何代码删会话行（契约里会话终止后长期保留，报告要按它统计）。
+- **重启续录只在持久库下有意义**：默认 profile 是 H2 内存库，重启之后连会话行都没了
+  （`RecordingService.recover` 自然扫不到东西）。验收/长任务用的是 postgres profile。
+- **一个已知但未修的坑（不属于录像）**：`SessionService.create` 是 `@Transactional`，
+  worker 起不来那条路径先 `repo.save(FAILED)` 再 `throw ApiException`，而 `ApiException`
+  是 `RuntimeException` → 整个事务回滚 → **那条 FAILED 记录实际没落库**，注释里写的
+  "失败时能查到记录"目前是假的。修法是 `@Transactional(noRollbackFor = ApiException.class)`，
+  但那会改变 create 的事务语义，先记在这里等组长拍板。
 - **Docker 镜像已实测可构建**（2026-12-09）：`deploy-server`（540MB）与 `deploy-browser-worker`（2.05GB）都能在本机构建；worker 镜像内 Chromium 实跑通过（headless 渲染正常、依赖无缺失、应用 2.2s 起在 8081）。
   构建 worker 前**建议**在 `deploy/.env` 写 `M2_REPO=<本机 ~/.m2/repository 绝对路径>`：`driver-bundle` 是 165MB 单文件，容器内直连 Maven Central 会在 13MB 处断流；配了就走宿主缓存，实测 maven 阶段 0 下载。不配也能构建，只是要联网硬拉。
   另：`eclipse-temurin:17-jre` 是浮动 tag，2026-12-09 已指向 Ubuntu 25.10，`libasound2` 改名 `libasound2t64`；Dockerfile 里改成了「固定名先装、改过名的逐个试」，发行版换代不用再动它。

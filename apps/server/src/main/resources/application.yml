@@ -79,6 +79,24 @@ app:
     ws-pump-tick-ms: ${M2_WS_PUMP_TICK_MS:100}
     # 心跳节拍。契约要求 10 秒一条 ping，节拍给 2 秒是为了让"连续 3 次没 pong"的判定误差在 ±2s 内。
     ws-heartbeat-tick-ms: ${M2_WS_HEARTBEAT_TICK_MS:2000}
+    # ---- 录像（C4 回放），真源 openapi/v0.1.json 的 Recording / getRecording ----
+    recording:
+      # 录像产物（清单 + 全部帧）的保留天数。契约承诺 30 天，且要求 retentionUntil
+      # 不早于同一 run 的 evidenceRetentionUntil——所以这个值只能比证据留存长，不能短。
+      # 改它要同步改契约文案；ObjectStoreJanitor 会按它做第二档清理（默认 24h 那档会把它删掉）。
+      retention-days: ${M2_RECORDING_RETENTION_DAYS:30}
+      # 清单与帧的预签名地址有效期（秒）。契约点名的 m2.recording.presign-ttl 就是它。
+      # 1 小时而不是截图的 5 分钟：M4 要拿清单去渲染整条时间轴，边渲边取帧，
+      # 5 分钟会在一条长录像的中途过期，表现为"回放到一半全裂图"。
+      presign-ttl-seconds: ${M2_RECORDING_PRESIGN_TTL_SECONDS:3600}
+      # 创建会话时没传 recording.fps 就用它。契约默认值也是 2（关键帧采样率，不是推流帧率）。
+      fps: ${M2_RECORDING_FPS:2}
+      # 关键帧的 JPEG 质量。和实时帧同档 60：它是"看得清这一步做了什么"的画质，
+      # 不是存证那种要看清每个字的画质。每帧约 40~60KB，2fps 一小时约 350MB——一期够用。
+      frame-quality: ${M2_RECORDING_FRAME_QUALITY:60}
+      # 采帧泵节拍。100ms 是为了支持契约允许的上限 fps=10；实际帧率按会话各自的 fps 判断，
+      # 这个值只决定"多久检查一次该不该拍"。
+      tick-ms: ${M2_RECORDING_TICK_MS:100}
     # 对象存储。一期没有可用的 MinIO（镜像源全拒），所以先落到本地磁盘。
     # 切回 MinIO 时只换 ObjectStore 的实现类，这个配置段整体换掉即可，契约不用动。
     objectstore:

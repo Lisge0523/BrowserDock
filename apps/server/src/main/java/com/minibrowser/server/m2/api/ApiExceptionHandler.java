@@ -6,6 +6,7 @@ import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
+import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
 import org.springframework.web.servlet.resource.NoResourceFoundException;
 
 import java.util.Map;
@@ -33,6 +34,24 @@ public class ApiExceptionHandler {
         return ResponseEntity.status(ex.getStatus())
                 .contentType(MediaType.parseMediaType("application/problem+json"))
                 .body(ex.toProblemBody());
+    }
+
+    /**
+     * 查询参数类型不对（{@code limit=abc}、{@code page=x}）：400 {@code invalid-argument}，**不是 500**。
+     *
+     * <p>这条是被端到端脚本撞出来的：没有它，一个手写的 {@code ?limit=abc} 会走到下面的
+     * {@code Exception} 兜底，变成"服务内部错误 + 一整段堆栈"。契约里
+     * {@code listRecordingFrames} 的 400 明写着"或参数非整数"——也就是说这本来就该是 400。
+     *
+     * <p>消息里带上参数名和原值，但**不带 Spring 的原始异常文本**：那串东西会写出
+     * 内部方法签名，对调用方毫无用处，却是"这个接口没做参数校验"的自我举报。
+     */
+    @ExceptionHandler(MethodArgumentTypeMismatchException.class)
+    public ResponseEntity<Map<String, Object>> handleTypeMismatch(MethodArgumentTypeMismatchException ex) {
+        log.debug("M2 参数类型不符: {}={}", ex.getName(), ex.getValue());
+        return handleApi(new ApiException(400, "invalid-argument",
+                "查询参数 " + ex.getName() + " 的取值 " + ex.getValue()
+                        + " 不是它该有的类型。请按契约给整数或布尔值"));
     }
 
     /**

@@ -20,6 +20,7 @@ import com.minibrowser.server.m2.api.SnapshotDtos;
 import com.minibrowser.server.m2.domain.BrowserSessionEntity;
 import com.minibrowser.server.m2.domain.BrowserSessionRepository;
 import com.minibrowser.server.m2.service.ObservationRegistry;
+import com.minibrowser.server.m2.service.RecordingService;
 import com.minibrowser.server.m2.service.SessionService;
 import com.minibrowser.server.m2.storage.ObjectStore;
 import com.minibrowser.server.m2.worker.WorkerGateway;
@@ -57,8 +58,14 @@ class SessionActControlTest {
         repo = mock(BrowserSessionRepository.class);
         worker = mock(WorkerGateway.class);
         store = mock(ObjectStore.class);
+        // 这几个用例不关心录像，但 SessionService 的构造器要它。列目录给个空表：
+        // Mockito 对 List 返回值默认给 null，而 RecordingRegistry 会直接遍历它。
+        when(store.list(anyString())).thenReturn(java.util.List.of());
         observations = new ObservationRegistry();
-        service = new SessionService(repo, worker, store, observations,
+        RecordingService recordings = new RecordingService(repo, store,
+                new com.minibrowser.server.m2.recording.RecordingRegistry(store),
+                new ObjectMapper(), 30, 3600, 2);
+        service = new SessionService(repo, worker, store, observations, recordings,
                 new WsConnectionRegistry(new ObjectMapper(), 8), new ObjectMapper(),
                 4, 70, 85, 300);
     }
