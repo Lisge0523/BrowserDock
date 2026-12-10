@@ -55,6 +55,16 @@ public final class SessionDtos {
             Integer idleTimeoutSeconds) {
 
         public static SessionResponse from(BrowserSessionEntity e) {
+            return from(e, Recording.from(e));
+        }
+
+        /**
+         * 带录像字段的版本。为什么需要重载而不是让 DTO 自己去查存储：
+         * {@code Recording} 里有两个东西不在实体上——{@code manifestUrl}（要签名，得知道 TTL）
+         * 和 {@code retentionUntil}（要保留天数，是配置）。DTO 一旦去读配置和存储，
+         * 它就不再是"实体的投影"，而成了第二个服务层。
+         */
+        public static SessionResponse from(BrowserSessionEntity e, Recording recording) {
             return new SessionResponse(
                     e.getId(),
                     e.getProjectId(),
@@ -62,7 +72,7 @@ public final class SessionDtos {
                     e.getStatus(),
                     new Control(e.getControlHolder(), e.getControlVersion(), millis(e.getControlChangedAt())),
                     new Viewport(e.getViewportWidth(), e.getViewportHeight()),
-                    Recording.from(e),
+                    recording,
                     e.getFailCode() == null ? null : new FailReason(e.getFailCode(), e.getFailMessage()),
                     millis(e.getCreatedAt()),
                     millis(e.getReadyAt()),
@@ -108,17 +118,62 @@ public final class SessionDtos {
     public record Viewport(int width, int height) {
     }
 
+    /**
+     * 录像状态。字段与契约 {@code Recording} 一一对应，包括三个**必填但可空**的坑：
+     *
+     * <ul>
+     *   <li>{@code retentionUntil} 是 {@code required} 且 {@code nullable}——必须**出现**、
+     *       值可以是 null。所以它单独标了 {@code ALWAYS}：类上的 NON_NULL 会把它整个抹掉，
+     *       而生成器按 required 解析时会报"字段缺失"。</li>
+     *   <li>{@code startedAt} 与 {@code readyAt} 在一期**取值相同**：录像从"会话可用"那一刻起录，
+     *       时间轴零点就是 readyAt。两个字段都留着，因为契约要的是两个语义，
+     *       而 M4 对齐事件 ts 时用的是 startedAt（它不知道 readyAt 是什么）。</li>
+     *   <li>{@code mode} 恒为 KEYFRAMES；{@code videoKey} 恒为 null（VIDEO 是 Week4 的预留）。</li>
+     * </ul>
+     */
     @JsonInclude(JsonInclude.Include.NON_NULL)
-    public record Recording(String mode, String status, Integer frameCount, Long retentionUntil) {
+    public record Recording(
+            String mode,
+            String status,
+            String manifestKey,
+            Integer frameCount,
+            Long startedAt,
+            Long durationMs,
+            Long readyAt,
+            String videoKey,
+            String manifestUrl,
+            String errorMessage,
+            @JsonInclude(JsonInclude.Include.ALWAYS) Long retentionUntil) {
 
-        static Recording from(BrowserSessionEntity e) {
-            // 没有录像能力时不返回这个对象，而不是返回一个 status=DISABLED 的空壳：
-            // 空壳会让 M4 以为"录像功能存在但没开"，两者排查方向完全不同。
+        /**
+         * 没有录像能力时不返回这个对象，而不是返回一个 {@code status=DISABLED} 的空壳：
+         * 空壳会让 M4 以为"录像功能存在但没开"，两者排查方向完全不同。
+         */
+        public static Recording from(BrowserSessionEntity e) {
+            return of(e, e.getRecordingFrameCount(), null, null, null);
+        }
+
+        /**
+         * @param liveFrameCount RECORDING 期间的实时帧数。契约对它的要求是"实时递增"，
+         *                       而实体上那个数只在 stop 时落一次，所以运行期由调用方传活值
+         */
+        public static Recording of(BrowserSessionEntity e, Integer liveFrameCount, Instant retentionUntil,
+                                    String manifestUrl, String errorMessage) {
             if (!e.isRecordingEnabled()) {
                 return null;
             }
-            return new Recording(e.getRecordingMode(), e.getRecordingStatus(),
-                    e.getRecordingFrameCount(), null);
+            return new Recording(
+                    e.getRecordingMode(),
+                    e.getRecordingStatus(),
+                    e.getRecordingManifestKey(),
+                    liveFrameCount,
+                    millis(e.getReadyAt()),
+                    e.getRecordingDurationMs(),
+                    millis(e.getReadyAt()),
+                    e.getRecordingVideoKey(),
+                    manifestUrl,
+                    errorMessage,
+                    millis(retentionUntil));
         }
     }
 
