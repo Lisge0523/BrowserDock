@@ -653,3 +653,99 @@ export interface RecordingFramesPage {
   nextAfterOffsetMs?: number
   hasMore: boolean
 }
+
+/** 项目归属只从 X-Project-Id 取，body 不接受 projectId（C1）；createdBy 从 JWT sub 取，body 不接受（D7）。 */
+export interface CreateProfileRequest {
+  /** 展示名，例如 淘宝-主账号 */
+  name: string
+  /** 目标站点域名，仅展示/统计 */
+  site?: string
+}
+
+/** 不返回 projectId：项目归属由 X-Project-Id 唯一决定，避免双来源。 */
+export interface ProfileMeta {
+  profileId: string
+  /** 不透明引用，格式固定 prf_<profileId>@v<version>；M2 只透传、不解析；M3 可解析 @v；C5 解析并校验 */
+  profileRef: string
+  name: string
+  site?: string
+  status: 'UNVERIFIED' | 'VALID' | 'EXPIRED' | 'LOGGED_OUT'
+  /** 从 1 开始，每次成功写入 +1 */
+  currentVersion: number
+  keyVersion?: number
+  lastVerifiedAt?: number
+  lastUsedAt?: number
+  createdAt?: number
+  updatedAt?: number
+  /** 版本元数据保留截止；max(被取代/删除后 30d, evidenceRetentionUntil) */
+  retentionUntil?: number
+}
+
+export interface ProfileList {
+  /** ProfileMeta 数组（必须是 array，不是 type:object 伪数组） */
+  items: ProfileMeta[]
+  total?: number
+}
+
+export interface UpdateStorageRefRequest {
+  /** AES-GCM 密文（base64）；明文永不出服务边界 */
+  storageStateCipher: string
+  /** 密钥版本，支持轮换 */
+  keyVersion: number
+  /** CAS：必须等于 currentVersion，否则 409 */
+  expectedVersion: number
+  /** 密文字节（base64 解码后）的 SHA-256 hex；写入校验、兑换回显、worker 解密前校验 */
+  sha256: string
+}
+
+export interface StorageRefResponse {
+  profileId: string
+  profileVersion: number
+  /** 一次性短期凭据；只给 worker，不得进 URL/query/日志/事件/前端 */
+  storageRef: string
+  /** UTC 毫秒，TTL 600s */
+  expiresAt: number
+  /** run 正常仅 VALID；purpose=verify 可为 UNVERIFIED */
+  status: 'VALID' | 'UNVERIFIED'
+}
+
+export interface RedeemStorageRefRequest {
+  /** 只放 body；不得放 URL/query */
+  storageRef: string
+}
+
+export interface RedeemStorageRefResponse {
+  profileId: string
+  profileVersion: number
+  /** 密文原样返回，不解密 */
+  storageStateCipher: string
+  keyVersion: number
+  sha256: string
+  redeemedAt: number
+}
+
+export interface VerifyProfileResult {
+  profileId: string
+  profileVersion: number
+  /** 原始探测结论 */
+  result: 'LOGGED_IN' | 'LOGIN_REQUIRED' | 'UNKNOWN'
+  profileStatus: 'UNVERIFIED' | 'VALID' | 'EXPIRED' | 'LOGGED_OUT'
+  checkedAt: number
+  latencyMs?: number
+}
+
+export interface ProfileObservationRequest {
+  /** 观测的版本；仅等于 currentVersion 时改 status */
+  profileVersion: number
+  result: 'LOGGED_IN' | 'LOGIN_REQUIRED' | 'UNKNOWN'
+  runId: string
+  /** 0=Agent 尚未动作即撞登录墙；>0=运行中登出 */
+  stepIndex: number
+  observedAt: number
+}
+
+export interface ProfileObservationAck {
+  /** true=全部字段已落库且需要时 status 已改；false=接受但未改状态（旧版本/UNKNOWN/幂等重放） */
+  stored: boolean
+  profileStatus: 'UNVERIFIED' | 'VALID' | 'EXPIRED' | 'LOGGED_OUT'
+}

@@ -94,8 +94,8 @@
 - ✅ C3 事件模型（`RunStatus`/`RunEventType`/`RunFailReason`/`StepErrorCode`/`ActionType`/`TaskEvent`/`RunTaskResponse`）已合入真源，2026-12-08
 - ✅ C3 读取侧 11 个 path（`getRun`/`listRunEvents`/`stopRun`/`takeoverRun`/`returnRun`/`confirmRun`/`listCases`/`listTasks`/`getTask`/`listRunArtifacts`/`getRunArtifactContent`）已合入真源，2026-12-08
 - ✅ C4 录像读取侧 2 个 path（`getRecording` / `listRecordingFrames`）已合入真源，2026-12-08：**录像与 session 解耦**——会话 GC 后 30 天内仍可查，故这两个接口只返 `recording-not-found`，永不返 `session-not-found`
-- ✅ C5 Profile 对接面：**`/profiles/*` 与 `/storage-refs/*` 归 C5 契约（overlay），M2 真源不再定义**。2026-12-09 修正：PR #6 曾把 `POST /profiles/load` 放进真源，与 C5 overlay 重复，现已移除——同一 operation 两份定义会变成静默覆盖源，谁后合谁生效。M2 真源只保留两个双方共用的 schema：`LoadProfileRequest`（M2 作为调用方的请求体）与 `ProfileConflictError`（M2 的 409 响应体，**唯一所有者是 C2 真源**）
-- 📊 规模：**以 `npm run check:contracts` 的输出为准**（当前 `6 条契约，29 个操作，64 个 schema，24 个错误码`，锚点 `main@cddb721`）。**不要在文档里手抄这几个数**——2026-12-09 一天内 base 变了两轮，手抄的 `28/30/64/22`、`schema = base + 12` 全部作废。
+- ✅ C5 Profile 对接面：**`/profiles/*` 与 `/storage-refs/*` 已收进 base 真源（2026-12-10），C5 不再单独发 overlay**。演进过程记一笔，免得后面有人照着旧结论改回去：① PR #6 曾把 `POST /profiles/load` 放进真源，但那会儿 C5 的 overlay 也定义同一个 operation，**两份定义 = 静默覆盖源**，谁后合谁生效，所以当天移除了；② 之后 C5 走 overlay 交付，base 只留 `LoadProfileRequest` 与 `ProfileConflictError` 两个共用 schema；③ 到 2026-12-09 C5 冻结，overlay 路线暴露两个坑——`ErrorCode` 与 `LoadProfileRequest` 都是「同名 schema 整份替换」，C5 那份是固化字符串，会吞掉 base 新加的码，而 `check.mjs` 不比对同名 schema 字段差异、全程 CI 绿；④ 所以 2026-12-10 按 `x-merge-semantics` 把 7 条 path / 9 个 operation / 10 个 schema **增量并入 base**，C5 侧改为「只交还没进 base 的部分」。**这跟 C3（M3 实现）、C4（M4 实现）的 path 一样：真源统一在 base，实现方各管各的服务**——「不在 base」从来不是所有权表达方式，「只有一份定义」才是
+- 📊 规模：**以 `npm run check:contracts` 的输出为准**（当前 `6 条契约，39 个操作，74 个 schema，31 个错误码`，锚点 `main@2026-12-10 11:40`）。**不要在文档里手抄这几个数**——2026-12-09 一天内 base 变了两轮，手抄的 `28/30/64/22`、`schema = base + 12` 全部作废。
 - 📋 变更记录：`CHANGELOG.md`——每次改契约加一行「改了什么 / 影响谁 / 对方动什么手」。别人 pull 之前看这个就知道自己那份 patch 还成不成立。
 - ✅ 与 M3 的对接结论已落库：`observationId` / `ref`（下标语义）/ `staleRef` / `wait` / `InputEvent`（WS 上行）/ `ErrorCode`
 - ⚠️ Java DTO 生成：骨架阶段未接入，Week 1 由 M2/M3 认领人补 `openapi-generator-maven-plugin`

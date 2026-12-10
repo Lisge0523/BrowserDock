@@ -1704,6 +1704,689 @@
           }
         }
       }
+    },
+    "/profiles": {
+      "get": {
+        "tags": ["C5 Profile"],
+        "operationId": "listProfiles",
+        "summary": "C5 Profile 列表（currentVersion + status）；只按 X-Project-Id 过滤",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          { "$ref": "#/components/parameters/ProjectId" }
+        ],
+        "responses": {
+          "200": {
+            "description": "当前项目下的 Profile 列表",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/ProfileList" }
+              }
+            }
+          },
+          "401": {
+            "description": "用户 JWT 缺失、过期或无效",
+            "content": {
+              "application/problem+json": {
+                "schema": { "$ref": "#/components/schemas/ErrorBody" }
+              }
+            }
+          },
+          "403": {
+            "description": "X-Project-Id 缺失或与 token 不匹配",
+            "content": {
+              "application/problem+json": {
+                "schema": { "$ref": "#/components/schemas/ErrorBody" }
+              }
+            }
+          },
+          "500": {
+            "description": "未预期错误，记录 traceId",
+            "content": {
+              "application/problem+json": {
+                "schema": { "$ref": "#/components/schemas/ErrorBody" }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": ["C5 Profile"],
+        "operationId": "createProfile",
+        "summary": "C5 创建 Profile（生成 v1，status=UNVERIFIED）",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          { "$ref": "#/components/parameters/ProjectId" }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": { "$ref": "#/components/schemas/CreateProfileRequest" }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Created",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/ProfileMeta" }
+              }
+            }
+          },
+          "400": {
+            "description": "name 缺失/非法",
+            "content": {
+              "application/problem+json": {
+                "schema": { "$ref": "#/components/schemas/ErrorBody" }
+              }
+            }
+          },
+          "401": {
+            "description": "用户 JWT 缺失、过期或无效",
+            "content": {
+              "application/problem+json": {
+                "schema": { "$ref": "#/components/schemas/ErrorBody" }
+              }
+            }
+          },
+          "403": {
+            "description": "X-Project-Id 缺失或与 token 不匹配",
+            "content": {
+              "application/problem+json": {
+                "schema": { "$ref": "#/components/schemas/ErrorBody" }
+              }
+            }
+          },
+          "500": {
+            "description": "未预期错误，记录 traceId",
+            "content": {
+              "application/problem+json": {
+                "schema": { "$ref": "#/components/schemas/ErrorBody" }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/profiles/{profileId}": {
+      "get": {
+        "tags": ["C5 Profile"],
+        "operationId": "getProfile",
+        "summary": "C5 单条元信息 / probe：currentVersion + status + 当前版本 profileRef",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "profileId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "maxLength": 64,
+              "pattern": "^prof_[A-Za-z0-9_]+$",
+              "description": "prof_ + ULID，不透明；profileRef 内部前再拼 prf_"
+            }
+          },
+          { "$ref": "#/components/parameters/ProjectId" }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/ProfileMeta" }
+              }
+            }
+          },
+          "401": {
+            "description": "用户 JWT 缺失、过期或无效",
+            "content": {
+              "application/problem+json": {
+                "schema": { "$ref": "#/components/schemas/ErrorBody" }
+              }
+            }
+          },
+          "403": {
+            "description": "project 不匹配",
+            "content": {
+              "application/problem+json": {
+                "schema": { "$ref": "#/components/schemas/ErrorBody" }
+              }
+            }
+          },
+          "404": {
+            "description": "Profile 不存在",
+            "content": {
+              "application/problem+json": {
+                "schema": { "$ref": "#/components/schemas/ErrorBody" }
+              }
+            }
+          },
+          "410": {
+            "description": "Profile 已删除",
+            "content": {
+              "application/problem+json": {
+                "schema": { "$ref": "#/components/schemas/ErrorBody" }
+              }
+            }
+          },
+          "500": {
+            "description": "未预期错误，记录 traceId",
+            "content": {
+              "application/problem+json": {
+                "schema": { "$ref": "#/components/schemas/ErrorBody" }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": ["C5 Profile"],
+        "operationId": "deleteProfile",
+        "summary": "C5 墓碑删除（profileId 不复用；in-flight 不受影响）",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "profileId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "maxLength": 64,
+              "pattern": "^prof_[A-Za-z0-9_]+$",
+              "description": "prof_ + ULID，不透明；profileRef 内部前再拼 prf_"
+            }
+          },
+          { "$ref": "#/components/parameters/ProjectId" }
+        ],
+        "responses": {
+          "204": { "description": "Deleted（幂等：成功删除与重复删除均返回 204）" },
+          "401": {
+            "description": "用户 JWT 缺失、过期或无效",
+            "content": {
+              "application/problem+json": {
+                "schema": { "$ref": "#/components/schemas/ErrorBody" }
+              }
+            }
+          },
+          "403": {
+            "description": "project 不匹配",
+            "content": {
+              "application/problem+json": {
+                "schema": { "$ref": "#/components/schemas/ErrorBody" }
+              }
+            }
+          },
+          "404": {
+            "description": "Profile 从未存在",
+            "content": {
+              "application/problem+json": {
+                "schema": { "$ref": "#/components/schemas/ErrorBody" }
+              }
+            }
+          },
+          "500": {
+            "description": "未预期错误，记录 traceId",
+            "content": {
+              "application/problem+json": {
+                "schema": { "$ref": "#/components/schemas/ErrorBody" }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/profiles/load": {
+      "post": {
+        "tags": ["C5 Profile"],
+        "operationId": "loadProfile",
+        "summary": "C5 按不透明 profileRef 校验版本与登录态，签发一次性 storageRef（POST，no-store）",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          { "$ref": "#/components/parameters/ProjectId" }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": { "$ref": "#/components/schemas/LoadProfileRequest" }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "签发 storageRef",
+            "headers": {
+              "Cache-Control": {
+                "description": "必须为 no-store，禁止缓存/重放",
+                "schema": {
+                  "type": "string",
+                  "enum": ["no-store"]
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/StorageRefResponse" }
+              }
+            }
+          },
+          "400": {
+            "description": "profileRef 或 sessionId 缺失/非法 / profile-ref-invalid",
+            "content": {
+              "application/problem+json": {
+                "schema": { "$ref": "#/components/schemas/ErrorBody" }
+              }
+            }
+          },
+          "401": {
+            "description": "用户 JWT 缺失、过期或无效",
+            "content": {
+              "application/problem+json": {
+                "schema": { "$ref": "#/components/schemas/ErrorBody" }
+              }
+            }
+          },
+          "403": {
+            "description": "project 不匹配",
+            "content": {
+              "application/problem+json": {
+                "schema": { "$ref": "#/components/schemas/ErrorBody" }
+              }
+            }
+          },
+          "404": {
+            "description": "Profile 不存在",
+            "content": {
+              "application/problem+json": {
+                "schema": { "$ref": "#/components/schemas/ErrorBody" }
+              }
+            }
+          },
+          "409": {
+            "description": "profile-version-conflict / profile-not-verified / profile-login-required",
+            "content": {
+              "application/problem+json": {
+                "schema": { "$ref": "#/components/schemas/ProfileConflictError" }
+              }
+            }
+          },
+          "410": {
+            "description": "Profile 已删除",
+            "content": {
+              "application/problem+json": {
+                "schema": { "$ref": "#/components/schemas/ErrorBody" }
+              }
+            }
+          },
+          "500": {
+            "description": "未预期错误，记录 traceId",
+            "content": {
+              "application/problem+json": {
+                "schema": { "$ref": "#/components/schemas/ErrorBody" }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/profiles/{profileId}/storage-ref": {
+      "put": {
+        "tags": ["C5 Profile"],
+        "operationId": "updateProfileStorage",
+        "summary": "C5 写入新版本密文（CAS：expectedVersion 必须等于 currentVersion）",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "profileId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "maxLength": 64,
+              "pattern": "^prof_[A-Za-z0-9_]+$",
+              "description": "prof_ + ULID，不透明；profileRef 内部前再拼 prf_"
+            }
+          },
+          { "$ref": "#/components/parameters/ProjectId" }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": { "$ref": "#/components/schemas/UpdateStorageRefRequest" }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "新版本 ProfileMeta",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/ProfileMeta" }
+              }
+            }
+          },
+          "400": {
+            "description": "密文/expectedVersion 非法",
+            "content": {
+              "application/problem+json": {
+                "schema": { "$ref": "#/components/schemas/ErrorBody" }
+              }
+            }
+          },
+          "401": {
+            "description": "用户 JWT 缺失、过期或无效",
+            "content": {
+              "application/problem+json": {
+                "schema": { "$ref": "#/components/schemas/ErrorBody" }
+              }
+            }
+          },
+          "403": {
+            "description": "project 不匹配",
+            "content": {
+              "application/problem+json": {
+                "schema": { "$ref": "#/components/schemas/ErrorBody" }
+              }
+            }
+          },
+          "404": {
+            "description": "Profile 不存在",
+            "content": {
+              "application/problem+json": {
+                "schema": { "$ref": "#/components/schemas/ErrorBody" }
+              }
+            }
+          },
+          "409": {
+            "description": "profile-version-conflict",
+            "content": {
+              "application/problem+json": {
+                "schema": { "$ref": "#/components/schemas/ProfileConflictError" }
+              }
+            }
+          },
+          "410": {
+            "description": "Profile 已删除",
+            "content": {
+              "application/problem+json": {
+                "schema": { "$ref": "#/components/schemas/ErrorBody" }
+              }
+            }
+          },
+          "422": {
+            "description": "profile-storage-invalid（sha256 不匹配 / keyVersion 未登记）",
+            "content": {
+              "application/problem+json": {
+                "schema": { "$ref": "#/components/schemas/ErrorBody" }
+              }
+            }
+          },
+          "500": {
+            "description": "未预期错误，记录 traceId",
+            "content": {
+              "application/problem+json": {
+                "schema": { "$ref": "#/components/schemas/ErrorBody" }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/profiles/{profileId}/verify": {
+      "post": {
+        "tags": ["C5 Profile"],
+        "operationId": "verifyProfile",
+        "summary": "C5 主动探测登录态，并回写 status",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "profileId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "maxLength": 64,
+              "pattern": "^prof_[A-Za-z0-9_]+$",
+              "description": "prof_ + ULID，不透明；profileRef 内部前再拼 prf_"
+            }
+          },
+          { "$ref": "#/components/parameters/ProjectId" }
+        ],
+        "responses": {
+          "200": {
+            "description": "探测结果",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/VerifyProfileResult" }
+              }
+            }
+          },
+          "401": {
+            "description": "用户 JWT 缺失、过期或无效",
+            "content": {
+              "application/problem+json": {
+                "schema": { "$ref": "#/components/schemas/ErrorBody" }
+              }
+            }
+          },
+          "403": {
+            "description": "project 不匹配",
+            "content": {
+              "application/problem+json": {
+                "schema": { "$ref": "#/components/schemas/ErrorBody" }
+              }
+            }
+          },
+          "404": {
+            "description": "Profile 不存在",
+            "content": {
+              "application/problem+json": {
+                "schema": { "$ref": "#/components/schemas/ErrorBody" }
+              }
+            }
+          },
+          "410": {
+            "description": "Profile 已删除",
+            "content": {
+              "application/problem+json": {
+                "schema": { "$ref": "#/components/schemas/ErrorBody" }
+              }
+            }
+          },
+          "500": {
+            "description": "未预期错误，记录 traceId",
+            "content": {
+              "application/problem+json": {
+                "schema": { "$ref": "#/components/schemas/ErrorBody" }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/profiles/{profileId}/observations": {
+      "post": {
+        "tags": ["C5 Profile"],
+        "operationId": "reportProfileObservation",
+        "summary": "C5 运行结果回写（M3 调用，接口自带幂等键 runId/profileVersion/stepIndex）",
+        "security": [
+          {
+            "serviceAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "profileId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "maxLength": 64,
+              "pattern": "^prof_[A-Za-z0-9_]+$",
+              "description": "prof_ + ULID，不透明；profileRef 内部前再拼 prf_"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": { "$ref": "#/components/schemas/ProfileObservationRequest" }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "已处理；stored 表示是否全部落库/改状态",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/ProfileObservationAck" }
+              }
+            }
+          },
+          "202": { "description": "Accepted（仅表示已接收；body 可选 ProfileObservationAck）" },
+          "400": {
+            "description": "profileVersion/result/stepIndex 非法；未登记字段一律 400",
+            "content": {
+              "application/problem+json": {
+                "schema": { "$ref": "#/components/schemas/ErrorBody" }
+              }
+            }
+          },
+          "401": {
+            "description": "service token 缺失、过期或无效",
+            "content": {
+              "application/problem+json": {
+                "schema": { "$ref": "#/components/schemas/ErrorBody" }
+              }
+            }
+          },
+          "403": {
+            "description": "project 不匹配",
+            "content": {
+              "application/problem+json": {
+                "schema": { "$ref": "#/components/schemas/ErrorBody" }
+              }
+            }
+          },
+          "404": {
+            "description": "Profile 不存在",
+            "content": {
+              "application/problem+json": {
+                "schema": { "$ref": "#/components/schemas/ErrorBody" }
+              }
+            }
+          },
+          "410": {
+            "description": "Profile 已删除",
+            "content": {
+              "application/problem+json": {
+                "schema": { "$ref": "#/components/schemas/ErrorBody" }
+              }
+            }
+          },
+          "500": {
+            "description": "未预期错误，记录 traceId",
+            "content": {
+              "application/problem+json": {
+                "schema": { "$ref": "#/components/schemas/ErrorBody" }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/storage-refs/redeem": {
+      "post": {
+        "tags": ["C5 Profile"],
+        "operationId": "redeemStorageRef",
+        "summary": "C5 worker 兑换密文（一次性、原子消费；ref 在 body，只回密文）",
+        "security": [
+          {
+            "serviceAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": { "$ref": "#/components/schemas/RedeemStorageRefRequest" }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/RedeemStorageRefResponse" }
+              }
+            }
+          },
+          "400": {
+            "description": "storageRef 缺失/格式非法",
+            "content": {
+              "application/problem+json": {
+                "schema": { "$ref": "#/components/schemas/ErrorBody" }
+              }
+            }
+          },
+          "401": {
+            "description": "service token 缺失、过期或无效",
+            "content": {
+              "application/problem+json": {
+                "schema": { "$ref": "#/components/schemas/ErrorBody" }
+              }
+            }
+          },
+          "410": {
+            "description": "storage-ref-expired / storage-ref-consumed / storage-ref-invalid",
+            "content": {
+              "application/problem+json": {
+                "schema": { "$ref": "#/components/schemas/ErrorBody" }
+              }
+            }
+          },
+          "500": {
+            "description": "未预期错误，记录 traceId",
+            "content": {
+              "application/problem+json": {
+                "schema": { "$ref": "#/components/schemas/ErrorBody" }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
@@ -2986,6 +3669,142 @@
           "items": { "type": "array", "items": { "$ref": "#/components/schemas/RecordingFrame" } },
           "nextAfterOffsetMs": { "type": "integer", "format": "int64", "description": "下一页游标，等于本页最后一条的 offsetMs 原值（不 +1）；hasMore=false 时省略" },
           "hasMore": { "type": "boolean" }
+        }
+      },
+      "CreateProfileRequest": {
+        "type": "object",
+        "required": ["name"],
+        "properties": {
+          "name": { "type": "string", "description": "展示名，例如 淘宝-主账号" },
+          "site": { "type": "string", "description": "目标站点域名，仅展示/统计" }
+        },
+        "description": "项目归属只从 X-Project-Id 取，body 不接受 projectId（C1）；createdBy 从 JWT sub 取，body 不接受（D7）。"
+      },
+      "ProfileMeta": {
+        "type": "object",
+        "required": ["profileId", "profileRef", "name", "status", "currentVersion"],
+        "properties": {
+          "profileId": { "type": "string", "maxLength": 64, "pattern": "^prof_[A-Za-z0-9_]+$" },
+          "profileRef": {
+            "type": "string",
+            "maxLength": 96,
+            "pattern": "^prf_[A-Za-z0-9_]+@v[1-9][0-9]*$",
+            "description": "不透明引用，格式固定 prf_<profileId>@v<version>；M2 只透传、不解析；M3 可解析 @v；C5 解析并校验"
+          },
+          "name": { "type": "string" },
+          "site": { "type": "string" },
+          "status": {
+            "type": "string",
+            "enum": ["UNVERIFIED", "VALID", "EXPIRED", "LOGGED_OUT"]
+          },
+          "currentVersion": { "type": "integer", "format": "int64", "minimum": 1, "description": "从 1 开始，每次成功写入 +1" },
+          "keyVersion": { "type": "integer" },
+          "lastVerifiedAt": { "type": "integer", "format": "int64" },
+          "lastUsedAt": { "type": "integer", "format": "int64" },
+          "createdAt": { "type": "integer", "format": "int64" },
+          "updatedAt": { "type": "integer", "format": "int64" },
+          "retentionUntil": { "type": "integer", "format": "int64", "description": "版本元数据保留截止；max(被取代/删除后 30d, evidenceRetentionUntil)" }
+        },
+        "description": "不返回 projectId：项目归属由 X-Project-Id 唯一决定，避免双来源。"
+      },
+      "ProfileList": {
+        "type": "object",
+        "required": ["items"],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": { "$ref": "#/components/schemas/ProfileMeta" },
+            "description": "ProfileMeta 数组（必须是 array，不是 type:object 伪数组）"
+          },
+          "total": { "type": "integer" }
+        }
+      },
+      "UpdateStorageRefRequest": {
+        "type": "object",
+        "required": ["storageStateCipher", "keyVersion", "expectedVersion", "sha256"],
+        "properties": {
+          "storageStateCipher": { "type": "string", "description": "AES-GCM 密文（base64）；明文永不出服务边界" },
+          "keyVersion": { "type": "integer", "description": "密钥版本，支持轮换" },
+          "expectedVersion": { "type": "integer", "format": "int64", "minimum": 1, "description": "CAS：必须等于 currentVersion，否则 409" },
+          "sha256": { "type": "string", "pattern": "^[a-f0-9]{64}$", "description": "密文字节（base64 解码后）的 SHA-256 hex；写入校验、兑换回显、worker 解密前校验" }
+        }
+      },
+      "StorageRefResponse": {
+        "type": "object",
+        "required": ["profileId", "profileVersion", "storageRef", "expiresAt", "status"],
+        "properties": {
+          "profileId": { "type": "string", "maxLength": 64, "pattern": "^prof_[A-Za-z0-9_]+$" },
+          "profileVersion": { "type": "integer", "format": "int64" },
+          "storageRef": { "type": "string", "maxLength": 64, "description": "一次性短期凭据；只给 worker，不得进 URL/query/日志/事件/前端" },
+          "expiresAt": { "type": "integer", "format": "int64", "description": "UTC 毫秒，TTL 600s" },
+          "status": {
+            "type": "string",
+            "enum": ["VALID", "UNVERIFIED"],
+            "description": "run 正常仅 VALID；purpose=verify 可为 UNVERIFIED"
+          }
+        }
+      },
+      "RedeemStorageRefRequest": {
+        "type": "object",
+        "required": ["storageRef"],
+        "properties": {
+          "storageRef": { "type": "string", "maxLength": 64, "description": "只放 body；不得放 URL/query" }
+        }
+      },
+      "RedeemStorageRefResponse": {
+        "type": "object",
+        "required": ["profileId", "profileVersion", "storageStateCipher", "keyVersion", "sha256", "redeemedAt"],
+        "properties": {
+          "profileId": { "type": "string", "maxLength": 64, "pattern": "^prof_[A-Za-z0-9_]+$" },
+          "profileVersion": { "type": "integer", "format": "int64" },
+          "storageStateCipher": { "type": "string", "description": "密文原样返回，不解密" },
+          "keyVersion": { "type": "integer" },
+          "sha256": { "type": "string", "pattern": "^[a-f0-9]{64}$" },
+          "redeemedAt": { "type": "integer", "format": "int64" }
+        }
+      },
+      "VerifyProfileResult": {
+        "type": "object",
+        "required": ["profileId", "profileVersion", "result", "profileStatus", "checkedAt"],
+        "properties": {
+          "profileId": { "type": "string", "maxLength": 64, "pattern": "^prof_[A-Za-z0-9_]+$" },
+          "profileVersion": { "type": "integer", "format": "int64" },
+          "result": {
+            "type": "string",
+            "enum": ["LOGGED_IN", "LOGIN_REQUIRED", "UNKNOWN"],
+            "description": "原始探测结论"
+          },
+          "profileStatus": {
+            "type": "string",
+            "enum": ["UNVERIFIED", "VALID", "EXPIRED", "LOGGED_OUT"]
+          },
+          "checkedAt": { "type": "integer", "format": "int64" },
+          "latencyMs": { "type": "integer" }
+        }
+      },
+      "ProfileObservationRequest": {
+        "type": "object",
+        "required": ["profileVersion", "result", "runId", "stepIndex", "observedAt"],
+        "properties": {
+          "profileVersion": { "type": "integer", "format": "int64", "minimum": 1, "description": "观测的版本；仅等于 currentVersion 时改 status" },
+          "result": {
+            "type": "string",
+            "enum": ["LOGGED_IN", "LOGIN_REQUIRED", "UNKNOWN"]
+          },
+          "runId": { "type": "string" },
+          "stepIndex": { "type": "integer", "minimum": 0, "description": "0=Agent 尚未动作即撞登录墙；>0=运行中登出" },
+          "observedAt": { "type": "integer", "format": "int64" }
+        }
+      },
+      "ProfileObservationAck": {
+        "type": "object",
+        "required": ["stored", "profileStatus"],
+        "properties": {
+          "stored": { "type": "boolean", "description": "true=全部字段已落库且需要时 status 已改；false=接受但未改状态（旧版本/UNKNOWN/幂等重放）" },
+          "profileStatus": {
+            "type": "string",
+            "enum": ["UNVERIFIED", "VALID", "EXPIRED", "LOGGED_OUT"]
+          }
         }
       }
     },

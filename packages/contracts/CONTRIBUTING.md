@@ -64,9 +64,9 @@ npm run check:contracts
 
 同一个 `path + method` 不允许在两个地方各写一份。两份定义会变成静默覆盖源——谁后合谁生效，而且没有任何报错。
 
-**已有教训**：2026-12-09 PR #6 曾把 `POST /profiles/load` 放进 M2 真源，而它本来归 C5 overlay。结果是同一接口两条定义，M2 那份一旦过时就会静默把 C5 的实现覆盖掉。PR #7 已删除。
+**已有教训（一条线走了三趟，别走第四趟）**：2026-12-09 PR #6 把 `POST /profiles/load` 放进 M2 真源，当时 C5 的 overlay 也定义同一个 operation → 两条定义静默覆盖，PR #7 删掉了 base 那份。之后 C5 改走 overlay 交付，base 只留共用 schema。到 2026-12-09 冻结时又发现 overlay 路线的两个坑：`ErrorCode` 与 `LoadProfileRequest` 都是**同名 schema 整份替换**，C5 那份是固化字符串，会把 base 新加的码吞掉，而 `check.mjs` 不比对同名 schema 的字段差异、CI 全程绿。所以 2026-12-10 把 C5 的 7 条 path / 9 个 operation / 10 个 schema **增量并回 base**，C5 侧只交还没进 base 的部分。
 
-判断口径：**这个接口的实体归谁，定义就归谁。** 我只是调用方 → 我只留我作为调用方需要的 request/response schema，不留 path。
+判断口径（2026-12-10 修正）：**唯一真源永远是 `base` 的 `openapi/v0.1.json`，「实体归谁」只决定谁实现服务、谁有权改字段，不决定要不要放 base。** C3（M3 实现）、C4（M4 实现）、C5（M6 实现）的 path 全都在 base 里，M2 一个都不实现——这没问题，契约是类型真源，不是实现清单。**真正要防的从来不是「不在 base」，而是「两份定义」**：谁想再起一份 overlay 去定义已有接口，先读这一段。
 
 ---
 
