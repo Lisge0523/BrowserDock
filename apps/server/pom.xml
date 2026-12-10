@@ -69,6 +69,67 @@
           </execution>
         </executions>
       </plugin>
+
+      <!--
+        从契约真源生成 Java model，只生成、不替换手写 DTO。
+
+        为什么现在才接：Week1 前契约还在动（12-09 一天变了两轮），生成的类一天一个样，
+        谁写了调用代码谁就得天天跟着改。现在 C1-C6 六条契约冻结、`check:contracts` 有断言
+        兜着，生成物才有稳定的意义。
+
+        为什么只生成 model、不生成 api 接口：
+          - 生成 api 会要求我们把 Controller 改成 implements 接口，等于把现有的
+            "Controller 直接吐 DTO" 改成"Controller 实现接口再转换"，改动面覆盖所有测试；
+          - 一期的目的只有一个：**让契约里写的类型约束在编译期真的生效**。
+            模型类能编译、字段类型对得上，就已经拿到了 90% 的价值。
+
+        几个不能动的配置（改之前先看 README「契约生成」那节）：
+          - `openApiNullable=false`：默认 true 时，所有 nullable 字段会变成
+            `JsonNullable<String>`，多一个 `org.openapitools:jackson-databind-nullable`
+            运行时依赖，取值要 `x.getErrorCode().orElse(null)`。关掉之后才是普通的
+            可空字段，也正是 `TaskEvent.errorCode` 的验收口径。
+          - `useJakartaEe=true`：Spring Boot 3 用 jakarta，留着 javax 的注解编译不过。
+          - `serializationLibrary=jackson`：复用 Spring 已经带的 Jackson，不额外引入 gson。
+          - `library=native`：不绑定任何 HTTP 客户端，因为我们根本不生成 api 层。
+      -->
+      <plugin>
+        <groupId>org.openapitools</groupId>
+        <artifactId>openapi-generator-maven-plugin</artifactId>
+        <version>7.10.0</version>
+        <executions>
+          <execution>
+            <id>generate-contract-models</id>
+            <phase>generate-sources</phase>
+            <goals><goal>generate</goal></goals>
+            <configuration>
+              <inputSpec>${project.basedir}/../../packages/contracts/openapi/v0.1.json</inputSpec>
+              <generatorName>spring</generatorName>
+              <library>spring-boot</library>
+              <output>${project.build.directory}/generated-sources/openapi</output>
+              <modelPackage>com.minibrowser.server.contract.model</modelPackage>
+              <generateApis>false</generateApis>
+              <generateModels>true</generateModels>
+              <!-- 生成 pom.xml / README.md 之类没有意义，还会让人误以为那是一个独立模块 -->
+              <generateSupportingFiles>false</generateSupportingFiles>
+              <!-- 也不生成每个 model 的 *Test.java 与 docs/*.md：那是给"把生成物当库发布"
+                   的场景准备的，我们只要类本身 -->
+              <generateModelTests>false</generateModelTests>
+              <generateModelDocumentation>false</generateModelDocumentation>
+              <configOptions>
+                <serializationLibrary>jackson</serializationLibrary>
+                <useJakartaEe>true</useJakartaEe>
+                <useSpringBoot3>true</useSpringBoot3>
+                <!-- 不生成 springdoc/springfox 注解：我们不用它们做文档，引入了就是白背一个依赖 -->
+                <documentationProvider>none</documentationProvider>
+                <!-- 不生成 swagger 注解：同上 -->
+                <annotationLibrary>none</annotationLibrary>
+                <openApiNullable>false</openApiNullable>
+                <dateLibrary>java8</dateLibrary>
+              </configOptions>
+            </configuration>
+          </execution>
+        </executions>
+      </plugin>
     </plugins>
   </build>
 </project>

@@ -144,21 +144,79 @@ java -jar apps/server/target/server-0.1.0-SNAPSHOT.jar
 - 留存：`ObjectStoreJanitor` 改成两档——24h 档保留 `snap-` 与 `rec-`/`recf-`，
   30 天档只保留 `snap-`。**不改这一条，录像会在第 24 小时被静默删掉。**
 
-`./mvnw -pl apps/server test` 现有 62 个测试：14 个 control/act/snapshots 规则用例
+`./mvnw -pl apps/server test` 现有 67 个测试：14 个 control/act/snapshots 规则用例
 （版本不符/帧过期/控制权在人手上不得碰页面、业务失败走 200+ok=false、白名单按域名后缀匹配挡掉
 evilexample.com、存证帧永不被 24h 清理、worker 起不来时只记日志不假装落库），11 个 WS 握手/上行帧用例（4401/4403/4404/4429/1000 各一条、
 hello 字段、降帧与纠偏帧），4 个票据用例（一次性/过期/上限淘汰/空票），16 个录像用例
 （key 编 offsetMs、清单同源、0 帧也 READY、游标不 +1、默认不丢第一帧、limit 越界、404/403/留存过期、
-重启后「接着录 + 补写清单」），11 个对象存储用例（签名/穿越/清理/三档留存/列前缀）。
+重启后「接着录 + 补写清单」），11 个对象存储用例（签名/穿越/清理/三档留存/列前缀），
+5 个契约生成物用例（`errorCode` 不是 `JsonNullable`、`ErrorCode` 31 个码保留 kebab 原值、
+`required + nullable` 的 `retentionUntil` 是 `Long` 且无 `@NotNull`、`SessionStatus` 五值、生成包与手写包不冲突）。
 
 > 坑已修复：父 POM 用 `spring-boot-dependencies` 导入而非继承 `spring-boot-starter-parent` 时，
 > 子模块必须显式绑定 `spring-boot-maven-plugin` 的 `repackage` goal，否则打出的 jar 只有 4KB、
 > `java -jar` 起不来。两个子模块 pom 已加 executions。
 
+## 契约 → Java 模型（2026-12-10 接入 openapi-generator）
+
+`apps/server` 的 `generate-sources` 从 `packages/contracts/openapi/v0.1.json` 生成 **75 个 model 类**
+到 `target/generated-sources/openapi`，包名 `com.minibrowser.server.contract.model`。
+**生成物不入库**，构建时现生成。
+
+### 只生成 model，不生成 api、不替换手写 DTO
+
+一期目的只有一个：让契约里的类型约束在编译期真的落地。生成 api 会逼着 Controller 改成
+`implements` 接口再转 DTO，改动面覆盖全部测试；直接换手写 DTO 又是十个文件一起翻。所以现在是
+「生成物与手写 DTO 并存、两条路分开走」，将来可以一次只换一个类。
+
+### 四个不能随手改的配置
+
+| 配置 | 值 | 改了会怎样 |
+|---|---|---|
+| `openApiNullable` | `false` | 默认 `true` 时所有 nullable 字段变 `JsonNullable<T>`，多一个 `jackson-databind-nullable` 运行时依赖，取值要 `x.getX().orElse(null)` |
+| `useJakartaEe` + `useSpringBoot3` | `true` | 退回 `javax.*` 注解，Spring Boot 3 下编译不过 |
+| `annotationLibrary` / `documentationProvider` | `none` | 否则生成 swagger/springdoc 注解，白背两个依赖 |
+| `generateApis` / `generateSupportingFiles` | `false` | 会生成 `ApiClient`/`ApiException`，并且让 66 个 model 都 `import` 它们（第一次用 `java` generator 就是这样编译失败的） |
+
+### 还有一处不在 pom 里，同样不能改：Dockerfile 必须 COPY 契约
+
+`inputSpec` 指向 `${project.basedir}/../../packages/contracts/openapi/v0.1.json`，也就是仓库根下的
+`packages/contracts/openapi/`。`apps/server/Dockerfile` 因此显式多了一行
+`COPY packages/contracts/openapi ./packages/contracts/openapi`。
+
+这行看起来像"没人用的多余 COPY"，其实删了必挂 —— 2026-12-10 首次提 PR 就这么踩过一次：CI 的
+`check` job（跑 `./mvnw -B test`）全绿，只有 `Docker images` 的 server 那个 job 红，原因只是镜像
+里没有契约文件，`generate-sources` 直接报
+`Could not find /app/packages/contracts/openapi/v0.1.json on the classpath`。
+两个构建入口的 context 都是仓库根（`docker-build.yml` 的 `context: .` 与
+`deploy/docker-compose.yml` 一致），仓库根也没有 `.dockerignore`，所以路径能取到。
+
+**只拷 `openapi/` 这个子目录、不拷整个 `packages/`**：后者含 `node_modules` 和前端构建产物。
+
+### 实测与预期的一处差异（要知道）
+
+预期是 `@Nullable String`，**实际是 `ErrorCodeEnum errorCode = null`** —— inline enum 会生成嵌套
+enum，这是 generator 的固有行为、不是配置错。两者都不是 `JsonNullable`，null 都直接表达，所以
+验收点（"不要包装类型"）达成，只是类型更严格。
+
+**将来 M2 真要消费 `TaskEvent` 时，必须开 `enumUnknownDefaultCase`**：否则 M3 往契约里加一个新码、
+M2 没重生成那天，Jackson 读到未知枚举值会直接抛错。现在 M2 不消费它，所以先不开 —— 开了等于把
+"未知值"静默变成 `UNKNOWN`，反而把契约漂移藏起来。
+
+### 怎么验
+
+```bash
+./mvnw -pl apps/server generate-sources   # 应产出 75 个 model，BUILD SUCCESS
+./mvnw -pl apps/server test               # 67 绿，其中 5 条守生成物
+```
+
+首次跑会下载 `openapi-generator-maven-plugin`（约 30MB，本机实测 91 秒）；之后有本地缓存，约 10 秒。
+
 ## 已知边界与风险（骨架阶段）
 
 - **前端包体积 1MB**：Element Plus 全量引入导致，骨架阶段不优化；Week 2 各模块做完页面后按需引入再拆包。
-- **Java DTO 未自动生成**：目前只有 TS 类型生成，Java DTO 需 Week 1 补 openapi-generator；在那之前禁止手写副本。
+- **Java DTO 未自动生成**：~~需 Week 1 补 openapi-generator~~ —— 2026-12-10 已接入，但只生成 model、
+  不替换现有手写 DTO（两边并存，见上文「契约 → Java 模型」）。手写 DTO 仍禁止脱离契约自造字段。
 - **Worker 会话是内存 Map**：进程重启即丢失，恢复靠 server 侧 READY + worker 失联检测。
 - **控制权 CAS 不用 Redis**（2026-12-10）：`control_version` 就在 `browser_session` 表里，
   转让是一条 `UPDATE ... SET version = version + 1 WHERE id = ? AND version = ?`，
