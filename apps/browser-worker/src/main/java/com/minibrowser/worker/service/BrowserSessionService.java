@@ -98,6 +98,113 @@ public class BrowserSessionService {
         }
     }
 
+    /**
+     * 一次完整观察：节点表 + 截图，**在同一个任务里取**。
+     *
+     * <p>为什么不分两次调用（先取节点、再取截图）：两次之间页面可能已经变了，
+     * 交出去的节点坐标和图对不上，M3 会照着图点错地方，而日志上一切正常。
+     * 放同一个 submit 里，至少保证两者是"同一瞬间"的。
+     *
+     * <p>截图失败**不阻塞**观察：契约里 {@code screenshot} 本来就是可空字段
+     * （页面 hidden、渲染超时）。返回空字节，服务端据此把 screenshot 置 null，
+     * 调用方按无图继续——把"没法截图"升级成"观察失败"会让一个次要能力拖垮主链路。
+     *
+     * @param observationId 本次观察的 id。元素表按它留在页面上下文里，act 时凭它反查 ref。
+     *                      为 null 表示不记（只看一眼的用途）。
+     */
+    public Snapshot observe(String sessionId, int quality, int maxNodes, String observationId) {
+        Session s = require(sessionId);
+        try {
+            return s.submit(() -> {
+                PageProbe.Probe probe = PageProbe.probe(s.page, maxNodes, observationId);
+                byte[] jpeg = null;
+                try {
+                    jpeg = s.page.screenshot(new Page.ScreenshotOptions()
+                            .setType(ScreenshotType.JPEG)
+                            .setQuality(quality));
+                } catch (RuntimeException e) {
+                    log.debug("会话 {} 截图失败，按无图继续: {}", sessionId, e.toString());
+                }
+                // 和元素表同一个线程、同一帧：act 的"是不是最新一帧"必须在这里定，
+                // 放到别的线程判断就会出现"probe 刚写完、act 读到旧 id"的窗口。
+                s.lastObservationId = observationId;
+                return new Snapshot(probe, jpeg);
+            }).get(30, TimeUnit.SECONDS);
+        } catch (SessionNotFound e) {
+            throw e;
+        } catch (Exception e) {
+            throw new IllegalStateException("观察失败: " + e.getMessage(), e);
+        }
+    }
+
+    /**
+     * 执行一个原子动作。
+     *
+     * <p><b>为什么 stale 检查放在会话线程里，而不是在入口处查一个 volatile 字段</b>：
+     * observation 和 act 都排在同一条单线程上，谁先谁后由队列决定。放在入口查，
+     * 会出现"入口判定 obsId 是新的、轮到 act 执行时页面已经被下一次观察换掉了"的窗口——
+     * 而那正是 ref 指向另一个元素的最坏情况。
+     */
+    public PageAction.Outcome act(String sessionId, PageAction.Command cmd) {
+        Session s = require(sessionId);
+        try {
+            return s.submit(() -> {
+                if (s.lastObservationId == null || !s.lastObservationId.equals(cmd.observationId())) {
+                    throw new StaleObservation(sessionId);
+                }
+                return PageAction.run(s.page, cmd);
+            }).get(45, TimeUnit.SECONDS);
+        } catch (SessionNotFound e) {
+            throw e;
+        } catch (java.util.concurrent.ExecutionException e) {
+            Throwable cause = e.getCause();
+            if (cause instanceof StaleObservation stale) {
+                throw stale;
+            }
+            throw new IllegalStateException("执行动作失败: " + (cause == null ? e : cause.getMessage()), cause);
+        } catch (Exception e) {
+            throw new IllegalStateException("执行动作失败: " + e.getMessage(), e);
+        }
+    }
+
+    /** 存证截图：只要一张 JPEG，不要节点表。给 C4 的 {@code /snapshots} 用。 */
+    public byte[] snapshot(String sessionId, int quality) {
+        return screenshot(sessionId, quality);
+    }
+
+    /**
+     * 执行一条人工键鼠。
+     *
+     * <p><b>排在会话线程上，且不等页面反应</b>：{@code Page} 不是线程安全的，所以只能排在
+     * 和 act/observe 同一条单线程上；但它不像 {@code act} 那样等页面稳定——人的操作是连续的
+     * （拖选、连击），每一步都等"网络空闲"会让整个交互变成幻灯片。
+     * 所以这里只保证"事件发出去了"，页面变成什么样由随后的画面告诉人。
+     *
+     * <p>超时 5 秒：这条线程上可能正压着一次 act（最长几十秒）。真排到队尾时，
+     * 与其让人攥着鼠标干等，不如明确失败——所以超时值给得比 act 短得多。
+     */
+    public void input(String sessionId, PageInput.Command cmd) {
+        Session s = require(sessionId);
+        try {
+            s.submit(() -> {
+                PageInput.apply(s.page, cmd);
+                return null;
+            }).get(5, TimeUnit.SECONDS);
+        } catch (SessionNotFound e) {
+            throw e;
+        } catch (java.util.concurrent.TimeoutException e) {
+            // 会话线程被别的东西占着（多半是一次还没跑完的 act）。单独一类，因为
+            // server 侧对它的处置不该是"重置输入状态"，而只是"这次没赶上"。
+            throw new IllegalStateException("会话线程被占用，这条输入没能赶在 5s 内执行", e);
+        } catch (Exception e) {
+            throw new IllegalStateException("执行人工输入失败: " + e.getMessage(), e);
+        }
+    }
+
+    /** 观察结果。jpeg 可能为 null（截图失败），节点表始终有值（可能为空）。 */
+    public record Snapshot(PageProbe.Probe probe, byte[] jpeg) {
+    }
+
     public String currentUrl(String sessionId) {
         Session s = require(sessionId);
         try {
@@ -134,6 +241,19 @@ public class BrowserSessionService {
         }
     }
 
+    /**
+     * 请求里的 observationId 不是这一帧。
+     *
+     * <p>worker 这一层也查一遍，不是不信任 server：server 查的是"内存登记表里的最新 id"，
+     * 而元素表在**页面上下文**里，两者可能因为重启、并发观察而错位。真错位时，
+     * 按旧 id 去反查会命中一个完全不同的元素——宁可 409 让调用方重新观察。
+     */
+    public static class StaleObservation extends RuntimeException {
+        public StaleObservation(String sessionId) {
+            super("会话 " + sessionId + " 的 observationId 不是最新一帧");
+        }
+    }
+
     /** 一个会话的全部 Playwright 对象 + 它专属的单线程。 */
     private static final class Session {
         final String sessionId;
@@ -147,6 +267,11 @@ public class BrowserSessionService {
         BrowserContext context;
         Page page;
         volatile boolean open;
+        /**
+         * 最近一次观察的 id。元素表在页面上下文里按这个 id 存着，act 凭它确认"你要的 ref
+         * 属于这一帧"。跨观察即失效（契约写死），所以只需要留最新的一个。
+         */
+        volatile String lastObservationId;
 
         Session(String sessionId, int width, int height, boolean headless) {
             this.sessionId = sessionId;

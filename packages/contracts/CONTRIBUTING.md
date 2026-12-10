@@ -17,7 +17,7 @@ vim packages/contracts/openapi/v0.1.json
 # 2. 重新生成 TS 类型（生成物，勿手改）
 npm run gen:types
 
-# 3. 自检：12 条断言，全绿才算改完
+# 3. 自检：20 条断言，全绿才算改完
 npm run check:contracts
 ```
 
@@ -43,7 +43,7 @@ npm run check:contracts
 | `README.md` | 码表 + 规则说明。**`check.mjs` 会来读它** | ✅ 加错误码时必须改 |
 | `CHANGELOG.md` | 每次改动一行：改了什么 / 影响谁 / 对方动什么手 | ✅ 每个改契约的 PR 都要加一行 |
 
-当前规模：**跑一次 `npm run check:contracts` 就有**——它会打 `6 条契约，29 个操作，64 个 schema，24 个错误码`。
+当前规模：**跑一次 `npm run check:contracts` 就有**——它会打 `[contracts] OK — 6 条契约，N 个操作，M 个 schema，K 个错误码`。**这里故意不写具体数字**：抄一次错两次，2026-12-09 到 12-10 两天里 base 的规模变了四轮（`26 → 31` 个错误码、`30 → 39` 个操作），三处文档各抄各的，最后互相矛盾。
 
 > ⚠️ **不要在文档、汇报、PR 正文里手抄这几个数。** base 一动就过期。2026-12-09 一天内 base 变了两轮（`1b441f7` → `7dd185c`），对外的 `28/30/64/22`、`schema + 12`、`README 补 7 行` 全部作废，靠口头补了两轮。要写数字就写「以 `check:contracts` 输出为准」。
 
@@ -64,30 +64,48 @@ npm run check:contracts
 
 同一个 `path + method` 不允许在两个地方各写一份。两份定义会变成静默覆盖源——谁后合谁生效，而且没有任何报错。
 
-**已有教训**：2026-12-09 PR #6 曾把 `POST /profiles/load` 放进 M2 真源，而它本来归 C5 overlay。结果是同一接口两条定义，M2 那份一旦过时就会静默把 C5 的实现覆盖掉。PR #7 已删除。
+**已有教训（一条线走了三趟，别走第四趟）**：2026-12-09 PR #6 把 `POST /profiles/load` 放进 M2 真源，当时 C5 的 overlay 也定义同一个 operation → 两条定义静默覆盖，PR #7 删掉了 base 那份。之后 C5 改走 overlay 交付，base 只留共用 schema。到 2026-12-09 冻结时又发现 overlay 路线的两个坑：`ErrorCode` 与 `LoadProfileRequest` 都是**同名 schema 整份替换**，C5 那份是固化字符串，会把 base 新加的码吞掉，而 `check.mjs` 不比对同名 schema 的字段差异、CI 全程绿。所以 2026-12-10 把 C5 的 7 条 path / 9 个 operation / 10 个 schema **增量并回 base**，C5 侧只交还没进 base 的部分。
 
-判断口径：**这个接口的实体归谁，定义就归谁。** 我只是调用方 → 我只留我作为调用方需要的 request/response schema，不留 path。
+判断口径（2026-12-10 修正）：**唯一真源永远是 `base` 的 `openapi/v0.1.json`，「实体归谁」只决定谁实现服务、谁有权改字段，不决定要不要放 base。** C3（M3 实现）、C4（M4 实现）、C5（M6 实现）的 path 全都在 base 里，M2 一个都不实现——这没问题，契约是类型真源，不是实现清单。**真正要防的从来不是「不在 base」，而是「两份定义」**：谁想再起一份 overlay 去定义已有接口，先读这一段。
 
 ---
 
-## 3. `check.mjs` 的 12 条断言
+## 3. `check.mjs` 的 20 条断言
 
 脚本只有一种输出：全过打一行 OK，任一失败 `exit 1` + 一条 `[contracts] ...` 报错。CI 的 `Check contracts` 步骤跑的就是它。
 
-| # | 行号 | 查什么 | 报错原文（节选） |
-|---|---|---|---|
-| 1 | L20–24 | `x-contracts` 里 C1~C6 六条都在 | `缺失契约声明: C5` |
-| 2 | L26–31 | 所有 `operationId` 唯一 | `operationId 重复: createSession` |
-| 3 | L36 | `ErrorBody` schema 存在 | `缺少 ErrorBody schema` |
-| 4 | L37 | `ErrorCode` schema 存在 | `缺少 ErrorCode schema（错误码封闭枚举）` |
-| 5 | L40–43 | `ErrorBody.required` 里必须有 `code` | `ErrorBody.required 必须包含 code，否则生成的 TS 是 code?: ErrorCode，调用方只能按 HTTP 状态猜` |
-| 6 | L45–97 | 所有 4xx/5xx 用 `application/problem+json`，且 body 是 `ErrorBody` 或其 `allOf` 扩展体 | `createSession 409 未使用 application/problem+json` / `createSession 409 的 schema 既不是 $ref ErrorBody，也不是 allOf[0]=ErrorBody 的扩展体（禁止 inline）` |
-| 7 | L100–101 | `ErrorCode.enum` 非空 | `ErrorCode.enum 为空` |
-| 8 | L102–104 | 每个码匹配 kebab-case | `ErrorCode 不合命名规则（要求 kebab-case）: badCode` |
-| 9 | L105–106 | 码不重复 | `ErrorCode 重复: internal` |
-| 10 | L110–111 | `README.md` 有 `### 码表` 小节 | `README.md 缺少「### 码表」小节` |
-| 11 | L116–117 | 枚举里的每个码在码表里有行 | `ErrorCode 有码但 README 码表无说明: foo-bar` |
-| 12 | L118–119 | 码表里的每行在枚举里有值 | `README 码表写了但 ErrorCode 枚举里没有: old-code` |
+**表里不写行号**：`check.mjs` 每加一条断言，后面所有行号就全部作废，手抄过两次都是错的。按「查什么」找。
+
+| # | 查什么 | 报错原文（节选） |
+|---|---|---|
+| 1 | `x-contracts` 里 C1~C6 六条都在 | `缺失契约声明: C5` |
+| 2 | 所有 `operationId` 唯一 | `operationId 重复: createSession` |
+| 3 | `ErrorBody` schema 存在 | `缺少 ErrorBody schema` |
+| 4 | `ErrorCode` schema 存在 | `缺少 ErrorCode schema（错误码封闭枚举）` |
+| 5 | `ErrorBody.required` 里必须有 `code` | `ErrorBody.required 必须包含 code，否则生成的 TS 是 code?: ErrorCode，调用方只能按 HTTP 状态猜` |
+| 6 | 所有 4xx/5xx 用 `application/problem+json`，且 body 是 `ErrorBody` 或其 `allOf` 扩展体 | `createSession 409 未使用 application/problem+json` / `… 既不是 $ref ErrorBody，也不是 allOf[0]=ErrorBody 的扩展体（禁止 inline）` |
+| 7 | `ErrorCode.enum` 非空 | `ErrorCode.enum 为空` |
+| 8 | 每个码匹配 kebab-case | `ErrorCode 不合命名规则（要求 kebab-case）: badCode` |
+| 9 | 码不重复 | `ErrorCode 重复: internal` |
+| 10 | `README.md` 有 `### 码表` 小节 | `README.md 缺少「### 码表」小节` |
+| 11 | 枚举里的每个码在码表里有行 | `ErrorCode 有码但 README 码表无说明: foo-bar` |
+| 12 | 码表里的每行在枚举里有值 | `README 码表写了但 ErrorCode 枚举里没有: old-code` |
+| 13 | `TaskEvent.errorCode` 字段存在 | `TaskEvent 缺少 errorCode 字段` |
+| 14 | 它是 `enum` 而不是裸 `type:string` | `TaskEvent.errorCode 必须是 enum（3 套值域并集）…` |
+| 15 | 并集里没有重复值 | `TaskEvent.errorCode.enum 有重复值: …` |
+| 16 | 并集里没有「不认识的码」（必须在 `ErrorCode` ∪ `RunFailReason` ∪ `StepErrorCode` 内） | `TaskEvent.errorCode.enum 有不认识的码: …` |
+| 17 | 并集没漏：`RunFailReason` ∪ `StepErrorCode` ∪ profile 三码必须全覆盖 | `TaskEvent.errorCode.enum 少了 …——RunFailReason/StepErrorCode 加码后没同步` |
+| 18 | `RunFailReason` 与 `StepErrorCode` 互斥（有重叠值就分不清是终态原因还是观察失败原因） | `RunFailReason 与 StepErrorCode 有重叠值: …` |
+| 19 | **`src/types.ts` 与真源同步**：逐字比「用真源重新生成」的结果，报第一处差异所在行 | `src/types.ts 与真源不同步（第 N 行起）——先跑 npm run gen:types` |
+| 20 | **生成结果里不许静默降级**：`unknown` / `Record<string, unknown>` 只允许契约显式写了 `additionalProperties: true` | `生成结果会静默降级成 unknown 的地方:` |
+
+**第 19、20 条是 2026-12-10 补的**，因为这两类事故都真实发生过、而当时的脚本全绿：
+
+- 19：改了 `openapi` 忘了跑 `gen:types`，类型结构对、注释是旧的（12-09 C5 那份 patch 就是这样）；并入 C5 的 7 条 path 时也是先改 JSON 后补跑。比对用的是 `generate.mjs` 导出的**同一个** `renderTypes()`，不能在 check 里另写一套解析——两套实现一旦分叉，红绿灯本身就不可信。
+- 20：`generate.mjs` 有两条降级路径（空对象、内联嵌套 > 3 层 → `Record<string, unknown>`；没有可识别类型 → `unknown`），都不报错。降级不是错，**悄悄降级**才是：现在只有显式 `additionalProperties: true` 的自由 JSON（`TaskEvent.payload`、`RunDetail.result`）能过。
+
+**加断言必须反向验证**：改一版让它是红的，确认报错文案指向真实原因，再改回来。只证明「能通过」的断言等于没写。这三条新断言的验证记录在 `CHANGELOG.md` 12-10 那几行里。
+
 
 **第 6 条是唯一有分支的**，只认两种写法：
 

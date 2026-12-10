@@ -36,6 +36,7 @@
 | `session-` | M2 | `session-not-found`、`session-state-conflict`、`session-version-conflict` |
 | `observation-` | M2 | `observation-stale` |
 | `worker-` | M2 | `worker-capacity-exhausted`、`worker-unavailable` |
+| `media-` | M2 | `media-url-invalid`、`media-not-found` |
 | `control-` | M2 | 预留（控制权转移的专用码），暂无 |
 | `run-` | M3 | `run-not-found` |
 | `queue-` | M3 | `queue-full` |
@@ -43,8 +44,9 @@
 | `event-` | M3 | 预留（事件校验类），暂无 |
 | `artifact-` | M4 | `artifact-not-found` |
 | `recording-` | M4 | `recording-not-found` |
-| `profile-` | M6 产出；其中 409 的三个码由 **C2 真源**定义 | `profile-version-invalid`、`profile-not-found`、`profile-deleted`、`profile-version-conflict`、`profile-login-required`、`profile-not-verified` |
-| `storage-` `eval-` | M6 | 预留（产物引用 / 评测），暂无 |
+| `profile-` | M6 产出；其中 409 的三个码由 **C2 真源**定义 | `profile-version-invalid`、`profile-not-found`、`profile-deleted`、`profile-version-conflict`、`profile-login-required`、`profile-not-verified`、`profile-ref-invalid`、`profile-storage-invalid` |
+| `storage-` | M6 | `storage-ref-expired`、`storage-ref-consumed`、`storage-ref-invalid` |
+| `eval-` | M6 | 预留（评测），暂无 |
 
 **已知错位（待 M1 网关上线后迁移）**：`unauthenticated` 与 `project-mismatch` 语义上属 M1，目前由 M2 的接口输出。M1 网关接入后由 M1 统一产，M2 不再自产 401/403 的这两个码。
 
@@ -67,10 +69,17 @@
 | `profile-login-required` | 409 | Profile 存档里的登录态已失效，必须人工重新登录 | 跳 Profile 登录流程，**不要**自动重试；提示用户重新登录该 Profile |
 | `profile-not-verified` | 409 | 登录态存在但未通过可用性校验，当前不允许拿去跑任务 | 让用户在 Profile 页完成校验后再建会话；**不要**绕过校验直接重试 |
 | `profile-version-invalid` | 400 | `profileVersion` 指向的 Profile 版本不存在（版本号本身合法、成对参数也齐，只是该版本查不到）。**与 `invalid-argument` 分开**：成对校验缺失属参数结构错，改参数重提即可；版本不存在要用户重新选 Profile，客户端动作不同 | 提示「该版本不存在，请重新选择 Profile」并重开选择器；**不要**当作参数错误自动重试 |
+| `profile-ref-invalid` | 400 | `profileRef` 本身坏了：不符合 `^prf_[A-Za-z0-9_]+@v[1-9][0-9]*$`、解析不出版本号，或与路径里的 `profileId` 对不上。**与 `invalid-argument` 分开**：请求结构没问题，坏的是这个不透明引用 | 让用户重选 Profile 重新拿 ref；**不要**当成参数错重提同一个 ref，也**不要**降级成匿名会话 |
+| `profile-storage-invalid` | 422 | 写入新版本时密文侧不合法：`storageStateCipher` 解不开、`sha256` 对不上、`keyVersion` 不认识。**不是瞬时错误** | 让上游修数据后重提；**不要**自动重试，重试不会变好 |
+| `storage-ref-expired` | 410 | 一次性 `storageRef` 的 TTL（600s）已到，worker 兑换时过期。ref 只在建会话时领一次，**run 中途不会失效** | 向 C5 重领一个 ref 再兑换；不要复用旧值 |
+| `storage-ref-consumed` | 410 | ref 已被兑换过（一次性）。常见于兑换成功后重试，或同一 ref 被两个 worker 抢 | 重领新 ref；**不要**把已消费的 ref 重投 |
+| `storage-ref-invalid` | 410 | ref 未知或伪造：签发记录里查不到。**与"过期/已用"分开**——那两个是正常生命周期，这个是异常 | 拒绝并记安全日志；**不要**重试，重试也不会签发出来 |
 | `profile-not-found` | 404 | `profileRef` 指向的 Profile 从未签发过（不存在）。由 C5 `loadProfile` 产生，C2 建会话时原样透传 | 刷新 `/profiles` 列表后重选；**不要**自动重试，也**不要**降级为匿名会话（否则会拿到「看似成功、其实是新 Profile」的会话） |
 | `profile-deleted` | 410 | `profileRef` 指向的 Profile 已删除（墓碑，`profileId` 永不复用）。已 pin 的 in-flight 会话不受影响，只阻止新建 | 回 `/profiles` 重选；不要重建同 id 的 Profile |
 | `worker-capacity-exhausted` | 429 | 项目并发会话数已达上限 | 退避重试（指数退避，≥30s）；UI 提示"排队中"，不要当成故障 |
 | `worker-unavailable` | 503 | 无可用 worker / 容器池为空 / 调度失败 | 退避重试 3 次；仍失败则告知用户稍后再试 |
+| `media-url-invalid` | 403 | 对象地址的 `sig` 不匹配、`exp` 已过、或两者没带齐。**不是给人手敲的地址**，只该用 `Screenshot.url` 原样去 GET | 重新调 `GET /observation` 取一份新地址；**不要**自己拼 `exp`/`sig`，也不必重试同一个地址 |
+| `media-not-found` | 404 | 地址签名有效，但对象不在（超过 24h 已被清理，或会话已重建） | 重新观察该会话；如果会话本身也没了，回列表重建 |
 | `queue-full` | 429 | M3 自己的任务队列已满（还没轮到建会话；与 M2 的 `worker-capacity-exhausted` 不是一回事——后者是并发 4 已占满） | 退避重试（≥10s）；UI 提示「排队中，稍后自动开始」，不要重提任务 |
 | `internal` | 500 | 未预期异常 | 不重试，上报 `instance` 给后端排查 |
 | `auth-email-taken` | 409 | 注册时邮箱已被占用（已注册用户又点了一次注册） | 改邮箱重试，或引导去登录页；不自动重试 |
@@ -85,8 +94,8 @@
 - ✅ C3 事件模型（`RunStatus`/`RunEventType`/`RunFailReason`/`StepErrorCode`/`ActionType`/`TaskEvent`/`RunTaskResponse`）已合入真源，2026-12-08
 - ✅ C3 读取侧 11 个 path（`getRun`/`listRunEvents`/`stopRun`/`takeoverRun`/`returnRun`/`confirmRun`/`listCases`/`listTasks`/`getTask`/`listRunArtifacts`/`getRunArtifactContent`）已合入真源，2026-12-08
 - ✅ C4 录像读取侧 2 个 path（`getRecording` / `listRecordingFrames`）已合入真源，2026-12-08：**录像与 session 解耦**——会话 GC 后 30 天内仍可查，故这两个接口只返 `recording-not-found`，永不返 `session-not-found`
-- ✅ C5 Profile 对接面：**`/profiles/*` 与 `/storage-refs/*` 归 C5 契约（overlay），M2 真源不再定义**。2026-12-09 修正：PR #6 曾把 `POST /profiles/load` 放进真源，与 C5 overlay 重复，现已移除——同一 operation 两份定义会变成静默覆盖源，谁后合谁生效。M2 真源只保留两个双方共用的 schema：`LoadProfileRequest`（M2 作为调用方的请求体）与 `ProfileConflictError`（M2 的 409 响应体，**唯一所有者是 C2 真源**）
-- 📊 规模：**以 `npm run check:contracts` 的输出为准**（当前 `6 条契约，29 个操作，64 个 schema，24 个错误码`，锚点 `main@cddb721`）。**不要在文档里手抄这几个数**——2026-12-09 一天内 base 变了两轮，手抄的 `28/30/64/22`、`schema = base + 12` 全部作废。
+- ✅ C5 Profile 对接面：**`/profiles/*` 与 `/storage-refs/*` 已收进 base 真源（2026-12-10），C5 不再单独发 overlay**。演进过程记一笔，免得后面有人照着旧结论改回去：① PR #6 曾把 `POST /profiles/load` 放进真源，但那会儿 C5 的 overlay 也定义同一个 operation，**两份定义 = 静默覆盖源**，谁后合谁生效，所以当天移除了；② 之后 C5 走 overlay 交付，base 只留 `LoadProfileRequest` 与 `ProfileConflictError` 两个共用 schema；③ 到 2026-12-09 C5 冻结，overlay 路线暴露两个坑——`ErrorCode` 与 `LoadProfileRequest` 都是「同名 schema 整份替换」，C5 那份是固化字符串，会吞掉 base 新加的码，而 `check.mjs` 不比对同名 schema 字段差异、全程 CI 绿；④ 所以 2026-12-10 按 `x-merge-semantics` 把 7 条 path / 9 个 operation / 10 个 schema **增量并入 base**，C5 侧改为「只交还没进 base 的部分」。**这跟 C3（M3 实现）、C4（M4 实现）的 path 一样：真源统一在 base，实现方各管各的服务**——「不在 base」从来不是所有权表达方式，「只有一份定义」才是
+- 📊 规模：**以 `npm run check:contracts` 的输出为准**（当前 `6 条契约，39 个操作，74 个 schema，31 个错误码`，锚点 `main@2026-12-10 11:40`）。**不要在文档里手抄这几个数**——2026-12-09 一天内 base 变了两轮，手抄的 `28/30/64/22`、`schema = base + 12` 全部作废。
 - 📋 变更记录：`CHANGELOG.md`——每次改契约加一行「改了什么 / 影响谁 / 对方动什么手」。别人 pull 之前看这个就知道自己那份 patch 还成不成立。
 - ✅ 与 M3 的对接结论已落库：`observationId` / `ref`（下标语义）/ `staleRef` / `wait` / `InputEvent`（WS 上行）/ `ErrorCode`
 - ⚠️ Java DTO 生成：骨架阶段未接入，Week 1 由 M2/M3 认领人补 `openapi-generator-maven-plugin`

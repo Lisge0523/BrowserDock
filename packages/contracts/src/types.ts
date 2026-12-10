@@ -13,7 +13,7 @@ export interface ErrorBody {
 }
 
 /** 全组错误码，封闭枚举。规则见 packages/contracts/README.md「错误码规则」：只追加、不删除、不改名；kebab-case 且带域前缀；调用方按 code 分支，不要按 HTTP 状态猜。各模块在自己的前缀下追加。 */
-export type ErrorCode = 'invalid-argument' | 'unauthenticated' | 'project-mismatch' | 'session-not-found' | 'session-state-conflict' | 'session-version-conflict' | 'observation-stale' | 'worker-capacity-exhausted' | 'worker-unavailable' | 'queue-full' | 'internal' | 'auth-email-taken' | 'auth-invalid-credentials' | 'auth-too-many-attempts' | 'profile-version-invalid' | 'profile-not-found' | 'profile-deleted' | 'run-not-found' | 'task-not-found' | 'artifact-not-found' | 'profile-version-conflict' | 'profile-login-required' | 'profile-not-verified' | 'recording-not-found'
+export type ErrorCode = 'invalid-argument' | 'unauthenticated' | 'project-mismatch' | 'session-not-found' | 'session-state-conflict' | 'session-version-conflict' | 'observation-stale' | 'worker-capacity-exhausted' | 'worker-unavailable' | 'queue-full' | 'media-url-invalid' | 'media-not-found' | 'internal' | 'auth-email-taken' | 'auth-invalid-credentials' | 'auth-too-many-attempts' | 'profile-version-invalid' | 'profile-not-found' | 'profile-deleted' | 'run-not-found' | 'task-not-found' | 'artifact-not-found' | 'profile-version-conflict' | 'profile-login-required' | 'profile-not-verified' | 'recording-not-found' | 'profile-ref-invalid' | 'profile-storage-invalid' | 'storage-ref-expired' | 'storage-ref-consumed' | 'storage-ref-invalid'
 
 export interface Viewport {
   /** 默认 1280 */
@@ -109,7 +109,7 @@ export interface SessionResponse {
   status: SessionStatus
   control: ControlState
   viewport?: Viewport
-  /** 带一次性 ticket 的 WS 地址，5 分钟有效；过期用 /ws-ticket 重取 */
+  /** 帧通道绝对地址，**不含 ticket**。一期 M2 不返回这个字段（它不在 required 里），取地址一律调 POST /sessions/{id}/ws-ticket：那个接口同时给地址和 5 分钟一次性 ticket。地址是地址、票是票，别指望一个 URL 里两样都有——拼在一起会诱导调用方把带票的地址写进日志 */
   wsUrl?: string
   recording?: Recording
   failReason?: FailReason
@@ -284,6 +284,7 @@ export interface SnapshotRef {
 
 export interface WsTicket {
   ticket: string
+  /** 帧通道绝对地址，不含 ticket；调用方自己拼 ?ticket=<ticket>。票一次性、默认 300s：连过一次或过期就作废，重连必须重新调本接口换票 */
   wsUrl: string
   /** 一次性，默认 300s */
   expiresInSeconds: number
@@ -304,7 +305,7 @@ export interface RunTaskRequest {
   title?: string
   /** 来源案例 ID，必须存在且 enabled=true；从案例库带入时传 */
   caseId?: string
-  /** C5 Profile 资源 ID，不透明，M3 只透传不解析 */
+  /** C5 Profile 资源 ID，不透明，M3 只透传不解析；约束与 C5 的 ProfileMeta.profileId 同一写法定稿 */
   profileId?: string
   /** C5 Profile 版本快照（整数 revision，不用时间戳）；与 profileId 成对出现，只给一个返 400 invalid-argument，指定的版本不存在返 400 profile-version-invalid（客户端动作不同：后者要重新选 Profile），不自动补最新 */
   profileVersion?: number
@@ -347,8 +348,8 @@ export interface TaskEvent {
   action: ActionType | null
   /** 仅 run.finished 非空，是本次 run 的终态 */
   status: RunStatus | null
-  /** 值域由 type 决定，三套不同：agent.observe→StepErrorCode(5)；run.finished→RunFailReason(12)；run.waiting_config→C5 的 code(profile-version-conflict / profile-not-verified / profile-login-required)。消费方用 switch(type) 解析，不要一套枚举吃三处 */
-  errorCode: string | null
+  /** 值域按 type 分派：agent.observe→StepErrorCode(5) 那一套；run.finished→RunFailReason(12) 那一套；run.waiting_config→C5 的 profile 三码。同一事件只能取它自己那一套里的码；三套值域互不相交，但 enum 只能校验「值在并集内」，校验不了「这个值配这个 type」——跨套用错靠 switch(type) 分流 + code review 拦，不要指望类型系统。同理禁止做全局字符串匹配：两套命名风格不同（LOGIN_REQUIRED 大写 vs profile-login-required kebab），语义也不同（前者终态、后者可恢复），不可互相替代 */
+  errorCode: 'LIMIT_STEPS' | 'LIMIT_TIME' | 'LIMIT_BUDGET' | 'MODEL_ERROR' | 'MODEL_OUTPUT_INVALID' | 'MODEL_THROTTLED' | 'SESSION_LOST' | 'SESSION_EXPIRED' | 'REJECTED_TWICE' | 'USER_STOP' | 'LOGIN_REQUIRED' | 'INTERNAL' | 'OBSERVATION_STALE' | 'SESSION_STATE_CONFLICT' | 'STALE_REF' | 'ACTION_FAILED' | 'OBSERVE_FAILED' | 'profile-version-conflict' | 'profile-not-verified' | 'profile-login-required' | null
   /** 已脱敏的人话说明；与 errorCode 同现同缺 */
   errorMessage: string | null
   /** C4 MinIO 对象 key（证据帧，来自 M2 createSnapshot） */
@@ -532,7 +533,7 @@ export interface TaskDetail {
   goal: string
   startUrl: string
   caseId?: string | null
-  /** 创建时从 RunTaskRequest 快照下来的 Profile ID，此后不随 Profile 变化；未带 Profile（匿名）的任务为 null。与 profileVersion 成对，要么都有要么都无 */
+  /** 创建时从 RunTaskRequest 快照下来的 Profile ID，此后不随 Profile 变化；未带 Profile（匿名）的任务为 null。与 profileVersion 成对，要么都有要么都无；pattern 与 C5 的 ProfileMeta.profileId 一致 */
   profileId?: string | null
   /** 创建时的 Profile 版本快照，创建后固定；同一 taskId 重跑不改本字段（重跑换版本另行记录在 run 上）。M4 回放只用这一对值定位当时用的登录态，不回读当前版本 */
   profileVersion?: number | null
@@ -628,12 +629,14 @@ export interface CreateProjectRequest {
 /** Profile 冲突（409）。allOf ErrorBody，额外带回版本上下文，供调用方决定「重新拉最新版本再建会话」。code 只能取三个值（已在本 schema 内用 enum 收窄）：profile-version-conflict（profileRef 的版本已不是最新）/ profile-login-required（profile 需要人工重新登录）/ profile-not-verified（登录态未通过校验）。M2 返此错误时未创建可执行会话、不占用并发额度，响应体不含 sessionId，调用方不需要调 stopSession。**本 schema 的唯一所有者是 C2 真源**；C5 契约里的同名列必须与本定义逐键一致，不得各自演化。**透传规则**：M2 把 C5 的 409 原样映射过来时，只允许改 status，type / title / detail / code / profileId / currentVersion / profileStatus 一律保留，不重新生成 type、不重写 detail。 */
 export type ProfileConflictError = ErrorBody & { code?: 'profile-version-conflict' | 'profile-not-verified' | 'profile-login-required'; profileId: string; requestedVersion?: number; currentVersion: number; profileStatus: 'UNVERIFIED' | 'VALID' | 'EXPIRED' | 'LOGGED_OUT' }
 
-/** C5 加载登录态的入参。profileRef 不透明，任何一方都不解析内容、不落库、不打日志。 */
+/** M2 调 C5 `POST /profiles/load` 的请求体。**本 schema 的唯一所有者是 C2 真源**：C5 overlay 不得再定义同名列（同名会整份覆盖，不是字段合并，反向漂移会被静默吞掉），只能引用。profileRef 不透明，任何一方都不解析内容、不落库、不打日志。 */
 export interface LoadProfileRequest {
   /** 不透明引用，形如 prf_<profileId>@v<N>，约束与 CreateSessionRequest.profileRef 一致。C5 内部解析版本并校验是否仍为最新 */
   profileRef: string
-  /** 目标会话：加载完成后该会话的浏览器携带此登录态 */
+  /** 目标会话：加载完成后该会话的浏览器携带此登录态。C5 只把它当幂等键，不校验该 session 是否已落库——M2 在收到 409 前尚未落会话，ID 是内存预生成、失败即弃 */
   sessionId: string
+  /** 加载用途，与 CreateSessionRequest.purpose 同一枚举、同一语义。run=正常执行任务，C5 只对 status=VALID 签发 ref；verify=M6 验证登录态的唯一通道，C5 对 UNVERIFIED 放行一次、ref 只用于加载页面、不进 run 记录。不传按 run 处理。**M2 原样透传，不自行改写、也不因 profileRef 为空而省略**。C5 的幂等键是 (sessionId, profileRef, purpose) 三元组，漏传 purpose 会让 verify 与 run 复用同一个 ref；默认 "run" */
+  purpose?: 'run' | 'verify'
 }
 
 export interface RecordingFrame {
@@ -650,4 +653,100 @@ export interface RecordingFramesPage {
   /** 下一页游标，等于本页最后一条的 offsetMs 原值（不 +1）；hasMore=false 时省略 */
   nextAfterOffsetMs?: number
   hasMore: boolean
+}
+
+/** 项目归属只从 X-Project-Id 取，body 不接受 projectId（C1）；createdBy 从 JWT sub 取，body 不接受（D7）。 */
+export interface CreateProfileRequest {
+  /** 展示名，例如 淘宝-主账号 */
+  name: string
+  /** 目标站点域名，仅展示/统计 */
+  site?: string
+}
+
+/** 不返回 projectId：项目归属由 X-Project-Id 唯一决定，避免双来源。 */
+export interface ProfileMeta {
+  profileId: string
+  /** 不透明引用，格式固定 prf_<profileId>@v<version>；M2 只透传、不解析；M3 可解析 @v；C5 解析并校验 */
+  profileRef: string
+  name: string
+  site?: string
+  status: 'UNVERIFIED' | 'VALID' | 'EXPIRED' | 'LOGGED_OUT'
+  /** 从 1 开始，每次成功写入 +1 */
+  currentVersion: number
+  keyVersion?: number
+  lastVerifiedAt?: number
+  lastUsedAt?: number
+  createdAt?: number
+  updatedAt?: number
+  /** 版本元数据保留截止；max(被取代/删除后 30d, evidenceRetentionUntil) */
+  retentionUntil?: number
+}
+
+export interface ProfileList {
+  /** ProfileMeta 数组（必须是 array，不是 type:object 伪数组） */
+  items: ProfileMeta[]
+  total?: number
+}
+
+export interface UpdateStorageRefRequest {
+  /** AES-GCM 密文（base64）；明文永不出服务边界 */
+  storageStateCipher: string
+  /** 密钥版本，支持轮换 */
+  keyVersion: number
+  /** CAS：必须等于 currentVersion，否则 409 */
+  expectedVersion: number
+  /** 密文字节（base64 解码后）的 SHA-256 hex；写入校验、兑换回显、worker 解密前校验 */
+  sha256: string
+}
+
+export interface StorageRefResponse {
+  profileId: string
+  profileVersion: number
+  /** 一次性短期凭据；只给 worker，不得进 URL/query/日志/事件/前端 */
+  storageRef: string
+  /** UTC 毫秒，TTL 600s */
+  expiresAt: number
+  /** run 正常仅 VALID；purpose=verify 可为 UNVERIFIED */
+  status: 'VALID' | 'UNVERIFIED'
+}
+
+export interface RedeemStorageRefRequest {
+  /** 只放 body；不得放 URL/query */
+  storageRef: string
+}
+
+export interface RedeemStorageRefResponse {
+  profileId: string
+  profileVersion: number
+  /** 密文原样返回，不解密 */
+  storageStateCipher: string
+  keyVersion: number
+  sha256: string
+  redeemedAt: number
+}
+
+export interface VerifyProfileResult {
+  profileId: string
+  profileVersion: number
+  /** 原始探测结论 */
+  result: 'LOGGED_IN' | 'LOGIN_REQUIRED' | 'UNKNOWN'
+  profileStatus: 'UNVERIFIED' | 'VALID' | 'EXPIRED' | 'LOGGED_OUT'
+  checkedAt: number
+  latencyMs?: number
+}
+
+export interface ProfileObservationRequest {
+  /** 观测的版本；仅等于 currentVersion 时改 status */
+  profileVersion: number
+  result: 'LOGGED_IN' | 'LOGIN_REQUIRED' | 'UNKNOWN'
+  runId: string
+  /** 0=Agent 尚未动作即撞登录墙；>0=运行中登出 */
+  stepIndex: number
+  observedAt: number
+}
+
+export interface ProfileObservationAck {
+  /** true=全部字段已落库且需要时 status 已改；false=接受但未改状态（旧版本/UNKNOWN/幂等重放） */
+  stored: boolean
+  profileStatus: 'UNVERIFIED' | 'VALID' | 'EXPIRED' | 'LOGGED_OUT'
 }

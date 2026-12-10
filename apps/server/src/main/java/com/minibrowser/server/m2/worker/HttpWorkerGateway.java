@@ -1,16 +1,21 @@
 package com.minibrowser.server.m2.worker;
 
+import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.MediaType;
 import org.springframework.http.client.JdkClientHttpRequestFactory;
 import org.springframework.stereotype.Component;
+import org.springframework.web.client.HttpClientErrorException;
 import org.springframework.web.client.RestClient;
 
 import java.net.http.HttpClient;
 import java.time.Duration;
+import java.util.Base64;
+import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 
 /**
  * 通过 HTTP 调 browser-worker。
@@ -31,14 +36,20 @@ public class HttpWorkerGateway implements WorkerGateway {
     private final String workerUrl;
     private final RestClient http;
     private final RestClient httpLong;
+    private final RestClient httpAct;
 
     public HttpWorkerGateway(
             @Value("${app.m2.worker-url:http://localhost:8081}") String workerUrl,
             @Value("${app.m2.worker-start-timeout-ms:15000}") long startTimeoutMs,
-            @Value("${app.m2.worker-stop-timeout-ms:5000}") long stopTimeoutMs) {
+            @Value("${app.m2.worker-stop-timeout-ms:5000}") long stopTimeoutMs,
+            @Value("${app.m2.worker-act-timeout-ms:40000}") long actTimeoutMs) {
         this.workerUrl = workerUrl;
         this.http = client(workerUrl, stopTimeoutMs);
         this.httpLong = client(workerUrl, startTimeoutMs);
+        // act 单独一档，因为它是唯一"同步等页面反应"的调用：worker 侧单动作上限 8s、
+        // 导航 15s、wait 动作最多 10s，再算上排队，40s 是"确实卡死了"和"页面就是慢"的分界。
+        // 复用 start 的 15s 会把正常但慢的导航误判成 worker 挂了。
+        this.httpAct = client(workerUrl, actTimeoutMs);
     }
 
     private static RestClient client(String baseUrl, long timeoutMs) {
@@ -99,6 +110,137 @@ public class HttpWorkerGateway implements WorkerGateway {
         }
     }
 
+    @Override
+    public Capture capture(String sessionId, String observationId, int quality, int maxNodes) {
+        WorkerObservationResponse res;
+        try {
+            res = httpLong.get()
+                    .uri(uriBuilder -> uriBuilder
+                            .path("/internal/sessions/{id}/observation")
+                            .queryParam("quality", quality)
+                            .queryParamIfPresent("observationId", Optional.ofNullable(observationId))
+                            .build(sessionId))
+                    .retrieve()
+                    .body(WorkerObservationResponse.class);
+        } catch (Exception e) {
+            throw new WorkerUnavailableException("调用 worker 取观察失败，sessionId=" + sessionId, e);
+        }
+        if (res == null) {
+            throw new WorkerUnavailableException("worker 返回空观察，sessionId=" + sessionId);
+        }
+        byte[] jpeg = null;
+        int shotW = 0;
+        int shotH = 0;
+        if (res.screenshot() != null && res.screenshot().base64() != null) {
+            try {
+                jpeg = Base64.getDecoder().decode(res.screenshot().base64());
+                shotW = res.screenshot().width();
+                shotH = res.screenshot().height();
+            } catch (IllegalArgumentException e) {
+                // base64 坏了不是"没有图"，是传输被截断。按无图继续比抛 500 合理：
+                // 观察的主体是节点表，图只是附件。
+                log.warn("worker 返回的截图 base64 解不开，按无图继续，sessionId={}", sessionId);
+                jpeg = null;
+            }
+        }
+        int vw = res.viewport() == null ? 0 : res.viewport().width();
+        int vh = res.viewport() == null ? 0 : res.viewport().height();
+        List<Node> nodes = res.nodes() == null ? List.of() : res.nodes();
+        return new Capture(res.url(), res.title(), vw, vh, nodes,
+                res.nodeTotal(), res.truncated(), jpeg, shotW, shotH);
+    }
+
+    @Override
+    public ActOutcome act(String sessionId, ActCommand cmd) {
+        WorkerActResponse res;
+        try {
+            res = httpAct.post()
+                    .uri("/internal/sessions/{id}/act", sessionId)
+                    .contentType(MediaType.APPLICATION_JSON)
+                    // 直接把内部 record 交出去：这一层已经是"server 内部协议"，
+                    // 再包一个 map 只会多一处需要同步改的地方
+                    .body(cmd)
+                    .retrieve()
+                    .body(WorkerActResponse.class);
+        } catch (HttpClientErrorException e) {
+            // 409 是 worker 在说"你手里的 observationId 不是这一帧"。它不是故障，
+            // 是状态冲突，必须原样冒到 HTTP 面上去变 409 —— 吞成 503 会让调用方重试，
+            // 而重试同一个旧 observationId 永远不会成功。
+            if (e.getStatusCode().value() == 409) {
+                throw new StaleObservationException(sessionId);
+            }
+            if (e.getStatusCode().value() == 404) {
+                throw new WorkerUnavailableException(
+                        "worker 上已经没有会话 " + sessionId + "（worker 可能重启过），请重建会话");
+            }
+            throw new WorkerUnavailableException("调用 worker 执行动作失败，sessionId=" + sessionId, e);
+        } catch (Exception e) {
+            throw new WorkerUnavailableException("调用 worker 执行动作失败，sessionId=" + sessionId, e);
+        }
+        if (res == null) {
+            throw new WorkerUnavailableException("worker 返回空结果，sessionId=" + sessionId);
+        }
+        return new ActOutcome(res.ok(), res.pageChanged(), res.staleRef(), res.url(),
+                res.errorCode(), res.errorMessage());
+    }
+
+    @Override
+    public byte[] snapshot(String sessionId, int quality) {
+        try {
+            return httpLong.get()
+                    .uri("/internal/sessions/{id}/screenshot?quality={q}", sessionId, quality)
+                    .retrieve()
+                    .body(byte[].class);
+        } catch (HttpClientErrorException.NotFound e) {
+            throw new WorkerUnavailableException(
+                    "worker 上已经没有会话 " + sessionId + "（worker 可能重启过），请重建会话");
+        } catch (Exception e) {
+            throw new WorkerUnavailableException("调用 worker 取存证帧失败，sessionId=" + sessionId, e);
+        }
+    }
+
+    @Override
+    public void input(String sessionId, InputCommand cmd) {
+        try {
+            http.post()
+                    .uri("/internal/sessions/{id}/input", sessionId)
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .body(cmd)
+                    .retrieve()
+                    .toBodilessEntity();
+        } catch (HttpClientErrorException.NotFound e) {
+            throw new WorkerUnavailableException(
+                    "worker 上已经没有会话 " + sessionId + "（worker 可能重启过），请重建会话");
+        } catch (Exception e) {
+            // 用 http（stop 那一档 5s）而不是 httpAct（40s）：一次人工输入是"发个事件就返回"，
+            // 不像 act 那样要等页面反应。5 秒还没返回，说明 worker 的会话线程被别的东西卡住了
+            // （比如一次正在跑的 act），这时候继续等只会让人的鼠标感觉彻底失灵。
+            throw new WorkerUnavailableException("调用 worker 执行人工输入失败，sessionId=" + sessionId, e);
+        }
+    }
+
     record WorkerStartResponse(String workerId) {
+    }
+
+    @JsonIgnoreProperties(ignoreUnknown = true)
+    record WorkerActResponse(boolean ok, boolean pageChanged, boolean staleRef,
+                             String url, String errorCode, String errorMessage) {
+    }
+
+    /**
+     * worker 的原始响应。字段名和 {@code WorkerObservation} 一一对应。
+     *
+     * <p>这里不复用对外契约的 DTO：内部结构变了不该惊动契约，契约变了也不该逼 worker 跟着改。
+     * 中间这层映射看起来是"重复定义"，实际上是把两个独立演进的东西隔开的那道墙。
+     */
+    @JsonIgnoreProperties(ignoreUnknown = true)
+    record WorkerObservationResponse(String url, String title, Viewport viewport,
+                                     int nodeTotal, boolean truncated,
+                                     List<Node> nodes, Shot screenshot) {
+        record Viewport(int width, int height) {
+        }
+
+        record Shot(int width, int height, String format, String base64) {
+        }
     }
 }
