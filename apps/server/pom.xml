@@ -20,6 +20,17 @@
       <groupId>org.springframework.boot</groupId>
       <artifactId>spring-boot-starter-web</artifactId>
     </dependency>
+    <!-- M1 鉴权：Spring Security + Resource Server 模式。
+         JWT 校验库 Nimbus 由 starter-oauth2-resource-server 传递引入，不单独引 nimbus 包、不引 jjwt。
+         两者版本均由根 pom 的 spring-boot-dependencies BOM 仲裁，此处不写 version。 -->
+    <dependency>
+      <groupId>org.springframework.boot</groupId>
+      <artifactId>spring-boot-starter-security</artifactId>
+    </dependency>
+    <dependency>
+      <groupId>org.springframework.boot</groupId>
+      <artifactId>spring-boot-starter-oauth2-resource-server</artifactId>
+    </dependency>
     <!-- C2 的实时画面走原生 WebSocket，不是 SockJS/STOMP：帧是裸二进制 ArrayBuffer，
          SockJS 会把它降级成 XHR 轮询、STOMP 会套一层帧封装，两者都白花 33% 带宽和一层解析。
          契约 ws/v0.1.md §1 写死了「画面走二进制帧，不走 JSON + base64」。 -->
