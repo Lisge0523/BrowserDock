@@ -75,3 +75,4 @@
 | `run.waiting_config` 里填 `'PROFILE_LOGIN_REQUIRED'`（照着大写那套写） | 通过 | TS2820 + `Did you mean 'profile-login-required'` |
 
 所以对外只说「**编译期拼写检查**」，不说「编译期约束」——跨套用错只能靠 `switch(type)` 分流 + code review。
+| 12-11 | #待填 | **新增 M5 工作流**：4 path / 6 operation（`POST /workflows`、`GET /workflows`、`GET|PUT /workflows/{workflowId}`、`POST /workflows/{workflowId}/run`、`GET /workflows/{workflowId}/runs`）+ 9 schema（`Workflow`/`WorkflowSummary`/`WorkflowList`/`WorkflowInputParam`/`WorkflowUpsertRequest`/`RunWorkflowRequest`/`RunWorkflowResponse`/`WorkflowRun`/`WorkflowRunList`）+ 1 码 `workflow-not-found` + tag `M5 工作流`；DDL 新增 `workflow` / `workflow_run` 两张表。计数 36/40/76/31 → 40/46/85/32 | **M5**：接口字段冻结，前端从 `src/types.ts` 拿类型；**M3**：无影响，`source=WORKFLOW` 直接用（`TaskSource` 已随 #29 合入）；**M2**：需重跑 generator，生成类 76 → 85、ErrorCode 31 → 32；**M6**：无影响（M5 只透传 `profileId`/`profileVersion`） |

@@ -47,6 +47,7 @@
 | `profile-` | M6 产出；其中 409 的三个码由 **C2 真源**定义 | `profile-version-invalid`、`profile-not-found`、`profile-deleted`、`profile-version-conflict`、`profile-login-required`、`profile-not-verified`、`profile-ref-invalid`、`profile-storage-invalid` |
 | `storage-` | M6 | `storage-ref-expired`、`storage-ref-consumed`、`storage-ref-invalid` |
 | `eval-` | M6 | 预留（评测），暂无 |
+| `workflow-` | M5 | `workflow-not-found` |
 
 **已知错位（待 M1 网关上线后迁移）**：`unauthenticated` 与 `project-mismatch` 语义上属 M1，目前由 M2 的接口输出。M1 网关接入后由 M1 统一产，M2 不再自产 401/403 的这两个码。
 
@@ -81,6 +82,7 @@
 | `media-url-invalid` | 403 | 对象地址的 `sig` 不匹配、`exp` 已过、或两者没带齐。**不是给人手敲的地址**，只该用响应里的 `url` 原样去 GET | 分两种：**临时截图**重新调 `GET /observation` 取新地址；**存证帧**（key 永久、只是地址过期）调 `POST /media/{key}/re-sign`。两条都不要自己拼 `exp`/`sig`，也不要重试同一个过期地址 |
 | `media-not-found` | 404 | 地址签名有效，但对象不在（超过 24h 已被清理，或会话已重建） | 重新观察该会话；如果会话本身也没了，回列表重建 |
 | `queue-full` | 429 | M3 自己的任务队列已满（还没轮到建会话；与 M2 的 `worker-capacity-exhausted` 不是一回事——后者是并发 4 已占满） | 退避重试（≥10s）；UI 提示「排队中，稍后自动开始」，不要重提任务 |
+| `workflow-not-found` | 404 | 工作流模板在本项目内不存在，或已被删除 | 回工作流列表刷新；**不要**用旧 workflowId 重试 |
 | `internal` | 500 | 未预期异常 | 不重试，上报 `instance` 给后端排查 |
 | `auth-email-taken` | 409 | 注册时邮箱已被占用（已注册用户又点了一次注册） | 改邮箱重试，或引导去登录页；不自动重试 |
 | `auth-invalid-credentials` | 401 | 登录时邮箱或密码错误（服务端不区分这两者，防账号枚举） | 让用户重填；不要自动重试，连续失败提示找回密码（一期不做找回，仅文案提示） |

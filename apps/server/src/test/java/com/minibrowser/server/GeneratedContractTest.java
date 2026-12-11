@@ -49,7 +49,7 @@ class GeneratedContractTest {
     @Test
     @DisplayName("ErrorCode 常量数与契约码表一致，且保留 kebab-case 原值")
     void errorCodeMatchesContract() {
-        assertThat(ErrorCode.values()).hasSize(31);
+        assertThat(ErrorCode.values()).hasSize(32);
         // 常量名被转成 SCREAMING_SNAKE，原值必须原样留在 getValue() 里：
         // 线上返回的 code 是 kebab-case，任何一处改名都会让调用方的 switch 静默失配。
         assertThat(Arrays.stream(ErrorCode.values()).map(ErrorCode::getValue))
