@@ -163,6 +163,37 @@ if (overlapEventCodes.length > 0) {
   fail(`RunFailReason 与 StepErrorCode 有重叠值: ${overlapEventCodes.join(', ')}——两套必须互斥`)
 }
 
+// ---- C3 任务来源：TaskSource 三值，三个消费点必须 $ref 同一处 ----
+//
+// 为什么焊死：这个枚举有三方消费（M5 传 WORKFLOW、C6 传 EVAL、前端按值打标记）。
+// 一旦有人在某个 schema 里内联复制一份值域，改一处漏一处，前端 tag 就静默错，
+// 而错法是"全显示 MANUAL"这种不报错的错——最容易漏到最后。
+// 所以只允许 $ref 到 components.schemas.TaskSource 这一个定义。
+const TASK_SOURCE_VALUES = ['MANUAL', 'WORKFLOW', 'EVAL']
+const taskSource = schemas.TaskSource
+if (!taskSource) fail('缺少 TaskSource schema——M5/C6 都要靠它在 POST /runs 声明任务来源')
+if (!Array.isArray(taskSource.enum)) fail('TaskSource 必须是 enum（MANUAL|WORKFLOW|EVAL），裸 string 等于没约束')
+const tsUnknown = taskSource.enum.filter((v) => !TASK_SOURCE_VALUES.includes(v))
+if (tsUnknown.length > 0) {
+  fail(`TaskSource 有不认识的取值: ${tsUnknown.join(', ')}——只允许 MANUAL|WORKFLOW|EVAL`)
+}
+const tsMissing = TASK_SOURCE_VALUES.filter((v) => !taskSource.enum.includes(v))
+if (tsMissing.length > 0) {
+  fail(`TaskSource 少了 ${tsMissing.join(', ')}——M5 按 WORKFLOW、C6 按 EVAL 提交，少一个就有一方传不进来`)
+}
+for (const name of ['RunTaskRequest', 'TaskSummary', 'TaskDetail']) {
+  const schema = schemas[name]
+  const field = schema?.properties?.source
+  if (!field) fail(`${name} 缺少 source 字段`)
+  if (!(field.$ref ?? '').endsWith('/TaskSource')) {
+    fail(`${name}.source 必须是 $ref TaskSource，不许内联复制值域（内联必漂移）`)
+  }
+  // 不许进 required：老客户端不传、库里老行没这一列。进了 required 就是 400 + 前端编译红。
+  if ((schema.required ?? []).includes('source')) {
+    fail(`${name}.source 不许进 required——不传按 MANUAL 才是兼容写法`)
+  }
+}
+
 // ---- 生成物同步：src/types.ts 必须等于「用真源重新生成」的结果 ----
 //
 // 为什么必须逐字比：这是本周唯一反复出现的事故类型。12-09 C5 那份 patch 改完忘了跑

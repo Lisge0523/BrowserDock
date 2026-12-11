@@ -2824,6 +2824,11 @@
           "message": { "type": "string" }
         }
       },
+      "TaskSource": {
+        "type": "string",
+        "enum": ["MANUAL", "WORKFLOW", "EVAL"],
+        "description": "任务来源（3 值闭合）。MANUAL＝用户在页面上手点提交；WORKFLOW＝M5 工作流把模板渲染成最终值后调 POST /runs；EVAL＝C6 评测批次调 POST /runs。**由调用方传入，M3 不推断**：同一个用户 JWT 下分不出是手点还是别的模块调的，所以只能靠调用方如实声明；不传按 MANUAL（老客户端不受影响）。不只是展示字段：M4 回放页与统计要按它把评测任务、工作流任务、人工任务分开，M5-03 的「列表打 source 标记」也靠它"
+      },
       "RunTaskRequest": {
         "type": "object",
         "required": ["goal", "startUrl"],
@@ -2836,9 +2841,10 @@
           "profileVersion": { "type": "integer", "minimum": 1, "description": "C5 Profile 版本快照（整数 revision，不用时间戳）；与 profileId 成对出现，只给一个返 400 invalid-argument，指定的版本不存在返 400 profile-version-invalid（客户端动作不同：后者要重新选 Profile），不自动补最新" },
           "maxSteps": { "type": "integer", "minimum": 1, "maximum": 60, "default": 30, "description": "步骤上限，超限即失败" },
           "deadlineSeconds": { "type": "integer", "minimum": 60, "maximum": 3600, "default": 600, "description": "run 总时长上限，超时即失败。注意与 C2 会话的 idleTimeoutSeconds(600) 是两个概念：前者是 run 寿命，后者是 session 空闲回收" },
-          "budgetTokens": { "type": "integer", "minimum": 10000, "maximum": 2000000, "default": 200000, "description": "预算上限，按 token 计不按钱；取代已删除的 maxBudget" }
+          "budgetTokens": { "type": "integer", "minimum": 10000, "maximum": 2000000, "default": 200000, "description": "预算上限，按 token 计不按钱；取代已删除的 maxBudget" },
+          "source": { "$ref": "#/components/schemas/TaskSource" }
         },
-        "description": " 【2026-12-08 定稿·M3】projectId 走 X-Project-Id 头（12-07 M1 已从本 schema 删除）；12-08 新增 startUrl(必填)/title/caseId/profileVersion/deadlineSeconds/budgetTokens，删除 maxBudget。本 schema 为共享 schema，C5 等分支不得整份替换，需改请出字段请求单（G-02 ⑤）。"
+        "description": " 【2026-12-08 定稿·M3】projectId 走 X-Project-Id 头（12-07 M1 已从本 schema 删除）；12-08 新增 startUrl(必填)/title/caseId/profileVersion/deadlineSeconds/budgetTokens，删除 maxBudget。**12-11 新增 source（可选，不传按 MANUAL）**：M5 工作流传 WORKFLOW、C6 评测批次传 EVAL，M3 不推断来源。本 schema 为共享 schema，C5/C6 等分支不得整份替换，需改请出字段请求单（G-02 ⑤）。"
       },
       "RunStatus": {
         "type": "string",
@@ -3345,7 +3351,8 @@
           "createdAt": {
             "type": "integer",
             "format": "int64"
-          }
+          },
+          "source": { "$ref": "#/components/schemas/TaskSource" }
         }
       },
       "TaskList": {
@@ -3462,7 +3469,8 @@
               "$ref": "#/components/schemas/TaskHistoryItem"
             },
             "description": "只带 runId/status/errorCode/createdAt 四个字段，最多 20 条"
-          }
+          },
+          "source": { "$ref": "#/components/schemas/TaskSource" }
         }
       },
       "RunArtifact": {
