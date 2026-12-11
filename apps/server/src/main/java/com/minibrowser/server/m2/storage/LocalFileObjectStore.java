@@ -196,12 +196,15 @@ public class LocalFileObjectStore implements ObjectStore {
     @Override
     public int cleanupOlderThan(Duration maxAge, Set<String> keepKeyPrefixes) {
         long cutoffMillis = Instant.now().minus(maxAge).toEpochMilli();
+        // Duration.ZERO 语义是「全删」；严格 < 在文件 mtime 与 now 同一毫秒时会漏删，
+        // 这是清理任务唯一需要特判的边界。
+        boolean deleteAll = maxAge.isZero();
         List<Path> victims = new ArrayList<>();
         try (Stream<Path> walk = Files.walk(root)) {
             walk.filter(Files::isRegularFile)
                     .filter(p -> {
                         try {
-                            return Files.getLastModifiedTime(p).toMillis() < cutoffMillis;
+                            return deleteAll || Files.getLastModifiedTime(p).toMillis() < cutoffMillis;
                         } catch (IOException e) {
                             // 读不到 mtime 就当它是新的：宁可多留一个文件，也不要误删活着的对象
                             return false;
