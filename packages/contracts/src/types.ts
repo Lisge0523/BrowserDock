@@ -304,7 +304,10 @@ export type FailReason = {
   message?: string
 } | null
 
-/**  【2026-12-08 定稿·M3】projectId 走 X-Project-Id 头（12-07 M1 已从本 schema 删除）；12-08 新增 startUrl(必填)/title/caseId/profileVersion/deadlineSeconds/budgetTokens，删除 maxBudget。本 schema 为共享 schema，C5 等分支不得整份替换，需改请出字段请求单（G-02 ⑤）。 */
+/** 任务来源（3 值闭合）。MANUAL＝用户在页面上手点提交；WORKFLOW＝M5 工作流把模板渲染成最终值后调 POST /runs；EVAL＝C6 评测批次调 POST /runs。**由调用方传入，M3 不推断**：同一个用户 JWT 下分不出是手点还是别的模块调的，所以只能靠调用方如实声明；不传按 MANUAL（老客户端不受影响）。不只是展示字段：M4 回放页与统计要按它把评测任务、工作流任务、人工任务分开，M5-03 的「列表打 source 标记」也靠它 */
+export type TaskSource = 'MANUAL' | 'WORKFLOW' | 'EVAL'
+
+/**  【2026-12-08 定稿·M3】projectId 走 X-Project-Id 头（12-07 M1 已从本 schema 删除）；12-08 新增 startUrl(必填)/title/caseId/profileVersion/deadlineSeconds/budgetTokens，删除 maxBudget。**12-11 新增 source（可选，不传按 MANUAL）**：M5 工作流传 WORKFLOW、C6 评测批次传 EVAL，M3 不推断来源。本 schema 为共享 schema，C5/C6 等分支不得整份替换，需改请出字段请求单（G-02 ⑤）。 */
 export interface RunTaskRequest {
   /** 自然语言任务目标 */
   goal: string
@@ -324,6 +327,7 @@ export interface RunTaskRequest {
   deadlineSeconds?: number
   /** 预算上限，按 token 计不按钱；取代已删除的 maxBudget；默认 200000 */
   budgetTokens?: number
+  source?: TaskSource
 }
 
 /** run 状态（9 值闭合）。WAITING_HUMAN＝锁在人手上（页面人工接管）；WAITING_CONFIG＝锁已释放，等用户重选 Profile 配置（版本冲突/未验证/登录失效），二者必须分开；WAITING_CONFIRM＝锁仍在 Agent 手上但循环已 park */
@@ -520,6 +524,7 @@ export interface TaskSummary {
   /** 列表页一行摘要，长结果只给前 120 字 */
   resultSummary?: string | null
   createdAt: number
+  source?: TaskSource
 }
 
 export interface TaskList {
@@ -551,6 +556,7 @@ export interface TaskDetail {
   currentRun?: RunDetail | null
   /** 只带 runId/status/errorCode/createdAt 四个字段，最多 20 条 */
   history?: TaskHistoryItem[]
+  source?: TaskSource
 }
 
 export interface RunArtifact {
