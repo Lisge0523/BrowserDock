@@ -892,7 +892,7 @@ export interface EvalRunRequest {
   subsetId: string
   modelVersion: string
   promptVersion: string
-  /** C5 Profile 资源 ID；与 profileVersion 成对出现。C6 从评测用例取这一对，原样透传给 M3 RunTaskRequest，不解析、不建会话；匿名评测时两者都省略该字段；禁止显式 null */
+  /** C5 Profile 资源 ID；与 profileVersion 成对出现。C6 从批次配置取这一对，原样透传给 M3 RunTaskRequest，不解析、不建会话；匿名评测时两者都省略该字段；禁止显式 null */
   profileId?: string
   /** C5 Profile 版本快照，取 ProfileMeta.currentVersion；与 profileId 成对。只给一个返 400 invalid-argument，版本不存在返 400 profile-version-invalid，不自动补最新；无值时省略该字段，禁止显式 null */
   profileVersion?: number
@@ -921,6 +921,7 @@ export interface EvalRun {
   /** 固定 EVAL；与 M3 RunTaskRequest.source 对应 */
   source?: 'EVAL'
   mode: 'dev' | 'formal'
+  /** 批次执行态：QUEUED=创建后未开始；RUNNING=至少一个任务开始且未全部终态；SUCCEEDED=全部任务已到终态（单任务失败不改批次完成状态，报告用 successRate/failureDistribution 体现）；FAILED=批次执行级失败；CANCELLED=用户取消 */
   status: 'QUEUED' | 'RUNNING' | 'SUCCEEDED' | 'FAILED' | 'CANCELLED'
   maxSteps?: number
   maxBudget?: number
@@ -941,7 +942,7 @@ export interface EvalRunList {
 }
 
 export interface EvalTaskResult {
-  /** M3 run id（POST /api/runs 返回，uuid）。回放路径：GET /api/runs/{m3RunId} 拿 RunDetail.sessionId，再由 M4 按 sessionId 取录像；M3 只提供 GET /api/runs/{m3RunId}，不提供报告接口。不是 C6 的 eval run id；C6 报告是 /eval/runs/{runId}/report，两个 runId 不拼。M3 提交成功后必填；QUEUED/CANCELLED 未提交或提交失败 ERROR 时省略该字段；禁止显式 null。Week1 未接 M3 时用 Mock 值 */
+  /** M3 run id（POST /api/runs 返回，uuid）。回放路径：GET /api/runs/{m3RunId} 拿 RunDetail.sessionId，再由 M4 按 sessionId 取录像；M3 只提供 GET /api/runs/{m3RunId}，不提供报告接口。不是 C6 的 eval run id；C6 报告是 /eval/runs/{runId}/report，两个 runId 不拼。M3 提交成功后必填（即使后续 CANCELLED 也保留）；未提交的 QUEUED、提交失败 ERROR 时可省略；禁止显式 null。Week1 未接 M3 时用 Mock 值 */
   m3RunId?: string
   /** 任务集内的任务标识，如 miniwob.click-button */
   taskId: string
@@ -994,7 +995,7 @@ export interface EvalReport {
   totalCost: number
   /** totalCost / effectiveTasks；分母为 0 时返回 0 */
   costPerTask: number
-  /** 按 failureCategory 分组，含 NONE（成功）；只统计完成任务，不含 QUEUED/RUNNING */
+  /** 按 failureCategory 分组，含 NONE（成功）；只统计已产生判定结果的任务（SUCCESS/FAILED/ERROR），不含 QUEUED/RUNNING/CANCELLED */
   failureDistribution: EvalFailureCount[]
   p50LatencyMs?: number
   p95LatencyMs?: number
