@@ -12,7 +12,8 @@
     { "name": "C3 任务" },
     { "name": "C4 产物" },
     { "name": "C5 Profile" },
-    { "name": "M5 工作流" }
+    { "name": "M5 工作流" },
+    { "name": "C6 评测" }
   ],
   "paths": {
     "/health": {
@@ -2708,8 +2709,497 @@
           }
         }
       }
+    },
+    "/eval/runs": {
+      "get": {
+        "tags": [
+          "C6 评测"
+        ],
+        "operationId": "listEvalRuns",
+        "summary": "C6 评测批次列表（按 X-Project-Id 过滤，createdAt 倒序）",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ProjectId"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "当前项目下的评测批次列表",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EvalRunList"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "用户 JWT 缺失、过期或无效",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "X-Project-Id 缺失或与 token 不匹配",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "未预期错误，记录 traceId",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "C6 评测"
+        ],
+        "operationId": "createEvalRun",
+        "summary": "C6 创建评测批次（配置快照落库，任务入队）",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ProjectId"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EvalRunRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Created",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EvalRun"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "参数非法：缺必填、枚举不合法、taskIds 不是数组；profileId/profileVersion 只给一个返 invalid-argument，版本不存在返 profile-version-invalid（客户端要重新选 Profile），不自动补最新",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "用户 JWT 缺失、过期或无效",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "X-Project-Id 缺失或与 token 不匹配",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "未预期错误，记录 traceId",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/eval/runs/{runId}": {
+      "get": {
+        "tags": [
+          "C6 评测"
+        ],
+        "operationId": "getEvalRun",
+        "summary": "C6 单个评测批次（进度与配置快照）",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "runId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "maxLength": 40,
+              "pattern": "^run_[A-Za-z0-9_]+$",
+              "description": "run_ + ULID，C6 批次 ID，不透明"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/ProjectId"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EvalRun"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "用户 JWT 缺失、过期或无效",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "X-Project-Id 缺失或与 token 不匹配",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "run-not-found：runId 在本项目内不存在",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "未预期错误，记录 traceId",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/eval/runs/{runId}/tasks": {
+      "get": {
+        "tags": [
+          "C6 评测"
+        ],
+        "operationId": "listEvalTaskResults",
+        "summary": "C6 批次内任务结果列表（执行态 + 判定态；不含轨迹内容）",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "runId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "maxLength": 40,
+              "pattern": "^run_[A-Za-z0-9_]+$",
+              "description": "run_ + ULID，C6 批次 ID，不透明"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/ProjectId"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "任务结果列表",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EvalTaskResultList"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "用户 JWT 缺失、过期或无效",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "X-Project-Id 缺失或与 token 不匹配",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "run-not-found：runId 在本项目内不存在",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "未预期错误，记录 traceId",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/eval/runs/{runId}/report": {
+      "get": {
+        "tags": [
+          "C6 评测"
+        ],
+        "operationId": "getEvalReport",
+        "summary": "C6 评测报告（实时聚合；invalidTasks 单列，不进成功率分母）",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "runId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "maxLength": 40,
+              "pattern": "^run_[A-Za-z0-9_]+$",
+              "description": "run_ + ULID，C6 批次 ID，不透明"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/ProjectId"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "报告",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EvalReport"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "用户 JWT 缺失、过期或无效",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "X-Project-Id 缺失或与 token 不匹配",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "run-not-found：runId 在本项目内不存在",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "eval-run-not-finished：批次未终态，报告不可用；先查 status 或等终态",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "未预期错误，记录 traceId",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/eval/runs/{runId}/cancel": {
+      "post": {
+        "tags": [
+          "C6 评测"
+        ],
+        "operationId": "cancelEvalRun",
+        "summary": "C6 取消评测批次（仅 QUEUED/RUNNING；终态返回 409）",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "runId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "maxLength": 40,
+              "pattern": "^run_[A-Za-z0-9_]+$",
+              "description": "run_ + ULID，C6 批次 ID，不透明"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/ProjectId"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "已取消（QUEUED/RUNNING → CANCELLED）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EvalRun"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "用户 JWT 缺失、过期或无效",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "X-Project-Id 缺失或与 token 不匹配",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "run-not-found：runId 在本项目内不存在",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "eval-run-state-conflict：批次已 SUCCEEDED/FAILED/CANCELLED，不能再取消",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "未预期错误，记录 traceId",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
+  "x-null-policy": "仅 C6 新增 schema：可选字段禁止显式 null；无值时省略该字段。既有 C1–C5 schema 的 nullable 约定不变。",
   "components": {
     "parameters": {
       "ProjectId": {
@@ -2741,7 +3231,7 @@
       "ErrorCode": {
         "type": "string",
         "description": "全组错误码，封闭枚举。规则见 packages/contracts/README.md「错误码规则」：只追加、不删除、不改名；kebab-case 且带域前缀；调用方按 code 分支，不要按 HTTP 状态猜。各模块在自己的前缀下追加。",
-        "enum": ["invalid-argument", "unauthenticated", "project-mismatch", "session-not-found", "session-state-conflict", "session-version-conflict", "observation-stale", "worker-capacity-exhausted", "worker-unavailable", "queue-full", "media-url-invalid", "media-not-found", "internal", "auth-email-taken", "auth-invalid-credentials", "auth-too-many-attempts", "profile-version-invalid", "profile-not-found", "profile-deleted", "run-not-found", "task-not-found", "artifact-not-found", "profile-version-conflict", "profile-login-required", "profile-not-verified", "recording-not-found", "profile-ref-invalid", "profile-storage-invalid", "storage-ref-expired", "storage-ref-consumed", "storage-ref-invalid", "workflow-not-found"]
+        "enum": ["invalid-argument", "unauthenticated", "project-mismatch", "session-not-found", "session-state-conflict", "session-version-conflict", "observation-stale", "worker-capacity-exhausted", "worker-unavailable", "queue-full", "media-url-invalid", "media-not-found", "internal", "auth-email-taken", "auth-invalid-credentials", "auth-too-many-attempts", "profile-version-invalid", "profile-not-found", "profile-deleted", "run-not-found", "task-not-found", "artifact-not-found", "profile-version-conflict", "profile-login-required", "profile-not-verified", "recording-not-found", "profile-ref-invalid", "profile-storage-invalid", "storage-ref-expired", "storage-ref-consumed", "storage-ref-invalid", "workflow-not-found","eval-run-not-finished","eval-run-state-conflict"]
       },
       "Viewport": {
         "type": "object",
@@ -4275,6 +4765,464 @@
           "replayStatus": { "$ref": "#/components/schemas/ReplayStatus" },
           "recording": { "$ref": "#/components/schemas/Recording" }
         }
+      },
+      "EvalRunRequest": {
+        "type": "object",
+        "required": [
+          "tasksetVersion",
+          "subsetId",
+          "modelVersion",
+          "promptVersion",
+          "mode"
+        ],
+        "properties": {
+          "tasksetVersion": {
+            "type": "string",
+            "maxLength": 64
+          },
+          "subsetId": {
+            "type": "string",
+            "maxLength": 64
+          },
+          "modelVersion": {
+            "type": "string",
+            "maxLength": 64
+          },
+          "promptVersion": {
+            "type": "string",
+            "maxLength": 64
+          },
+          "profileId": {
+            "type": "string",
+            "maxLength": 64,
+            "pattern": "^prof_[A-Za-z0-9_]+$",
+            "description": "C5 Profile 资源 ID；与 profileVersion 成对出现。C6 从评测用例取这一对，原样透传给 M3 RunTaskRequest，不解析、不建会话；匿名评测时两者都省略该字段；禁止显式 null"
+          },
+          "profileVersion": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "C5 Profile 版本快照，取 ProfileMeta.currentVersion；与 profileId 成对。只给一个返 400 invalid-argument，版本不存在返 400 profile-version-invalid，不自动补最新；无值时省略该字段，禁止显式 null"
+          },
+          "source": {
+            "type": "string",
+            "enum": [
+              "EVAL"
+            ],
+            "default": "EVAL",
+            "description": "C6 固定 EVAL；C6 调用 M3 POST /runs 时透传为 RunTaskRequest.source=EVAL。只允许 EVAL，不允许 MANUAL/WORKFLOW"
+          },
+          "mode": {
+            "type": "string",
+            "enum": [
+              "dev",
+              "formal"
+            ],
+            "description": "dev=开发评测；formal=正式报告"
+          },
+          "maxSteps": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "maxBudget": {
+            "type": "number",
+            "format": "double",
+            "minimum": 0,
+            "description": "CNY，C6 批次预算上限；与 M3 RunTaskRequest.budgetTokens（单 run token 预算）是两件事，不互传、不换算"
+          },
+          "taskIds": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "maxLength": 128
+            },
+            "description": "显式任务列表；空/不传表示整个 subset。必须是 array<string>，不是 object 伪数组"
+          }
+        }
+      },
+      "EvalRun": {
+        "type": "object",
+        "required": [
+          "runId",
+          "tasksetVersion",
+          "subsetId",
+          "modelVersion",
+          "promptVersion",
+          "mode",
+          "status",
+          "totalTasks",
+          "finishedTasks",
+          "createdAt"
+        ],
+        "properties": {
+          "runId": {
+            "type": "string",
+            "maxLength": 40,
+            "pattern": "^run_[A-Za-z0-9_]+$",
+            "description": "C6 评测批次 runId；不是 M3 的 runId（M3 runId 见 EvalTaskResult.m3RunId），两个不互用"
+          },
+          "tasksetVersion": {
+            "type": "string"
+          },
+          "subsetId": {
+            "type": "string"
+          },
+          "modelVersion": {
+            "type": "string"
+          },
+          "promptVersion": {
+            "type": "string"
+          },
+          "profileId": {
+            "type": "string",
+            "maxLength": 64,
+            "pattern": "^prof_[A-Za-z0-9_]+$",
+            "description": "C5 Profile 资源 ID；评测配置快照，匿名评测省略该字段；禁止显式 null"
+          },
+          "profileVersion": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "C5 Profile 版本快照；与 profileId 成对，匿名评测省略该字段；禁止显式 null"
+          },
+          "source": {
+            "type": "string",
+            "enum": [
+              "EVAL"
+            ],
+            "description": "固定 EVAL；与 M3 RunTaskRequest.source 对应"
+          },
+          "mode": {
+            "type": "string",
+            "enum": [
+              "dev",
+              "formal"
+            ]
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "QUEUED",
+              "RUNNING",
+              "SUCCEEDED",
+              "FAILED",
+              "CANCELLED"
+            ]
+          },
+          "maxSteps": {
+            "type": "integer"
+          },
+          "maxBudget": {
+            "type": "number",
+            "format": "double"
+          },
+          "taskIds": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "totalTasks": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "计划任务总数，含未执行与已取消"
+          },
+          "finishedTasks": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "已产生判定结果（SUCCESS/FAILED/ERROR）的任务数，不含 QUEUED/RUNNING/CANCELLED；取消批次可能小于 totalTasks"
+          },
+          "createdBy": {
+            "type": "string",
+            "maxLength": 64
+          },
+          "createdAt": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "startedAt": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "finishedAt": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
+      "EvalRunList": {
+        "type": "object",
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/EvalRun"
+            }
+          },
+          "total": {
+            "type": "integer",
+            "minimum": 0
+          }
+        }
+      },
+      "EvalTaskResult": {
+        "type": "object",
+        "required": [
+          "taskId",
+          "status",
+          "attempt"
+        ],
+        "properties": {
+          "m3RunId": {
+            "type": "string",
+            "format": "uuid",
+            "maxLength": 36,
+            "description": "M3 run id（POST /api/runs 返回，uuid）。回放路径：GET /api/runs/{m3RunId} 拿 RunDetail.sessionId，再由 M4 按 sessionId 取录像；M3 只提供 GET /api/runs/{m3RunId}，不提供报告接口。不是 C6 的 eval run id；C6 报告是 /eval/runs/{runId}/report，两个 runId 不拼。M3 提交成功后必填；QUEUED/CANCELLED 未提交或提交失败 ERROR 时省略该字段；禁止显式 null。Week1 未接 M3 时用 Mock 值"
+          },
+          "taskId": {
+            "type": "string",
+            "maxLength": 128,
+            "description": "任务集内的任务标识，如 miniwob.click-button"
+          },
+          "taskVersion": {
+            "type": "string",
+            "maxLength": 64
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "QUEUED",
+              "RUNNING",
+              "SUCCEEDED",
+              "FAILED",
+              "ERROR",
+              "CANCELLED"
+            ],
+            "description": "执行态；与 outcome 判定态分开"
+          },
+          "attempt": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "outcome": {
+            "type": "string",
+            "enum": [
+              "SUCCESS",
+              "FAILED",
+              "ERROR"
+            ],
+            "description": "判定态；仅 SUCCESS/FAILED/ERROR 时必填；QUEUED/RUNNING/CANCELLED 时省略该字段；禁止显式 null"
+          },
+          "failureCategory": {
+            "type": "string",
+            "enum": [
+              "NONE",
+              "MODEL_ACTION_ERROR",
+              "SELECTOR_NOT_FOUND",
+              "TIMEOUT",
+              "BUDGET_EXCEEDED",
+              "ENV_ERROR",
+              "JUDGE_UNCERTAIN",
+              "CONTROL_CONFLICT",
+              "LOGIN_REQUIRED"
+            ],
+            "description": "C6 9 类失败；仅 SUCCESS/FAILED/ERROR 时必填；SUCCESS 固定 NONE；QUEUED/RUNNING/CANCELLED 时省略该字段；禁止显式 null。只有 M3 ProfileObservation.stepIndex=0 的登录墙归 LOGIN_REQUIRED，运行中登出归 MODEL_ACTION_ERROR，避免把中途失败算成无效任务。LOGIN_REQUIRED 依赖 M3 在 stepIndex=0 真实上报 ProfileObservation；Week1 Mock 时不要把它当真实指标"
+          },
+          "judgeSource": {
+            "type": "string",
+            "enum": [
+              "OFFICIAL",
+              "WEBJUDGE",
+              "HUMAN"
+            ]
+          },
+          "steps": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "latencyMs": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "tokenIn": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "tokenOut": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "cachedTokens": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "cost": {
+            "type": "number",
+            "format": "double",
+            "minimum": 0,
+            "description": "CNY，按 (tokenIn-cached)*2 + cached*0.04 + tokenOut*8 每百万"
+          },
+          "trajectoryKey": {
+            "type": "string",
+            "maxLength": 512,
+            "description": "轨迹文件 key；C6 汇总 M3 事件流（GET /runs/{m3RunId}/events 的 agent.action.payload：args/latencyMs/usage）后自行写入对象存储，M3 不产出轨迹文件；C6 读取该 key 做评测回放；Week1 可为空"
+          },
+          "screenshotKey": {
+            "type": "string",
+            "maxLength": 512,
+            "description": "M3 执行循环的 artifacts key（GET /runs/{m3RunId}/artifacts 返回的 artifactKey，与事件 screenshotKey 同源同值）；C6 不建 M2 会话、不调 createSnapshot。取图走该 key 对应的 artifacts/M4 接口"
+          },
+          "startedAt": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "finishedAt": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
+      "EvalTaskResultList": {
+        "type": "object",
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/EvalTaskResult"
+            }
+          },
+          "total": {
+            "type": "integer",
+            "minimum": 0
+          }
+        }
+      },
+      "EvalReport": {
+        "type": "object",
+        "required": [
+          "runId",
+          "status",
+          "totalTasks",
+          "finishedTasks",
+          "invalidTasks",
+          "invalidTaskRule",
+          "effectiveTasks",
+          "successRate",
+          "totalCost",
+          "costPerTask",
+          "failureDistribution",
+          "generatedAt"
+        ],
+        "properties": {
+          "runId": {
+            "type": "string",
+            "maxLength": 40,
+            "pattern": "^run_[A-Za-z0-9_]+$"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "SUCCEEDED",
+              "FAILED",
+              "CANCELLED"
+            ],
+            "description": "报告只在批次终态返回，不会出现 QUEUED/RUNNING；未终态请求报告返回 409 eval-run-not-finished"
+          },
+          "totalTasks": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "计划任务总数，含未执行与已取消；批次终态后固定不变"
+          },
+          "finishedTasks": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "已产生判定结果（SUCCESS/FAILED/ERROR）的任务数，不含 QUEUED/RUNNING/CANCELLED；作为 effectiveTasks 的基数"
+          },
+          "invalidTasks": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "finishedTasks 中 failureCategory=LOGIN_REQUIRED 的数量；C6 只把 M3 ProfileObservation.stepIndex=0 的登录墙记为该类，运行中登出归 MODEL_ACTION_ERROR，不计入本数"
+          },
+          "invalidTaskRule": {
+            "type": "string",
+            "description": "无效任务判定规则，固定为 failureCategory=LOGIN_REQUIRED；对齐 C5/设计 §7 口径，客户端展示用，不参与计算"
+          },
+          "effectiveTasks": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "finishedTasks - invalidTasks；只统计有判定结果的有效任务"
+          },
+          "successRate": {
+            "type": "number",
+            "format": "double",
+            "minimum": 0,
+            "maximum": 1,
+            "description": "SUCCESS 数 / effectiveTasks；分母为 0 时返回 0"
+          },
+          "totalCost": {
+            "type": "number",
+            "format": "double",
+            "minimum": 0,
+            "description": "sum(EvalTaskResult.cost)，CNY"
+          },
+          "costPerTask": {
+            "type": "number",
+            "format": "double",
+            "minimum": 0,
+            "description": "totalCost / effectiveTasks；分母为 0 时返回 0"
+          },
+          "failureDistribution": {
+            "type": "array",
+            "description": "按 failureCategory 分组，含 NONE（成功）；只统计完成任务，不含 QUEUED/RUNNING",
+            "items": {
+              "$ref": "#/components/schemas/EvalFailureCount"
+            }
+          },
+          "p50LatencyMs": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "p95LatencyMs": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "generatedAt": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
+      "EvalFailureCount": {
+        "type": "object",
+        "required": [
+          "failureCategory",
+          "count"
+        ],
+        "properties": {
+          "failureCategory": {
+            "type": "string",
+            "enum": [
+              "NONE",
+              "MODEL_ACTION_ERROR",
+              "SELECTOR_NOT_FOUND",
+              "TIMEOUT",
+              "BUDGET_EXCEEDED",
+              "ENV_ERROR",
+              "JUDGE_UNCERTAIN",
+              "CONTROL_CONFLICT",
+              "LOGIN_REQUIRED"
+            ],
+            "description": "与 EvalTaskResult.failureCategory 同一套 9 类；报告只统计完成的任务"
+          },
+          "count": {
+            "type": "integer",
+            "minimum": 0
+          }
+        }
       }
     },
     "securitySchemes": {
@@ -4293,6 +5241,6 @@
     "C3": "任务事件流只追加不修改，时间戳服务器 UTC 毫秒",
     "C4": "证据帧、回放摘要与关键帧清单；回放状态聚合 C2 Recording 与 C3 Run，事件和 artifact 明细仍由 C3 读取",
     "C5": "Profile 只传引用，明文永不出服务边界",
-    "C6": "官方 v2 submission schema，开发与正式结果分库存放。**冻结待补**：schema 由 M6 补入本文件（PR #23 的 eval_run / eval_task / eval_result 字段）；补入之前，本文件内 C6 无 path 无 schema，**不算已冻结**"
+    "C6": "官方 v2 submission schema，开发与正式结果分库存放。C6 已补入 6 个 /eval/runs operation + EvalRun/EvalTaskResult/EvalReport schema（PR #23 的表字段）；不做跨库读取。"
   }
 }

@@ -24,6 +24,9 @@ public class EvalTaskEntity {
     @Column(name = "run_id", length = 40, nullable = false)
     private String runId;
 
+    @Column(name = "m3_run_id", length = 36)
+    private String m3RunId;
+
     @Column(name = "task_id", length = 128, nullable = false)
     private String taskId;
 
@@ -62,8 +65,16 @@ public class EvalTaskEntity {
         return runId;
     }
 
+    public String getM3RunId() {
+        return m3RunId;
+    }
+
     public void setRunId(String runId) {
         this.runId = runId;
+    }
+
+    public void setM3RunId(String m3RunId) {
+        this.m3RunId = m3RunId;
     }
 
     public String getTaskId() {
