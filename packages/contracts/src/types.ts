@@ -13,7 +13,7 @@ export interface ErrorBody {
 }
 
 /** 全组错误码，封闭枚举。规则见 packages/contracts/README.md「错误码规则」：只追加、不删除、不改名；kebab-case 且带域前缀；调用方按 code 分支，不要按 HTTP 状态猜。各模块在自己的前缀下追加。 */
-export type ErrorCode = 'invalid-argument' | 'unauthenticated' | 'project-mismatch' | 'session-not-found' | 'session-state-conflict' | 'session-version-conflict' | 'observation-stale' | 'worker-capacity-exhausted' | 'worker-unavailable' | 'queue-full' | 'media-url-invalid' | 'media-not-found' | 'internal' | 'auth-email-taken' | 'auth-invalid-credentials' | 'auth-too-many-attempts' | 'profile-version-invalid' | 'profile-not-found' | 'profile-deleted' | 'run-not-found' | 'task-not-found' | 'artifact-not-found' | 'profile-version-conflict' | 'profile-login-required' | 'profile-not-verified' | 'recording-not-found' | 'profile-ref-invalid' | 'profile-storage-invalid' | 'storage-ref-expired' | 'storage-ref-consumed' | 'storage-ref-invalid' | 'workflow-not-found'
+export type ErrorCode = 'invalid-argument' | 'unauthenticated' | 'project-mismatch' | 'session-not-found' | 'session-state-conflict' | 'session-version-conflict' | 'observation-stale' | 'worker-capacity-exhausted' | 'worker-unavailable' | 'queue-full' | 'media-url-invalid' | 'media-not-found' | 'internal' | 'auth-email-taken' | 'auth-invalid-credentials' | 'auth-too-many-attempts' | 'profile-version-invalid' | 'profile-not-found' | 'profile-deleted' | 'run-not-found' | 'task-not-found' | 'artifact-not-found' | 'profile-version-conflict' | 'profile-login-required' | 'profile-not-verified' | 'recording-not-found' | 'profile-ref-invalid' | 'profile-storage-invalid' | 'storage-ref-expired' | 'storage-ref-consumed' | 'storage-ref-invalid' | 'workflow-not-found' | 'eval-run-not-finished' | 'eval-run-state-conflict'
 
 export interface Viewport {
   /** 默认 1280 */
@@ -885,4 +885,125 @@ export interface ReplaySummary {
   run: RunDetail
   replayStatus: ReplayStatus
   recording?: Recording
+}
+
+export interface EvalRunRequest {
+  tasksetVersion: string
+  subsetId: string
+  modelVersion: string
+  promptVersion: string
+  /** C5 Profile 资源 ID；与 profileVersion 成对出现。C6 从批次配置取这一对，原样透传给 M3 RunTaskRequest，不解析、不建会话；匿名评测时两者都省略该字段；禁止显式 null */
+  profileId?: string
+  /** C5 Profile 版本快照，取 ProfileMeta.currentVersion；与 profileId 成对。只给一个返 400 invalid-argument，版本不存在返 400 profile-version-invalid，不自动补最新；无值时省略该字段，禁止显式 null */
+  profileVersion?: number
+  /** C6 固定 EVAL；C6 调用 M3 POST /runs 时透传为 RunTaskRequest.source=EVAL。只允许 EVAL，不允许 MANUAL/WORKFLOW；默认 "EVAL" */
+  source?: 'EVAL'
+  /** dev=开发评测；formal=正式报告 */
+  mode: 'dev' | 'formal'
+  maxSteps?: number
+  /** CNY，C6 批次预算上限；与 M3 RunTaskRequest.budgetTokens（单 run token 预算）是两件事，不互传、不换算 */
+  maxBudget?: number
+  /** 显式任务列表；空/不传表示整个 subset。必须是 array<string>，不是 object 伪数组 */
+  taskIds?: string[]
+}
+
+export interface EvalRun {
+  /** C6 评测批次 runId；不是 M3 的 runId（M3 runId 见 EvalTaskResult.m3RunId），两个不互用 */
+  runId: string
+  tasksetVersion: string
+  subsetId: string
+  modelVersion: string
+  promptVersion: string
+  /** C5 Profile 资源 ID；评测配置快照，匿名评测省略该字段；禁止显式 null */
+  profileId?: string
+  /** C5 Profile 版本快照；与 profileId 成对，匿名评测省略该字段；禁止显式 null */
+  profileVersion?: number
+  /** 固定 EVAL；与 M3 RunTaskRequest.source 对应 */
+  source?: 'EVAL'
+  mode: 'dev' | 'formal'
+  /** 批次执行态：QUEUED=创建后未开始；RUNNING=至少一个任务开始且未全部终态；SUCCEEDED=全部任务已到终态（单任务失败不改批次完成状态，报告用 successRate/failureDistribution 体现）；FAILED=批次执行级失败；CANCELLED=用户取消 */
+  status: 'QUEUED' | 'RUNNING' | 'SUCCEEDED' | 'FAILED' | 'CANCELLED'
+  maxSteps?: number
+  maxBudget?: number
+  taskIds?: string[]
+  /** 计划任务总数，含未执行与已取消 */
+  totalTasks: number
+  /** 已产生判定结果（SUCCESS/FAILED/ERROR）的任务数，不含 QUEUED/RUNNING/CANCELLED；取消批次可能小于 totalTasks */
+  finishedTasks: number
+  createdBy?: string
+  createdAt: number
+  startedAt?: number
+  finishedAt?: number
+}
+
+export interface EvalRunList {
+  items: EvalRun[]
+  total?: number
+}
+
+export interface EvalTaskResult {
+  /** M3 run id（POST /api/runs 返回，uuid）。回放路径：GET /api/runs/{m3RunId} 拿 RunDetail.sessionId，再由 M4 按 sessionId 取录像；M3 只提供 GET /api/runs/{m3RunId}，不提供报告接口。不是 C6 的 eval run id；C6 报告是 /eval/runs/{runId}/report，两个 runId 不拼。M3 提交成功后必填（即使后续 CANCELLED 也保留）；未提交的 QUEUED、提交失败 ERROR 时可省略；禁止显式 null。Week1 未接 M3 时用 Mock 值 */
+  m3RunId?: string
+  /** 任务集内的任务标识，如 miniwob.click-button */
+  taskId: string
+  taskVersion?: string
+  /** 执行态；与 outcome 判定态分开 */
+  status: 'QUEUED' | 'RUNNING' | 'SUCCEEDED' | 'FAILED' | 'ERROR' | 'CANCELLED'
+  attempt: number
+  /** 判定态；仅 SUCCESS/FAILED/ERROR 时必填；QUEUED/RUNNING/CANCELLED 时省略该字段；禁止显式 null */
+  outcome?: 'SUCCESS' | 'FAILED' | 'ERROR'
+  /** C6 9 类失败；仅 SUCCESS/FAILED/ERROR 时必填；SUCCESS 固定 NONE；QUEUED/RUNNING/CANCELLED 时省略该字段；禁止显式 null。只有 M3 ProfileObservation.stepIndex=0 的登录墙归 LOGIN_REQUIRED，运行中登出归 MODEL_ACTION_ERROR，避免把中途失败算成无效任务。LOGIN_REQUIRED 依赖 M3 在 stepIndex=0 真实上报 ProfileObservation；Week1 Mock 时不要把它当真实指标 */
+  failureCategory?: 'NONE' | 'MODEL_ACTION_ERROR' | 'SELECTOR_NOT_FOUND' | 'TIMEOUT' | 'BUDGET_EXCEEDED' | 'ENV_ERROR' | 'JUDGE_UNCERTAIN' | 'CONTROL_CONFLICT' | 'LOGIN_REQUIRED'
+  judgeSource?: 'OFFICIAL' | 'WEBJUDGE' | 'HUMAN'
+  steps?: number
+  latencyMs?: number
+  tokenIn?: number
+  tokenOut?: number
+  cachedTokens?: number
+  /** CNY，按 (tokenIn-cached)*2 + cached*0.04 + tokenOut*8 每百万 */
+  cost?: number
+  /** 轨迹文件 key；C6 汇总 M3 事件流（GET /runs/{m3RunId}/events 的 agent.action.payload：args/latencyMs/usage）后自行写入对象存储，M3 不产出轨迹文件；C6 读取该 key 做评测回放；Week1 可为空 */
+  trajectoryKey?: string
+  /** M3 执行循环的 artifacts key（GET /runs/{m3RunId}/artifacts 返回的 artifactKey，与事件 screenshotKey 同源同值）；C6 不建 M2 会话、不调 createSnapshot。取图走该 key 对应的 artifacts/M4 接口 */
+  screenshotKey?: string
+  startedAt?: number
+  finishedAt?: number
+}
+
+export interface EvalTaskResultList {
+  items: EvalTaskResult[]
+  total?: number
+}
+
+export interface EvalReport {
+  runId: string
+  /** 报告只在批次终态返回，不会出现 QUEUED/RUNNING；未终态请求报告返回 409 eval-run-not-finished */
+  status: 'SUCCEEDED' | 'FAILED' | 'CANCELLED'
+  /** 计划任务总数，含未执行与已取消；批次终态后固定不变 */
+  totalTasks: number
+  /** 已产生判定结果（SUCCESS/FAILED/ERROR）的任务数，不含 QUEUED/RUNNING/CANCELLED；作为 effectiveTasks 的基数 */
+  finishedTasks: number
+  /** finishedTasks 中 failureCategory=LOGIN_REQUIRED 的数量；C6 只把 M3 ProfileObservation.stepIndex=0 的登录墙记为该类，运行中登出归 MODEL_ACTION_ERROR，不计入本数 */
+  invalidTasks: number
+  /** 无效任务判定规则，固定为 failureCategory=LOGIN_REQUIRED；对齐 C5/设计 §7 口径，客户端展示用，不参与计算 */
+  invalidTaskRule: string
+  /** finishedTasks - invalidTasks；只统计有判定结果的有效任务 */
+  effectiveTasks: number
+  /** SUCCESS 数 / effectiveTasks；分母为 0 时返回 0 */
+  successRate: number
+  /** sum(EvalTaskResult.cost)，CNY */
+  totalCost: number
+  /** totalCost / effectiveTasks；分母为 0 时返回 0 */
+  costPerTask: number
+  /** 按 failureCategory 分组，含 NONE（成功）；只统计已产生判定结果的任务（SUCCESS/FAILED/ERROR），不含 QUEUED/RUNNING/CANCELLED */
+  failureDistribution: EvalFailureCount[]
+  p50LatencyMs?: number
+  p95LatencyMs?: number
+  generatedAt: number
+}
+
+export interface EvalFailureCount {
+  /** 与 EvalTaskResult.failureCategory 同一套 9 类；报告只统计完成的任务 */
+  failureCategory: 'NONE' | 'MODEL_ACTION_ERROR' | 'SELECTOR_NOT_FOUND' | 'TIMEOUT' | 'BUDGET_EXCEEDED' | 'ENV_ERROR' | 'JUDGE_UNCERTAIN' | 'CONTROL_CONFLICT' | 'LOGIN_REQUIRED'
+  count: number
 }

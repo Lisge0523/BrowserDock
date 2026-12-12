@@ -152,6 +152,7 @@ CREATE INDEX IF NOT EXISTS idx_eval_run_status
 CREATE TABLE IF NOT EXISTS eval_task (
   id                VARCHAR(40)   NOT NULL,
   run_id            VARCHAR(40)   NOT NULL,
+  m3_run_id         VARCHAR(36),
   task_id           VARCHAR(128)  NOT NULL,
   task_version      VARCHAR(64),
   status            VARCHAR(16)   NOT NULL DEFAULT 'QUEUED',
