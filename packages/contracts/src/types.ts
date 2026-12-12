@@ -49,7 +49,7 @@ export interface RecordingOptions {
 /** KEYFRAMES = 帧对象 + 事件时间轴（本期）；VIDEO = 服务端合成视频（Week4） */
 export type RecordingMode = 'KEYFRAMES' | 'VIDEO'
 
-/** 回放产物状态。KEYFRAMES 模式下 M4 读 manifestKey 指向的 JSON 清单自行渲染时间轴。清单结构（2026-12-08 定稿）：{ version, startedAt, durationMs, frames: [{offsetMs, frameKey}] }。外层包对象而不是裸数组，是为了后续加字段不破坏既有解析。version 当前固定为 1，解析方遇到不认识的 version 应视为不可回放而不是尝试猜测。startedAt / durationMs 必须与本 schema 的同名字段同源（同一次写入算出、不得各自重算），保证清单脱离 API 也能独立解释 offsetMs 的零点与上界。frames 不含 eventSeq——M2 不感知 C3 的 run 与事件序号，加进来会造成错误的所有权。约束：offsetMs 非负、单条录像内严格递增、不超过 durationMs；frameKey 单条录像内唯一；frameCount 恒等于 frames.length（两者不一致以 frames 为准，属 M2 缺陷）；空清单合法（0 帧仍可为 READY）。 */
+/** 回放产物状态。KEYFRAMES 模式下 M4 读 manifestKey 指向的 JSON 清单自行渲染时间轴。清单结构（2026-12-08 定稿）：{ version, startedAt, durationMs, frames: [{offsetMs, frameKey}] }。外层包对象而不是裸数组，是为了后续加字段不破坏既有解析。version 当前固定为 1，解析方遇到不认识的 version 应视为不可回放而不是尝试猜测。startedAt / durationMs 必须与本 schema 的同名字段同源（同一次写入算出、不得各自重算），保证清单脱离 API 也能独立解释 offsetMs 的零点与上界。frames 不含 eventSeq——M2 不感知 C3 的 run 与事件序号，加进来会造成错误的所有权。约束：offsetMs 非负、单条录像内严格递增、不超过 durationMs；frameKey 单条录像内唯一；frameCount 恒等于 frames.length（两者不一致以 frames 为准，属 M2 缺陷）；空清单合法（0 帧仍可为 READY）。**一期只产 KEYFRAMES，videoKey 恒为空，不提供视频文件**：回放取帧走 GET .../recording/frames 分页（afterOffsetMs / limit），预签名 URL 与 /media/{key} 都按整对象返回，**不使用 HTTP Range**；二期引入视频时再定义 Range 语义。 */
 export interface Recording {
   mode: RecordingMode
   /** READY 才是可回放；RECORDING 期间 manifestKey 可能为空 */
@@ -657,7 +657,7 @@ export interface LoadProfileRequest {
 export interface RecordingFrame {
   /** 相对 Recording.startedAt 的毫秒偏移，与 manifest 的 frames[].offsetMs 同值 */
   offsetMs: number
-  /** 对象 key，用于归档与日志定位 */
+  /** 对象 key，形如 recf-<sessionId>-<offsetMs 九位>.jpg。帧为 image/jpeg，一期只产 JPEG，不提供 png/webp */
   frameKey: string
   /** 预签名 GET 地址，1 小时有效，可直接用于 <img src> */
   url: string
@@ -876,4 +876,13 @@ export interface WorkflowRunList {
   page: number
   size: number
   total: number
+}
+
+/** M4 回放页状态。READY=Recording 可播放；RECORDING=关键帧仍生成；NO_SESSION=Run 尚无 sessionId；DISABLED=录像未启用；FAILED=Recording 生成失败；EXPIRED=Recording 已过 retentionUntil */
+export type ReplayStatus = 'READY' | 'RECORDING' | 'NO_SESSION' | 'DISABLED' | 'FAILED' | 'EXPIRED'
+
+export interface ReplaySummary {
+  run: RunDetail
+  replayStatus: ReplayStatus
+  recording?: Recording
 }

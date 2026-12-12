@@ -2654,6 +2654,60 @@
           }
         }
       }
+    },
+    "/runs/{runId}/replay": {
+      "get": {
+        "tags": ["C4 产物"],
+        "operationId": "getRunReplay",
+        "summary": "C4 获取 Run 回放摘要",
+        "description": "M4 回放页首屏聚合入口：返回 RunDetail、ReplayStatus 和当前 Recording（有 session 时）。事件明细继续用 C3 GET /runs/{runId}/events，artifact 明细继续用 C3 GET /runs/{runId}/artifacts，不在本接口重复分页或复制字段。replayStatus=READY 才表示 Recording 可播放；NO_SESSION、RECORDING、DISABLED、FAILED、EXPIRED 分别对应页面不可播放状态。",
+        "parameters": [
+          { "$ref": "#/components/parameters/ProjectId" },
+          { "$ref": "#/components/parameters/RunIdPath" }
+        ],
+        "responses": {
+          "200": {
+            "description": "回放摘要",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/ReplaySummary" }
+              }
+            }
+          },
+          "401": {
+            "description": "JWT 缺失或过期",
+            "content": {
+              "application/problem+json": {
+                "schema": { "$ref": "#/components/schemas/ErrorBody" }
+              }
+            }
+          },
+          "403": {
+            "description": "project-mismatch：不属于当前项目",
+            "content": {
+              "application/problem+json": {
+                "schema": { "$ref": "#/components/schemas/ErrorBody" }
+              }
+            }
+          },
+          "404": {
+            "description": "run-not-found：本项目内不存在该 Run 或已过保留期",
+            "content": {
+              "application/problem+json": {
+                "schema": { "$ref": "#/components/schemas/ErrorBody" }
+              }
+            }
+          },
+          "500": {
+            "description": "未预期错误；响应体带 traceId，请记录后报给 M2/M3",
+            "content": {
+              "application/problem+json": {
+                "schema": { "$ref": "#/components/schemas/ErrorBody" }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
@@ -2743,7 +2797,7 @@
       },
       "Recording": {
         "type": "object",
-        "description": "回放产物状态。KEYFRAMES 模式下 M4 读 manifestKey 指向的 JSON 清单自行渲染时间轴。清单结构（2026-12-08 定稿）：{ version, startedAt, durationMs, frames: [{offsetMs, frameKey}] }。外层包对象而不是裸数组，是为了后续加字段不破坏既有解析。version 当前固定为 1，解析方遇到不认识的 version 应视为不可回放而不是尝试猜测。startedAt / durationMs 必须与本 schema 的同名字段同源（同一次写入算出、不得各自重算），保证清单脱离 API 也能独立解释 offsetMs 的零点与上界。frames 不含 eventSeq——M2 不感知 C3 的 run 与事件序号，加进来会造成错误的所有权。约束：offsetMs 非负、单条录像内严格递增、不超过 durationMs；frameKey 单条录像内唯一；frameCount 恒等于 frames.length（两者不一致以 frames 为准，属 M2 缺陷）；空清单合法（0 帧仍可为 READY）。",
+        "description": "回放产物状态。KEYFRAMES 模式下 M4 读 manifestKey 指向的 JSON 清单自行渲染时间轴。清单结构（2026-12-08 定稿）：{ version, startedAt, durationMs, frames: [{offsetMs, frameKey}] }。外层包对象而不是裸数组，是为了后续加字段不破坏既有解析。version 当前固定为 1，解析方遇到不认识的 version 应视为不可回放而不是尝试猜测。startedAt / durationMs 必须与本 schema 的同名字段同源（同一次写入算出、不得各自重算），保证清单脱离 API 也能独立解释 offsetMs 的零点与上界。frames 不含 eventSeq——M2 不感知 C3 的 run 与事件序号，加进来会造成错误的所有权。约束：offsetMs 非负、单条录像内严格递增、不超过 durationMs；frameKey 单条录像内唯一；frameCount 恒等于 frames.length（两者不一致以 frames 为准，属 M2 缺陷）；空清单合法（0 帧仍可为 READY）。**一期只产 KEYFRAMES，videoKey 恒为空，不提供视频文件**：回放取帧走 GET .../recording/frames 分页（afterOffsetMs / limit），预签名 URL 与 /media/{key} 都按整对象返回，**不使用 HTTP Range**；二期引入视频时再定义 Range 语义。",
         "required": ["mode", "status", "retentionUntil"],
         "properties": {
           "mode": { "$ref": "#/components/schemas/RecordingMode" },
@@ -3943,7 +3997,7 @@
             "format": "int64",
             "description": "相对 Recording.startedAt 的毫秒偏移，与 manifest 的 frames[].offsetMs 同值"
           },
-          "frameKey": { "type": "string", "description": "对象 key，用于归档与日志定位" },
+          "frameKey": { "type": "string", "description": "对象 key，形如 recf-<sessionId>-<offsetMs 九位>.jpg。帧为 image/jpeg，一期只产 JPEG，不提供 png/webp" },
           "url": { "type": "string", "description": "预签名 GET 地址，1 小时有效，可直接用于 <img src>" }
         }
       },
@@ -4207,6 +4261,20 @@
           "size": { "type": "integer", "minimum": 1 },
           "total": { "type": "integer", "minimum": 0 }
         }
+      },
+      "ReplayStatus": {
+        "type": "string",
+        "enum": ["READY", "RECORDING", "NO_SESSION", "DISABLED", "FAILED", "EXPIRED"],
+        "description": "M4 回放页状态。READY=Recording 可播放；RECORDING=关键帧仍生成；NO_SESSION=Run 尚无 sessionId；DISABLED=录像未启用；FAILED=Recording 生成失败；EXPIRED=Recording 已过 retentionUntil"
+      },
+      "ReplaySummary": {
+        "type": "object",
+        "required": ["run", "replayStatus"],
+        "properties": {
+          "run": { "$ref": "#/components/schemas/RunDetail" },
+          "replayStatus": { "$ref": "#/components/schemas/ReplayStatus" },
+          "recording": { "$ref": "#/components/schemas/Recording" }
+        }
       }
     },
     "securitySchemes": {
@@ -4223,7 +4291,7 @@
     "C1": "JWT + X-Project-Id，服务端强制按 projectId 过滤",
     "C2": "会话生命周期；同一 Session 同时只允许 1 个控制方，冲突直接拒绝不排队",
     "C3": "任务事件流只追加不修改，时间戳服务器 UTC 毫秒",
-    "C4": "证据帧与回放清单的对象 key，时间轴与 C3 事件一一对应",
+    "C4": "证据帧、回放摘要与关键帧清单；回放状态聚合 C2 Recording 与 C3 Run，事件和 artifact 明细仍由 C3 读取",
     "C5": "Profile 只传引用，明文永不出服务边界",
     "C6": "官方 v2 submission schema，开发与正式结果分库存放。**冻结待补**：schema 由 M6 补入本文件（PR #23 的 eval_run / eval_task / eval_result 字段）；补入之前，本文件内 C6 无 path 无 schema，**不算已冻结**"
   }
