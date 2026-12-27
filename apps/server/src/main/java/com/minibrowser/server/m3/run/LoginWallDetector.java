@@ -30,6 +30,8 @@ final class LoginWallDetector {
                     + "|\\bpassword[ -]?(?:change|update)\\b"
                     + "|\\b(?:old|current|new|confirm|re-?enter)[ -]?password\\b");
     /** 重置/设置密码的强特征（不含“忘记密码/找回密码”这类登录页也常有的入口文案）。 */
+    private static final Pattern NEW_PASSWORD_FIELD = Pattern.compile(
+            "(?i)新密码|确认密码|\\b(?:new|confirm)[ -]?password\\b");
     private static final Pattern PASSWORD_RESET = Pattern.compile(
             "(?i)重置(?:登录)?密码|重新设置(?:登录)?密码|设置(?:新|登录)?密码"
                     + "|\\b(?:reset|set)[ -]?(?:your[ -])?(?:new[ -])?password\\b"
@@ -86,8 +88,8 @@ final class LoginWallDetector {
         boolean password = false;
         boolean submit = false;
         int passwordFields = 0;
-        // 强制改密/重置证据：账号安全标题、密码管理路径、成组密码框（>=2）。
-        boolean forcedChangeEvidence = ACCOUNT_SECURITY.matcher(title).find()
+        // 安全中心可能原地显示重新登录表单，标题和路径只能用于辅助判断。
+        boolean securityContext = ACCOUNT_SECURITY.matcher(title).find()
                 || PASSWORD_MANAGEMENT_PATH.matcher(path).find();
         // 弱 reset 语境：标题里的改密/重置/忘记密码，或 enabled 的真实表单控件/按钮名称命中改密/重置。
         // 这类辅助入口不能掩盖真正的登录表单；只有在缺少真正登录提交按钮时才作为排除证据。
@@ -104,6 +106,7 @@ final class LoginWallDetector {
                 boolean button = "button".equalsIgnoreCase(role);
                 boolean textbox = "textbox".equalsIgnoreCase(role);
                 if (passwordField) {
+                    if (NEW_PASSWORD_FIELD.matcher(name).find() || PASSWORD_RESET.matcher(name).find()) return false;
                     password = true;
                     passwordFields++;
                 }
@@ -124,8 +127,9 @@ final class LoginWallDetector {
             }
         }
         // 旧密码+新密码、新密码+确认密码等成组密码框只出现在改密/重置密码表单。
-        if (passwordFields >= 2) forcedChangeEvidence = true;
-        if (forcedChangeEvidence) return false;
+        if (passwordFields >= 2) return false;
+        boolean expired = EXPIRED.matcher(visibleText).find();
+        if (securityContext && !(password && submit && (loginTitle || loginPath || expired))) return false;
 
         // 登录表单证据：登录路径/登录标题 + 密码框或登录提交按钮。
         boolean loginFormEvidence = (loginPath && (loginTitle || password || submit))
@@ -138,7 +142,6 @@ final class LoginWallDetector {
 
         // 整页 visibleText 只用于过期提示检测，不做改密/重置关键词裸匹配。
         // 普通导航栏登录链接以及单独的查询参数均不足以判定。
-        boolean expired = EXPIRED.matcher(visibleText).find();
         return loginFormEvidence || (expired && (submit || loginTitle || loginPath));
     }
 

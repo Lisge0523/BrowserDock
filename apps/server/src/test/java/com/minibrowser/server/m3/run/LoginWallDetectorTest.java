@@ -38,6 +38,25 @@ class LoginWallDetectorTest {
     }
 
     @Test
+    void securityTitleOrPathDoesNotHideSameOriginReauthentication() {
+        for (String path : List.of("/login", "/account/security")) {
+            assertThat(detected(page(SITE + path, "Sign In | Account Security",
+                    "Your session has expired. Please sign in again.",
+                    password("Password"), node("button", "Sign in", true)))).as(path).isTrue();
+        }
+        assertThat(detected(page(SITE + "/account/security", "账号安全", "登录状态已过期",
+                password("密码"), node("button", "登录", true)))).isTrue();
+    }
+
+    @Test
+    void securityPageWithNewPasswordOrOnlyNavigationLoginIsNotAChallenge() {
+        assertThat(detected(page(SITE + "/account/security", "登录 - 账号安全", "请重新登录",
+                password("新密码"), node("button", "登录", true)))).isFalse();
+        assertThat(detected(page(SITE + "/account/security", "Account Security", "Sign in again",
+                node("button", "Sign in", true)))).isFalse();
+    }
+
+    @Test
     void changeLoginPasswordFormWithOldAndNewPasswordIsNotALoginWall() {
         ObservationInfo page = page("https://example.com/account/security", "修改登录密码",
                 "修改登录密码 为保障账号安全，请定期更换密码。 旧密码 新密码 确认密码",

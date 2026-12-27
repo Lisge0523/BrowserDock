@@ -69,6 +69,19 @@ public interface AgentRunRepository extends JpaRepository<AgentRunEntity, String
                    @Param("expectedVersion") int expectedVersion,
                    @Param("newVersion") int newVersion);
 
+    /** 仅对仍在等待同一会话的 run 修正人工持有的版本，不推进业务状态。 */
+    @Modifying(clearAutomatically = true, flushAutomatically = true)
+    @Transactional
+    @Query("""
+            update AgentRunEntity r set r.controlVersion = :fresh, r.version = r.version + 1
+             where r.id = :id and r.projectId = :projectId and r.sessionId = :sessionId
+               and r.status = :status and r.status in ('WAITING_HUMAN', 'WAITING_CONFIRM')
+               and r.controlVersion = :mirror and r.controlVersion < :fresh
+            """)
+    int alignWaitingControl(@Param("id") String id, @Param("projectId") String projectId,
+                            @Param("sessionId") String sessionId, @Param("status") String status,
+                            @Param("mirror") int mirror, @Param("fresh") int fresh);
+
     /** confirm reject：状态 WAITING_CONFIRM + controlVersion 匹配时，rejectCount+1 并进入 toStatus。 */
     @Modifying(clearAutomatically = true, flushAutomatically = true)
     @Transactional

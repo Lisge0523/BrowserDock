@@ -267,6 +267,9 @@ public class ControlService {
                         HOLDER_AGENT, REASON_USER_RELEASE, mirror);
             } catch (M3ClientException ex) {
                 if (ex.status() == 409) {
+                    if ("session-version-conflict".equals(ex.code())) {
+                        refreshHumanMirror(projectId, bearer, runId, sessionId, RunStatus.WAITING_HUMAN.name(), mirror);
+                    }
                     throw M3ApiException.conflict("session-version-conflict", "会话控制权版本已变化，请刷新后重试");
                 }
                 log.warn("m3 return transferControl failed runId={} sessionId={}: {}", runId, sessionId, ex.toString());
@@ -341,6 +344,9 @@ public class ControlService {
                         HOLDER_AGENT, REASON_AGENT_HANDOVER, mirror);
             } catch (M3ClientException ex) {
                 if (ex.status() == 409) {
+                    if ("session-version-conflict".equals(ex.code())) {
+                        refreshHumanMirror(projectId, bearer, runId, sessionId, RunStatus.WAITING_CONFIRM.name(), mirror);
+                    }
                     throw M3ApiException.conflict("session-version-conflict", "会话控制权版本已变化，请刷新后重试");
                 }
                 log.warn("m3 confirm transferControl failed runId={} sessionId={}: {}", runId, sessionId, ex.toString());
@@ -512,6 +518,25 @@ public class ControlService {
             }
         } catch (RuntimeException ex) {
             log.warn("m3 control mirror realign failed runId={} status={}: {}", runId, expectedLocalStatus, ex.toString());
+            refreshHumanMirror(projectId, bearer, runId, sessionId, expectedLocalStatus, mirror);
+        }
+    }
+
+    /** 补偿写回失败或 M2 拒绝旧版本时，读取权威快照。只更新镜像，不自动重放用户决定。 */
+    private void refreshHumanMirror(String projectId, String bearer, String runId, String sessionId,
+                                    String expectedStatus, int mirror) {
+        try {
+            var session = sessionClient.getSession(sessionId, projectId, credential(runId, bearer));
+            if (session == null || !"READY".equals(session.status())) return;
+            ControlInfo current = session.control();
+            if (current == null || !HOLDER_HUMAN.equals(current.holder())
+                    || current.version() == null || current.version() <= mirror) return;
+            synchronized (registry.stateLock(runId)) {
+                runRepo.alignWaitingControl(runId, projectId, sessionId, expectedStatus, mirror, current.version());
+            }
+        } catch (RuntimeException ex) {
+            log.warn("m3 control refresh failed runId={} status={} error={}",
+                    runId, expectedStatus, ex.getClass().getSimpleName());
         }
     }
 

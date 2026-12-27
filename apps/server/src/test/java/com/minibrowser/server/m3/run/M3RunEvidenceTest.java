@@ -368,6 +368,22 @@ class M3RunEvidenceTest {
     }
 
     @Test
+    void securityCenterReauthenticationReportsLoginRequiredBeforeCallingModel() {
+        when(profiles.getProfile(PROJECT, TOKEN, "prof_case01")).thenReturn(profile(3, "VALID"));
+        String expired = "Session expired. Sign in again";
+        when(sessions.observe(SESSION, PROJECT, TOKEN)).thenReturn(new ObservationInfo(
+                "obs", "AGENT", 1, URL + "account/security", "Sign In | Account Security", null, null,
+                List.of(new NodeInfo(0, "password", "Current password", null, "input", null, true, false, true),
+                        new NodeInfo(1, "button", "Sign in", null, "button", null, true, false, true)),
+                2, false, null, System.currentTimeMillis(), expired, false, expired.length()));
+        String id = submit(boundTask());
+        await().untilAsserted(() -> verify(reporter).report(eq("prof_case01"), eq(3), eq("LOGIN_REQUIRED"),
+                eq(id), eq(0), anyLong()));
+        assertThat(queries.getRun(PROJECT, TOKEN, id).errorCode()).isEqualTo("LOGIN_REQUIRED");
+        verifyNoInteractions(model);
+    }
+
+    @Test
     void loginBeforeFirstActionStopsWithoutSendingLoginPageToModel() {
         when(profiles.getProfile(PROJECT, TOKEN, "prof_case01")).thenReturn(profile(3, "VALID"));
         when(sessions.observe(SESSION, PROJECT, TOKEN)).thenReturn(page(URL + "login", "Sign in", "password"));

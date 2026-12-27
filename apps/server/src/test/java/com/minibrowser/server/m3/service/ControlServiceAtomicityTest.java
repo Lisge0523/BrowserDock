@@ -2,6 +2,8 @@ package com.minibrowser.server.m3.service;
 
 import com.minibrowser.server.m3.agent.ModelClient;
 import com.minibrowser.server.m3.client.ControlInfo;
+import com.minibrowser.server.m3.client.M3ClientException;
+import com.minibrowser.server.m3.client.SessionStatusInfo;
 import com.minibrowser.server.m3.client.MediaClient;
 import com.minibrowser.server.m3.client.ProfileClient;
 import com.minibrowser.server.m3.client.SessionClient;
@@ -15,6 +17,7 @@ import com.minibrowser.server.m3.repo.AgentRunEventRepository;
 import com.minibrowser.server.m3.repo.AgentRunRepository;
 import com.minibrowser.server.m3.run.RunRegistry;
 import com.minibrowser.server.m3.run.RunRegistry.RunHandle;
+import com.minibrowser.server.m3.web.M3ApiException;
 import com.minibrowser.server.m3.web.dto.M3Dtos.ConfirmRequest;
 import com.minibrowser.server.m3.web.dto.M3Dtos.ConfirmResponse;
 import org.junit.jupiter.api.AfterEach;
@@ -136,6 +139,51 @@ class ControlServiceAtomicityTest {
     private void allowConfirmResolvedWriteAgain() {
         doCallRealMethod().when(writer).append(anyString(), any(), any(), any(), any(), any(), any(), any(), any(),
                 any());
+    }
+
+    @Test
+    void staleApprovalRefreshesOnlyHumanVersionAndRequiresAnotherExplicitApproval() {
+        when(sessions.transferControl(SESSION, PROJECT, TOKEN, "AGENT", "agent_handover", 2))
+                .thenThrow(new M3ClientException(409, "session-version-conflict", "stale"));
+        when(sessions.getSession(SESSION, PROJECT, TOKEN))
+                .thenReturn(new SessionStatusInfo("READY", new ControlInfo("HUMAN", 4, 1L)));
+        assertThatThrownBy(() -> control.confirm(PROJECT, TOKEN, RUN, new ConfirmRequest("approve", null, 2)))
+                .isInstanceOfSatisfying(M3ApiException.class, e -> assertThat(e.getStatus()).isEqualTo(409));
+        var refreshed = runRepo.findById(RUN).orElseThrow();
+        assertThat(refreshed.getStatus()).isEqualTo("WAITING_CONFIRM");
+        assertThat(refreshed.getControlVersion()).isEqualTo(4);
+        assertThat(refreshed.getRejectCount()).isEqualTo(1);
+        assertThat(eventRepo.findByRunIdOrderBySeqAsc(RUN)).isEmpty();
+        verify(sessions, never()).transferControl(SESSION, PROJECT, TOKEN, "AGENT", "agent_handover", 4);
+        assertThat(control.confirm(PROJECT, TOKEN, RUN, new ConfirmRequest("approve", null, 4)).status())
+                .isEqualTo(RunStatus.RUNNING);
+    }
+
+    @Test
+    void staleReturnResumesOnlyOnUserRetryWithRefreshedMirror() {
+        assertThat(runRepo.casControl(RUN, "WAITING_CONFIRM", "WAITING_HUMAN", 2, 4)).isOne();
+        when(sessions.transferControl(SESSION, PROJECT, TOKEN, "AGENT", "user_release", 4))
+                .thenThrow(new M3ClientException(409, "session-version-conflict", "stale"));
+        when(sessions.getSession(SESSION, PROJECT, TOKEN))
+                .thenReturn(new SessionStatusInfo("READY", new ControlInfo("HUMAN", 6, 1L)));
+        when(sessions.transferControl(SESSION, PROJECT, TOKEN, "AGENT", "user_release", 6))
+                .thenReturn(new ControlInfo("AGENT", 7, 2L));
+        assertThatThrownBy(() -> control.returnControl(PROJECT, TOKEN, RUN))
+                .isInstanceOfSatisfying(M3ApiException.class, e -> assertThat(e.getStatus()).isEqualTo(409));
+        assertThat(runRepo.findById(RUN).orElseThrow().getControlVersion()).isEqualTo(6);
+        assertThat(eventRepo.findByRunIdOrderBySeqAsc(RUN)).isEmpty();
+        assertThat(control.returnControl(PROJECT, TOKEN, RUN).status()).isEqualTo(RunStatus.RUNNING);
+        assertThat(runRepo.findById(RUN).orElseThrow().getControlVersion()).isEqualTo(7);
+        assertThat(eventRepo.findByRunIdOrderBySeqAsc(RUN)).hasSize(1);
+    }
+
+    @Test
+    void refreshDoesNotOverwriteChangedSessionStatusOrVersion() {
+        assertThat(runRepo.alignWaitingControl(RUN, PROJECT, "other", "WAITING_CONFIRM", 2, 4)).isZero();
+        assertThat(runRepo.alignWaitingControl(RUN, PROJECT, SESSION, "WAITING_HUMAN", 2, 4)).isZero();
+        assertThat(runRepo.alignWaitingControl(RUN, PROJECT, SESSION, "WAITING_CONFIRM", 1, 4)).isZero();
+        assertThat(runRepo.alignWaitingControl(RUN, PROJECT, SESSION, "WAITING_CONFIRM", 2, 1)).isZero();
+        assertThat(runRepo.findById(RUN).orElseThrow().getControlVersion()).isEqualTo(2);
     }
 
     @Test

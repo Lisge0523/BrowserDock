@@ -3,6 +3,7 @@ package com.minibrowser.server.m3.service;
 import com.minibrowser.server.m3.client.ControlInfo;
 import com.minibrowser.server.m3.client.M3ClientException;
 import com.minibrowser.server.m3.client.SessionClient;
+import com.minibrowser.server.m3.client.SessionStatusInfo;
 import com.minibrowser.server.m3.config.M3Properties;
 import com.minibrowser.server.m3.entity.AgentRunEntity;
 import com.minibrowser.server.m3.event.RunEventWriter;
@@ -905,6 +906,43 @@ class ControlServiceTest {
         verify(registry, never()).wake(anyString());
         verifyNoInteractions(writer);
         assertEquals(1, tx.rollbacks);
+    }
+
+    @Test
+    void returnWriteAndCompensationWriteFailuresReconcileWithoutResumingAgent() {
+        givenRun(run("WAITING_HUMAN", "s1", 4, 0));
+        when(sessionClient.transferControl("s1", "p1", "bearer", "AGENT", "user_release", 4))
+                .thenReturn(new ControlInfo("AGENT", 5, 1L));
+        when(runRepo.casControl("r1", "WAITING_HUMAN", "RUNNING", 4, 5)).thenReturn(1);
+        doThrow(new IllegalStateException("event failed")).when(writer).append(eq("r1"),
+                eq(RunEventType.HUMAN_RETURN), any(), any(), any(), any(), any(), any(), any(), any());
+        when(sessionClient.transferControl("s1", "p1", "bearer", "HUMAN", "user_takeover", 5))
+                .thenReturn(new ControlInfo("HUMAN", 6, 2L));
+        when(runRepo.casControl("r1", "WAITING_HUMAN", "WAITING_HUMAN", 4, 6))
+                .thenThrow(new IllegalStateException("database unavailable"));
+        when(sessionClient.getSession("s1", "p1", "bearer"))
+                .thenReturn(new SessionStatusInfo("READY", new ControlInfo("HUMAN", 6, 2L)));
+        var error = assertThrows(IllegalStateException.class, () -> service.returnControl("p1", "bearer", "r1"));
+        assertEquals("event failed", error.getMessage());
+        verify(runRepo).alignWaitingControl("r1", "p1", "s1", "WAITING_HUMAN", 4, 6);
+        verify(registry, never()).wake(anyString());
+    }
+
+    @Test
+    void conflictNeverAdoptsAgentOrStoppedOrOlderControl() {
+        givenRun(run("WAITING_HUMAN", "s1", 4, 0));
+        when(sessionClient.transferControl("s1", "p1", "bearer", "AGENT", "user_release", 4))
+                .thenThrow(new M3ClientException(409, "session-version-conflict", "stale"));
+        when(sessionClient.getSession("s1", "p1", "bearer"))
+                .thenReturn(new SessionStatusInfo("READY", new ControlInfo("AGENT", 6, 1L)),
+                        new SessionStatusInfo("STOPPED", new ControlInfo("HUMAN", 6, 1L)),
+                        new SessionStatusInfo("READY", new ControlInfo("HUMAN", 3, 1L)))
+                .thenThrow(new IllegalStateException("offline"));
+        for (int i = 0; i < 4; i++) {
+            status409("session-version-conflict", () -> service.returnControl("p1", "bearer", "r1"));
+        }
+        verify(runRepo, never()).alignWaitingControl(any(), any(), any(), any(), anyInt(), anyInt());
+        verify(registry, never()).wake(anyString());
     }
 
     @Test
