@@ -45,6 +45,7 @@ const server = await createServer({
 
 const { request, ApiError } = await server.ssrLoadModule('/src/api/m3/http.ts')
 const { fetchArtifactBlob } = await server.ssrLoadModule('/src/api/m3/artifacts.ts')
+const { listProfiles } = await server.ssrLoadModule('/src/api/m3/profiles.ts')
 const { getProjectId, getToken, setProjectId, setToken } = await server.ssrLoadModule('/src/api/session.ts')
 const {
   handleUnauthorized,
@@ -104,6 +105,32 @@ test('受保护接口 401：清 token 与 projectId，跳转登录并带当前�
   assert.equal(getToken(), null)
   assert.equal(getProjectId(), null)
   assert.deepEqual(navigations, ['/tasks/t1?tab=events#latest'])
+})
+
+test('重新发起时 Profile 预填 401 清理会话，登录后可返回原任务创建页', async () => {
+  currentPath.value = '/tasks/new?profileId=prof_demo&profileVersion=1'
+  fetchImpl = async (url, options) => {
+    assert.equal(url, '/api/profiles')
+    assert.equal(options.headers.get('X-Project-Id'), 'proj-1')
+    assert.equal(options.headers.get('Authorization'), 'Bearer tok-old')
+    return jsonResponse(401, { code: 'unauthorized' })
+  }
+  await assert.rejects(listProfiles(), (err) => err instanceof ApiError && err.status === 401)
+  assert.equal(getToken(), null)
+  assert.equal(getProjectId(), null)
+  assert.deepEqual(navigations, [currentPath.value])
+})
+
+test('Profile 预填旧会话的 401 不能覆盖重新登录后的项目', async () => {
+  fetchImpl = async () => {
+    setToken('new-session')
+    setProjectId('new-project')
+    return jsonResponse(401, { code: 'unauthorized' })
+  }
+  await assert.rejects(listProfiles(), (err) => err.status === 401)
+  assert.equal(getToken(), 'new-session')
+  assert.equal(getProjectId(), 'new-project')
+  assert.deepEqual(navigations, [])
 })
 
 test('并发 401 只清理/跳转一次（避免重复跳转与循环）', async () => {

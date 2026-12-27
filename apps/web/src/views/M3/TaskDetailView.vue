@@ -701,14 +701,18 @@ async function onTakeover(): Promise<void> {
     return
   }
   actionError.value = ''
+  // 在发起接管前释放只读帧流，避免旧订阅的关闭与人工画布的首帧订阅重叠。
+  frameStream.pause()
   try {
     await actions.takeover(r.runId)
     ElMessage.success('已接管浏览器，点击画面即可操作')
   } catch (err) {
+    syncFrameMode()
     handleActionError(err, '接管失败')
     return
   }
   await fetchTask(true)
+  syncFrameMode()
 }
 
 async function onReturnControl(): Promise<void> {

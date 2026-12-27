@@ -193,7 +193,7 @@ import type { CaseItem, ProfileMeta, RunTaskRequest } from '@contracts/types'
 import { asApiError, isAbortError } from '@/api/m3/http'
 import { listCases } from '@/api/m3/cases'
 import { createRun } from '@/api/m3/runs'
-import { listProfiles } from '@/views/M6/api'
+import { listProfiles } from '@/api/m3/profiles'
 import { useProject } from '@/composables/m3/useProject'
 import GoalInput from './components/GoalInput.vue'
 import CaseParamForm from './components/CaseParamForm.vue'
@@ -457,6 +457,8 @@ async function loadProfiles(): Promise<void> {
     reconcileProfilePrefill()
   } catch (err) {
     if (mySeq !== profilesSeq) return
+    // 401 已由请求层处理。迟到的旧会话响应也不能清空当前的 Profile 选择。
+    if (asApiError(err)?.status === 401) return
     profilesError.value = apiErrorMessage(err, 'Profile 列表加载失败，请稍后重试')
     if (prefillPending) fallbackPrefillWhenProfilesUnavailable(parseQuery())
   } finally {
