@@ -324,6 +324,7 @@ import {
   truncateText,
 } from './presentation'
 import { actionErrorFeedback, apiErrorMessage, runFailMessage } from './errorMessages'
+import { buildRerunQuery, buildTaskCreateLocation } from './createFlow'
 
 const route = useRoute()
 const router = useRouter()
@@ -847,14 +848,9 @@ function goProfiles(): void {
 function onRerun(): void {
   const t = task.value
   if (!t) return
-  // 重新发起 = 新建 task + run：进入创建页并预填目标、开始地址与标题；Profile 需在创建页重新选择（不复用旧版本快照）
-  const query: Record<string, string> = {
-    goal: t.goal,
-    startUrl: t.startUrl,
-  }
-  if (t.title) query.title = t.title.slice(0, 100)
-  if (t.caseId) query.caseId = t.caseId
-  void router.push({ name: 'task-create', query })
+  // 重新发起 = 新建 task + run：保留 goal/startUrl/title/caseId，并带上原任务使用的 Profile 供创建页预填
+  // （Profile 已失效/版本变化时创建页会回退匿名并提示；匿名任务不带 Profile 参数）。
+  void router.push(buildTaskCreateLocation(buildRerunQuery(t)))
 }
 
 // ---------------------------------------------------------------------------

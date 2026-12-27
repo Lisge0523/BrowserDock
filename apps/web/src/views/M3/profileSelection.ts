@@ -143,3 +143,85 @@ export function buildProfilePayload(choice: ProfileChoice, items?: ProfileMeta[]
   if (choice.profileVersion === null) return null
   return { profileId: choice.profileId.trim(), profileVersion: choice.profileVersion }
 }
+
+export interface ProfilePrefillResolution {
+  choice: ProfileChoice
+  /** Profile 列表尚未加载完成：当前先按原 Profile 预填，加载完成后再校正。 */
+  pending: boolean
+  /** 需要展示给用户的回退提示（原 Profile 失效/参数不合法）；空串表示无需提示。 */
+  notice: string
+}
+
+const NO_PROFILE_NOTICE = ''
+
+/**
+ * 解析创建页 query 里的 profileId/profileVersion 并生成预填结果（纯函数，可单测）：
+ * - 两个参数都没传 → 匿名，无提示（老入口/匿名任务）；
+ * - 有参数但不成对、格式不合法（ID 不合 pattern/超长、版本非正整数）→ 回退匿名并给出可见提示；
+ * - `items` 为 null/undefined（Profile 列表尚未加载或加载失败）→ 先按原 ID+版本预填，
+ *   pending=true，待列表加载成功后由调用方再次调用本函数校正；
+ * - 列表已加载：仅当 Profile 仍在当前项目、当前版本仍等于原版本且状态为 VALID 时预选原 Profile；
+ *   已删除 / 版本已更新（旧版本不可再选）/ 状态不可用 → 回退匿名并提示，不抛错、不阻断创建页；
+ * - 原任务为匿名（两个参数都没传）→ 匿名，不提示。
+ */
+export function resolveProfilePrefill(
+  profileIdRaw: string | number | null | undefined,
+  profileVersionRaw: string | number | null | undefined,
+  items?: ProfileMeta[] | null,
+): ProfilePrefillResolution {
+  const id = String(profileIdRaw ?? '').trim()
+  const versionText =
+    profileVersionRaw === null || profileVersionRaw === undefined
+      ? ''
+      : String(profileVersionRaw).trim()
+
+  if (!id && !versionText) {
+    return { choice: emptyProfileChoice(), pending: false, notice: NO_PROFILE_NOTICE }
+  }
+
+  const version = Number(versionText)
+  const label = `${id || '（缺少 Profile ID）'} · ${versionText ? `v${versionText}` : '（缺少版本）'}`
+  if (
+    !id ||
+    id.length > PROFILE_ID_MAX ||
+    !PROFILE_ID_PATTERN.test(id) ||
+    !versionText ||
+    !Number.isInteger(version) ||
+    version < 1
+  ) {
+    return {
+      choice: emptyProfileChoice(),
+      pending: false,
+      notice: `原任务携带的 Profile 参数（${label}）不完整或格式不合法，已回退为匿名模式，请按需重新选择。`,
+    }
+  }
+
+  const prefill: ProfileChoice = { mode: 'select', profileId: id, profileVersion: version }
+  if (!items) {
+    return { choice: prefill, pending: true, notice: NO_PROFILE_NOTICE }
+  }
+
+  const found = findProfile(items, id)
+  if (!found) {
+    return {
+      choice: emptyProfileChoice(),
+      pending: false,
+      notice: `原任务使用的 Profile（${id} · v${version}）已不在当前项目列表中，已回退为匿名模式，请按需重新选择。`,
+    }
+  }
+  if (found.currentVersion !== version) {
+    return {
+      choice: emptyProfileChoice(),
+      pending: false,
+      notice: `原任务使用的 Profile（${id} · v${version}）当前版本已变为 v${found.currentVersion}，旧版本不可再选，已回退为匿名模式，请重新选择。`,
+    }
+  }
+  if (found.status !== 'VALID') {
+    return {
+      choice: emptyProfileChoice(),
+      pending: false,
+      notice: `原任务使用的 Profile（${id} · v${version}）当前状态为「${profileStatusText(found.status)}」，不可用于新任务，已回退为匿名模式；请先到 Profile 页处理后再选。`,
+    }
+  }
+  return { choice: prefill, pending: false, notice: NO_PROFILE_NOTICE }
+}

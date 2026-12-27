@@ -12,7 +12,7 @@
         v-model="goal"
         placeholder="例如：打开示例电商站点，搜索「机械键盘」，把前 3 个商品的名称和价格整理给我"
         :rows="4"
-        :maxlength="2000"
+        :maxlength="GOAL_MAX_LENGTH"
         :disabled="submitting"
         @submit="goCreateWithGoal"
       >
@@ -22,7 +22,13 @@
           </el-button>
         </template>
       </GoalInput>
+      <div class="goal-limit-hint">
+        目标上限 {{ GOAL_MAX_LENGTH }} 字（与服务端校验一致）；输入框带实时字数统计，达到上限后无法继续输入，创建时会完整携带已填写的目标。
+      </div>
       <div v-if="goalTouched && !goal.trim()" class="field-error">请先输入任务目标，或从下方选择一个案例。</div>
+      <div v-else-if="goalTouched && goal.trim().length > GOAL_MAX_LENGTH" class="field-error">
+        任务目标不能超过 {{ GOAL_MAX_LENGTH }} 个字符，请精简后再创建。
+      </div>
     </section>
 
     <!-- 案例库 -->
@@ -120,6 +126,7 @@ import { isAbortError } from '@/api/m3/http'
 import GoalInput from './components/GoalInput.vue'
 import CaseCard from './components/CaseCard.vue'
 import { apiErrorMessage } from './errorMessages'
+import { buildGoalCreateQuery, buildTaskCreateLocation, GOAL_MAX_LENGTH } from './createFlow'
 
 const router = useRouter()
 
@@ -133,11 +140,9 @@ const loadError = ref('')
 let controller: AbortController | null = null
 let loadSeq = 0
 
-const canCreateWithGoal = computed(() => goal.value.trim().length > 0 && goal.value.trim().length <= 2000)
-
-function toQueryValue(value: string): string {
-  return value.length > 1500 ? value.slice(0, 1500) : value
-}
+const canCreateWithGoal = computed(
+  () => goal.value.trim().length > 0 && goal.value.trim().length <= GOAL_MAX_LENGTH,
+)
 
 async function reload(): Promise<void> {
   const mySeq = ++loadSeq
@@ -162,8 +167,10 @@ async function reload(): Promise<void> {
 function goCreateWithGoal(): void {
   goalTouched.value = true
   if (!canCreateWithGoal.value) return
-  const trimmed = goal.value.trim()
-  void router.push({ name: 'task-create', query: { goal: toQueryValue(trimmed) } })
+  // 与后端契约一致：最多 2000 字，整段带到创建页，不再截断到 1500。
+  const query = buildGoalCreateQuery(goal.value)
+  if (!query) return
+  void router.push(buildTaskCreateLocation(query))
 }
 
 function goCreatePlain(): void {
@@ -172,8 +179,11 @@ function goCreatePlain(): void {
 
 function goCreateWithCase(caseItem: CaseItem): void {
   const query: Record<string, string> = { caseId: caseItem.caseId }
-  // 同时把已填写的目标带上：若用户先写了目标又点了案例，创建页会按 caseId 模板重新生成（以案例为准）
-  void router.push({ name: 'task-create', query })
+  // 已填写的目标完整带到创建页：创建页在「手写目标 + caseId」并存时保留手写目标并提示可重新生成，
+  // 避免点案例时非预期丢失用户输入；目标为空时仍按案例模板自动生成。
+  const goalQuery = buildGoalCreateQuery(goal.value)
+  if (goalQuery) query.goal = goalQuery.goal
+  void router.push(buildTaskCreateLocation(query))
 }
 
 onMounted(() => {
@@ -212,6 +222,12 @@ onMounted(() => {
 }
 .goal-count {
   font-size: 12px;
+  color: #909399;
+}
+.goal-limit-hint {
+  margin-top: 8px;
+  font-size: 12px;
+  line-height: 1.6;
   color: #909399;
 }
 .field-error {

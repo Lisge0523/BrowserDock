@@ -1,6 +1,7 @@
 package com.minibrowser.server.m3.run;
 
 import com.minibrowser.server.m3.agent.ModelClient;
+import com.minibrowser.server.m3.agent.ModelCallException;
 import com.minibrowser.server.m3.agent.ModelResponse;
 import com.minibrowser.server.m3.client.*;
 import com.minibrowser.server.m3.model.RunEventType;
@@ -170,15 +171,17 @@ class M3RunEvidenceTest {
     @Test
     void invalidModelOutputStillCapturesFinalFrameBeforeClosingBrowser() {
         when(model.chat(anyList())).thenReturn(decision("invalid"));
-        when(sessions.createSnapshot(eq(SESSION), eq(PROJECT), eq(TOKEN), any(), eq(1)))
+        // 连续非法输出发生在动作之前：0 个已完成步骤，证据帧与上报语义一致地记为 step=0。
+        when(sessions.createSnapshot(eq(SESSION), eq(PROJECT), eq(TOKEN), any(), eq(0)))
                 .thenReturn(new SnapshotRefInfo("snap-error.jpg", "/temp", System.currentTimeMillis()));
         String id = submitManual();
         RunDetail run = queries.getRun(PROJECT, TOKEN, id);
         assertThat(run.status()).isEqualTo(RunStatus.FAILED);
         assertThat(run.errorCode()).isEqualTo("MODEL_OUTPUT_INVALID");
-        assertThat(run.evidenceScreenshots()).containsExactly(new EvidenceShot(1, "snap-error.jpg"));
+        assertThat(run.stepsUsed()).isZero();
+        assertThat(run.evidenceScreenshots()).containsExactly(new EvidenceShot(0, "snap-error.jpg"));
         var order = inOrder(sessions);
-        order.verify(sessions).createSnapshot(eq(SESSION), eq(PROJECT), eq(TOKEN), any(), eq(1));
+        order.verify(sessions).createSnapshot(eq(SESSION), eq(PROJECT), eq(TOKEN), any(), eq(0));
         order.verify(sessions).stopSession(SESSION, PROJECT, TOKEN);
     }
 
@@ -390,6 +393,130 @@ class M3RunEvidenceTest {
         await().untilAsserted(() -> verify(reporter).report(eq("prof_case01"), eq(3), eq("LOGIN_REQUIRED"),
                 eq(id), eq(2), anyLong()));
         verify(model, times(2)).chat(anyList());
+    }
+
+    @Test
+    void zeroStepLoginWallStoresArtifactEventAndReportAtStepZero() {
+        when(profiles.getProfile(PROJECT, TOKEN, "prof_case01")).thenReturn(profile(3, "VALID"));
+        when(sessions.observe(SESSION, PROJECT, TOKEN)).thenReturn(page(URL + "login", "Sign in", "password"));
+        when(model.chat(anyList())).thenReturn(FINISH);
+        when(sessions.createSnapshot(eq(SESSION), eq(PROJECT), eq(TOKEN), any(), eq(0)))
+                .thenReturn(new SnapshotRefInfo("snap-login-0.jpg", "/temp", System.currentTimeMillis()));
+
+        String id = submit(boundTask());
+
+        RunDetail run = queries.getRun(PROJECT, TOKEN, id);
+        assertThat(run.status()).isEqualTo(RunStatus.FAILED);
+        assertThat(run.errorCode()).isEqualTo("LOGIN_REQUIRED");
+        assertThat(run.stepsUsed()).isZero();
+        assertThat(run.evidenceScreenshots()).containsExactly(new EvidenceShot(0, "snap-login-0.jpg"));
+        List<RunArtifact> frames = frames(id);
+        assertThat(frames).singleElement().satisfies(frame -> {
+            assertThat(frame.step()).isZero();
+            assertThat(frame.artifactKey()).isEqualTo("snap-login-0.jpg");
+        });
+        List<TaskEvent> artifactEvents = events(id).stream()
+                .filter(e -> e.type() == RunEventType.ARTIFACT_SCREENSHOT).toList();
+        assertThat(artifactEvents).singleElement().satisfies(e -> {
+            assertThat(e.step()).isZero();
+            assertThat(e.screenshotKey()).isEqualTo("snap-login-0.jpg");
+            assertThat(e.seq()).isEqualTo(frames.get(0).seq());
+        });
+        TaskEvent finished = events(id).get(events(id).size() - 1);
+        assertThat(finished.type()).isEqualTo(RunEventType.RUN_FINISHED);
+        assertThat(finished.status()).isEqualTo(RunStatus.FAILED);
+        assertThat(finished.errorCode()).isEqualTo("LOGIN_REQUIRED");
+        assertThat(artifactEvents.get(0).seq()).isLessThan(finished.seq());
+        await().untilAsserted(() -> verify(reporter).report(eq("prof_case01"), eq(3), eq("LOGIN_REQUIRED"),
+                eq(id), eq(0), anyLong()));
+        verify(sessions).createSnapshot(eq(SESSION), eq(PROJECT), eq(TOKEN), any(), eq(0));
+        verify(sessions, never()).createSnapshot(any(), any(), any(), any(), eq(1));
+        verifyNoInteractions(model);
+    }
+
+    @Test
+    void loginWallAfterOneActionKeepsDistinctTerminalEvidenceFrameAtSameStep() {
+        when(profiles.getProfile(PROJECT, TOKEN, "prof_case01")).thenReturn(profile(3, "VALID"));
+        when(sessions.observe(SESSION, PROJECT, TOKEN)).thenReturn(
+                page(URL, "Welcome", "link"), page(URL + "signin", "登录", "password"));
+        when(model.chat(anyList())).thenReturn(EXTRACT, FINISH);
+        long capturedAt = System.currentTimeMillis();
+        when(sessions.createSnapshot(eq(SESSION), eq(PROJECT), eq(TOKEN), any(), eq(1)))
+                .thenReturn(new SnapshotRefInfo("snap-action-wall-1.jpg", "/temp", capturedAt),
+                        new SnapshotRefInfo("snap-login-wall-frame.jpg", "/temp", capturedAt + 1));
+
+        String id = submit(boundTask());
+
+        RunDetail run = queries.getRun(PROJECT, TOKEN, id);
+        assertThat(run.status()).isEqualTo(RunStatus.FAILED);
+        assertThat(run.errorCode()).isEqualTo("LOGIN_REQUIRED");
+        assertThat(run.stepsUsed()).isEqualTo(1);
+        assertThat(run.evidenceScreenshots()).containsExactly(
+                new EvidenceShot(1, "snap-action-wall-1.jpg"), new EvidenceShot(1, "snap-login-wall-frame.jpg"));
+        List<RunArtifact> frames = frames(id);
+        assertThat(frames).extracting(RunArtifact::step).containsExactly(1, 1);
+        assertThat(frames).extracting(RunArtifact::artifactKey)
+                .containsExactly("snap-action-wall-1.jpg", "snap-login-wall-frame.jpg");
+        assertThat(frames).extracting(RunArtifact::seq).doesNotHaveDuplicates();
+        assertThat(frames.get(0).seq()).isLessThan(frames.get(1).seq());
+        List<TaskEvent> artifactEvents = events(id).stream()
+                .filter(e -> e.type() == RunEventType.ARTIFACT_SCREENSHOT).toList();
+        assertThat(artifactEvents).hasSize(2);
+        assertThat(artifactEvents).extracting(TaskEvent::step).containsExactly(1, 1);
+        assertThat(artifactEvents).extracting(TaskEvent::screenshotKey)
+                .containsExactly("snap-action-wall-1.jpg", "snap-login-wall-frame.jpg");
+        for (int i = 0; i < frames.size(); i++) {
+            assertThat(artifactEvents.get(i).seq()).isEqualTo(frames.get(i).seq());
+            assertThat(artifactEvents.get(i).screenshotKey()).isEqualTo(frames.get(i).artifactKey());
+        }
+        TaskEvent finished = events(id).get(events(id).size() - 1);
+        assertThat(finished.type()).isEqualTo(RunEventType.RUN_FINISHED);
+        assertThat(finished.status()).isEqualTo(RunStatus.FAILED);
+        assertThat(finished.errorCode()).isEqualTo("LOGIN_REQUIRED");
+        assertThat(finished.seq()).isGreaterThan(artifactEvents.get(1).seq());
+        await().untilAsserted(() -> verify(reporter).report(eq("prof_case01"), eq(3), eq("LOGIN_REQUIRED"),
+                eq(id), eq(1), anyLong()));
+        verify(model, times(1)).chat(anyList());
+        verify(sessions, times(2)).createSnapshot(eq(SESSION), eq(PROJECT), eq(TOKEN), any(), eq(1));
+    }
+
+    @Test
+    void modelFailureAfterOneActionStillPersistsTerminalFrameAtSameStep() {
+        when(model.chat(anyList())).thenReturn(EXTRACT).thenThrow(new ModelCallException("upstream unavailable"));
+        long capturedAt = System.currentTimeMillis();
+        when(sessions.createSnapshot(eq(SESSION), eq(PROJECT), eq(TOKEN), any(), eq(1)))
+                .thenReturn(new SnapshotRefInfo("snap-action-model-1.jpg", "/temp", capturedAt),
+                        new SnapshotRefInfo("snap-model-failure-frame.jpg", "/temp", capturedAt + 1));
+
+        String id = submitManual();
+
+        RunDetail run = queries.getRun(PROJECT, TOKEN, id);
+        assertThat(run.status()).isEqualTo(RunStatus.FAILED);
+        assertThat(run.errorCode()).isEqualTo("MODEL_ERROR");
+        assertThat(run.stepsUsed()).isEqualTo(1);
+        assertThat(run.evidenceScreenshots()).containsExactly(
+                new EvidenceShot(1, "snap-action-model-1.jpg"), new EvidenceShot(1, "snap-model-failure-frame.jpg"));
+        List<RunArtifact> frames = frames(id);
+        assertThat(frames).extracting(RunArtifact::step).containsExactly(1, 1);
+        assertThat(frames).extracting(RunArtifact::artifactKey)
+                .containsExactly("snap-action-model-1.jpg", "snap-model-failure-frame.jpg");
+        assertThat(frames).extracting(RunArtifact::seq).doesNotHaveDuplicates();
+        List<TaskEvent> artifactEvents = events(id).stream()
+                .filter(e -> e.type() == RunEventType.ARTIFACT_SCREENSHOT).toList();
+        assertThat(artifactEvents).extracting(TaskEvent::step).containsExactly(1, 1);
+        assertThat(artifactEvents).extracting(TaskEvent::screenshotKey)
+                .containsExactly("snap-action-model-1.jpg", "snap-model-failure-frame.jpg");
+        for (int i = 0; i < frames.size(); i++) {
+            assertThat(artifactEvents.get(i).seq()).isEqualTo(frames.get(i).seq());
+        }
+        TaskEvent finished = events(id).get(events(id).size() - 1);
+        assertThat(finished.type()).isEqualTo(RunEventType.RUN_FINISHED);
+        assertThat(finished.status()).isEqualTo(RunStatus.FAILED);
+        assertThat(finished.errorCode()).isEqualTo("MODEL_ERROR");
+        assertThat(finished.seq()).isGreaterThan(artifactEvents.get(1).seq());
+        verify(model, times(2)).chat(anyList());
+        verify(sessions, times(2)).createSnapshot(eq(SESSION), eq(PROJECT), eq(TOKEN), any(), eq(1));
+        verifyNoInteractions(reporter);
     }
 
     @Test

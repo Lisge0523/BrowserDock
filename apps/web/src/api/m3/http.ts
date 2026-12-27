@@ -6,6 +6,7 @@
  */
 import { API_BASE } from '@/api/client'
 import { getProjectId, getToken } from '@/api/session'
+import { handleUnauthorized, isAuthExemptPath } from '@/api/authRecovery'
 
 export { API_BASE }
 
@@ -116,6 +117,11 @@ export async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const res = await fetch(`${API_BASE}${path}`, { ...init, headers })
   if (!res.ok) {
     const rawBody = await res.text()
+    // 401 统一恢复：登录/注册接口自身除外；只清理「发出该请求时携带的那个 token」对应的会话，
+    // 并发 401 由 handleUnauthorized 去重，避免多次跳转/覆盖重新登录后的新会话。
+    if (res.status === 401 && !isAuthExemptPath(path)) {
+      await handleUnauthorized(token ?? null)
+    }
     throw new ApiError(res.status, rawBody, parseProblem(rawBody, res.status))
   }
   if (res.status === 204) {

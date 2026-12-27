@@ -163,6 +163,8 @@
             :key="sessionId"
             :session-id="sessionId"
             :show-control="false"
+            :show-connect="false"
+            :show-meta="false"
             :show-tip="false"
             :inert="pending.return || pending.stop"
           />
@@ -206,7 +208,8 @@
             <span class="panel-sub timeline-sub">
               <template v-if="runId">
                 <span>每 1 秒增量拉取 · 已加载 {{ events.length }} 条</span>
-                <span v-if="eventsPolling" class="poll-flag poll-flag--on">轮询中</span>
+                <span v-if="eventsPolling && runStatus && isTerminalStatus(runStatus)" class="poll-flag poll-flag--on">终态收尾中</span>
+                <span v-else-if="eventsPolling" class="poll-flag poll-flag--on">轮询中</span>
                 <span v-else-if="runStatus && isTerminalStatus(runStatus)" class="poll-flag">已停止轮询</span>
               </template>
               <template v-else>等待运行开始…</template>
@@ -256,6 +259,7 @@ import EventTimeline from './components/EventTimeline.vue'
 import ResultPanel from './components/ResultPanel.vue'
 import { formatDateTime, isTerminalStatus } from './presentation'
 import { actionErrorFeedback, apiErrorMessage } from './errorMessages'
+import { buildRerunQuery, buildTaskCreateLocation } from './createFlow'
 
 const route = useRoute()
 const router = useRouter()
@@ -388,7 +392,8 @@ async function fetchTask(silent: boolean): Promise<boolean> {
 function scheduleTaskPoll(): void {
   clearTaskTimer()
   if (unloading || notFound.value) return
-  // run 已终态：停止任务详情轮询（事件轮询由 useRunEvents 按同一终态判定自行停止）
+  // run 已终态：停止任务详情轮询（事件轮询由 useRunEvents 继续收尾：收到 run.finished 立即停，
+  // 未见 run.finished 时最多再做 maxTerminalPolls 次终态轮询兜底停）
   if (task.value && isTerminalStatus(run.value?.status)) return
   taskTimer = window.setTimeout(() => {
     taskTimer = null
@@ -403,7 +408,8 @@ async function manualRefresh(): Promise<void> {
 }
 
 // ---------------------------------------------------------------------------
-// 事件流：1s 增量轮询 + 去重由 useRunEvents 负责；hasMore 立即续拉也在内部
+// 事件流：1s 增量轮询 + 去重由 useRunEvents 负责；hasMore=true 立即续拉下一页也在内部；
+// hasMore=false 只结束单轮翻页，不等于停表（须见到 run.finished 或达到终态兜底次数）
 // ---------------------------------------------------------------------------
 function handleNewEvents(batch: TaskEvent[]): void {
   let needRefresh = false
@@ -742,14 +748,9 @@ function goConfirm(): void {
 function onRerun(): void {
   const t = task.value
   if (!t) return
-  // 重新发起 = 新建 task + run：进入创建页并预填目标、开始地址与标题；Profile 需在创建页重新选择（不复用旧版本快照）
-  const query: Record<string, string> = {
-    goal: t.goal,
-    startUrl: t.startUrl,
-  }
-  if (t.title) query.title = t.title.slice(0, 100)
-  if (t.caseId) query.caseId = t.caseId
-  void router.push({ name: 'task-create', query })
+  // 重新发起 = 新建 task + run：保留 goal/startUrl/title/caseId，并带上原任务使用的 Profile 供创建页预填
+  // （Profile 已失效/版本变化时创建页会回退匿名并提示；匿名任务不带 Profile 参数）。
+  void router.push(buildTaskCreateLocation(buildRerunQuery(t)))
 }
 
 // ---------------------------------------------------------------------------

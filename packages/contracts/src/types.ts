@@ -365,7 +365,7 @@ export interface TaskEvent {
   step: number | null
   /** 仅 agent.action 非空 */
   action: ActionType | null
-  /** 仅 run.finished 非空，是本次 run 的终态 */
+  /** 事件记录时 run 的状态快照（nullable）：运行期事件可带 RUNNING，confirm.request 带 WAITING_CONFIRM，run.waiting_config 带 WAITING_CONFIG，run.finished 带终态；run.created 等系统事件可为 null。不要推断为仅 run.finished 非空 */
   status: RunStatus | null
   /** 值域按 type 分派：agent.observe→StepErrorCode(5) 那一套；run.finished→RunFailReason(13) 那一套；run.waiting_config→C5 的 profile 三码。同一事件只能取它自己那一套里的码；三套值域互不相交，但 enum 只能校验「值在并集内」，校验不了「这个值配这个 type」——跨套用错靠 switch(type) 分流 + code review 拦，不要指望类型系统。同理禁止做全局字符串匹配：两套命名风格不同（LOGIN_REQUIRED 大写 vs profile-login-required kebab），语义也不同（前者终态、后者可恢复），不可互相替代 */
   errorCode: 'LIMIT_STEPS' | 'LIMIT_TIME' | 'LIMIT_BUDGET' | 'MODEL_ERROR' | 'MODEL_OUTPUT_INVALID' | 'MODEL_THROTTLED' | 'SESSION_LOST' | 'SESSION_EXPIRED' | 'REJECTED_TWICE' | 'USER_STOP' | 'LOGIN_REQUIRED' | 'PROFILE_DELETED' | 'INTERNAL' | 'OBSERVATION_STALE' | 'SESSION_STATE_CONFLICT' | 'STALE_REF' | 'ACTION_FAILED' | 'OBSERVE_FAILED' | 'profile-version-conflict' | 'profile-not-verified' | 'profile-login-required' | null

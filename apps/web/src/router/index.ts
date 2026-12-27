@@ -15,6 +15,7 @@ import WorkflowListView from '@/views/M5/WorkflowListView.vue'
 import WorkflowEditView from '@/views/M5/WorkflowEditView.vue'
 import WorkflowDetailView from '@/views/M5/WorkflowDetailView.vue'
 import { getToken } from '@/api/session'
+import { installUnauthorizedRecovery } from '@/api/authRecovery'
 
 /**
  * 12 个页面路由一次建齐，与产品方案第 4 章模块边界一一对应。
@@ -49,6 +50,14 @@ const routes: RouteRecordRaw[] = [
 const router = createRouter({
   history: createWebHistory(),
   routes,
+})
+
+// 接口层（apps/web/src/api/m3/http.ts）收到 401 时通过这里回到登录页并带上原地址回跳。
+// 反向注册而不是在 api 层 import router，避免 router → views → api → router 的循环依赖。
+installUnauthorizedRecovery({
+  getCurrentPath: () => router.currentRoute.value.fullPath,
+  navigateToLogin: (redirect) =>
+    router.replace(redirect ? { path: '/login', query: { redirect } } : { path: '/login' }),
 })
 
 /**

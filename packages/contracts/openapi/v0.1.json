@@ -3699,7 +3699,7 @@
           "actor": { "type": "string", "enum": ["AGENT", "HUMAN", "SYSTEM"] },
           "step": { "type": "integer", "nullable": true, "description": "步序号，从 1 起；run 级事件（run.created / run.finished / run.waiting_config）为 null。字段名就叫 step，不带 Id 后缀——它是序号不是实体主键" },
           "action": { "allOf": [{ "$ref": "#/components/schemas/ActionType" }], "nullable": true, "description": "仅 agent.action 非空" },
-          "status": { "allOf": [{ "$ref": "#/components/schemas/RunStatus" }], "nullable": true, "description": "仅 run.finished 非空，是本次 run 的终态" },
+          "status": { "allOf": [{ "$ref": "#/components/schemas/RunStatus" }], "nullable": true, "description": "事件记录时 run 的状态快照（nullable）：运行期事件可带 RUNNING，confirm.request 带 WAITING_CONFIRM，run.waiting_config 带 WAITING_CONFIG，run.finished 带终态；run.created 等系统事件可为 null。不要推断为仅 run.finished 非空" },
           "errorCode": {
             "type": "string",
             "nullable": true,

@@ -43,9 +43,11 @@ import org.springframework.stereotype.Component;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.EnumSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 /**
  * M3 运行执行器：调度线程真正执行的 Agent 循环（详细设计 05 §2/§3）。
@@ -302,7 +304,7 @@ public class RunExecutor {
             if (LoginWallDetector.detected(profileSite, obs)) {
                 if (handle.isCancelled()) return;
                 if (registry.isTakeoverPending(runId)) continue;
-                screenshots.capture(steps);
+                screenshots.captureTerminal(steps, TerminalEvidence.LOGIN_WALL);
                 if (finisher.finishFailed(runId, RunFailReason.LOGIN_REQUIRED, "页面要求重新登录，请验证 Profile 后重新发起任务")) {
                     reportObservationBestEffort(task, runId, "LOGIN_REQUIRED", steps);
                 }
@@ -341,7 +343,7 @@ public class RunExecutor {
                 continue;
             }
             if (failure != null) {
-                screenshots.capture(steps);
+                screenshots.captureTerminal(steps, TerminalEvidence.MODEL_FAILURE);
                 if (failure instanceof ModelThrottledException) {
                     finisher.finishFailed(runId, RunFailReason.MODEL_THROTTLED, safeMessage("模型限流重试耗尽: " + failure.getMessage()));
                 } else if (failure instanceof ModelCallException) {
@@ -359,7 +361,7 @@ public class RunExecutor {
             // 预算在模型调用后立即复核（超预算的决策不再执行）
             if (budget != null && usage.tokensUsed() >= budget) {
                 persistProgress(runId, steps, usage, startedAt);
-                screenshots.capture(steps);
+                screenshots.captureTerminal(steps, TerminalEvidence.LIMIT_BUDGET);
                 finisher.finishFailed(runId, RunFailReason.LIMIT_BUDGET, "达到 token 预算 " + budget);
                 return;
             }
@@ -373,7 +375,7 @@ public class RunExecutor {
                 invalidOutputs++;
                 persistProgress(runId, steps, usage, startedAt);
                 if (invalidOutputs >= MAX_INVALID_OUTPUT_ATTEMPTS) {
-                    screenshots.capture(steps);
+                    screenshots.captureTerminal(steps, TerminalEvidence.MODEL_OUTPUT_INVALID);
                     finisher.finishFailed(runId, RunFailReason.MODEL_OUTPUT_INVALID,
                             safeMessage("模型输出连续不合法: " + ex.getMessage()));
                     return;
@@ -396,7 +398,7 @@ public class RunExecutor {
                 Map<String, Object> result = action.result() != null ? action.result() : action.args();
                 String summary = action.rationale() != null && !action.rationale().isBlank()
                         ? action.rationale() : "任务完成";
-                screenshots.capture(steps);
+                screenshots.captureTerminal(steps, TerminalEvidence.FINISH);
                 finisher.finishSucceeded(runId, result == null ? new LinkedHashMap<>() : result, summary);
                 return;
             }
@@ -772,13 +774,29 @@ public class RunExecutor {
 
     // ------------------------------------------------------------------ helpers
 
-    /** 每个执行循环独享。动作后取证，直接结束或首次决策失败时补第 1 帧。 */
+    /** 与动作帧分开记账的终态/强制证据类型；每次运行每个终点至多一张。 */
+    private enum TerminalEvidence {
+        LOGIN_WALL,
+        MODEL_FAILURE,
+        LIMIT_BUDGET,
+        MODEL_OUTPUT_INVALID,
+        FINISH
+    }
+
+    /** 每个执行循环独享。动作后取证；登录墙、模型失败等终态单独补证据帧，步骤号等于已完成动作步数。 */
     private final class StepScreenshots {
         private final RunRegistry.RunHandle handle;
         private final String sessionId;
         private final String projectId;
         private final String token;
-        private int lastStep;
+        /** 最近一次成功持久化的动作/提取/确认帧步号；仅成功落库后推进，用于按步去重。 */
+        private int lastActionStep = -1;
+        /** 最近一次发起过取帧的步号（无论成功、快照失败还是持久化失败），finish 用它复用当前步证据。 */
+        private int lastAttemptStep = -1;
+        /** 截至该步的持久化结果不确定（提交可能已成功）；本轮自动循环不再重复写这些步。 */
+        private int persistUncertainThroughStep = -1;
+        private final Set<TerminalEvidence> attemptedTerminal = EnumSet.noneOf(TerminalEvidence.class);
+        private final Set<TerminalEvidence> persistedTerminal = EnumSet.noneOf(TerminalEvidence.class);
         private long lastAttemptNanos;
 
         StepScreenshots(RunRegistry.RunHandle handle, String sessionId, String projectId, String token) {
@@ -788,10 +806,42 @@ public class RunExecutor {
             this.token = token;
         }
 
-        String capture(int steps) {
-            int step = Math.max(1, steps);
-            if (step <= lastStep || handle.isCancelled()) return null;
-            lastStep = step;
+        /**
+         * 动作/提取/确认帧：每步至多一张，只有持久化成功才占用步号。
+         * 失败不占位，后续合法补帧仍可进行；持久化结果不确定时由
+         * {@link #persistUncertainThroughStep} 阻止同一步的自动重复提交，留给后续步骤重试。
+         */
+        String capture(int step) {
+            if (handle.isCancelled() || step <= lastActionStep || step <= persistUncertainThroughStep) return null;
+            String key = captureAndPersist(step);
+            if (key != null) lastActionStep = Math.max(lastActionStep, step);
+            return key;
+        }
+
+        /**
+         * 终态/强制证据帧：去重维度是“终点类型”而非动作步号，避免第 1 步动作帧落库后，
+         * 同一步的登录墙/模型失败/预算耗尽/连续非法输出证据补帧被吞。同一终点至多尝试一张。
+         * 步骤号沿用已完成动作步数 steps（可为 0），与 LOGIN_REQUIRED 上报的 stepIndex 一致。
+         */
+        String captureTerminal(int steps, TerminalEvidence evidence) {
+            if (handle.isCancelled()) return null;
+            if (attemptedTerminal.contains(evidence) || persistedTerminal.contains(evidence)) return null;
+            int step = Math.max(0, steps);
+            if (step <= persistUncertainThroughStep) return null;
+            if (evidence == TerminalEvidence.FINISH && lastAttemptStep >= step) {
+                // finish 不改变页面：当前步的证据帧已由动作/提取/确认流程取过（成功则复用该帧，
+                // 失败则沿用当次失败结论），不再对同一页重复取帧或提交；若当前步从未取过帧
+                // （如 0 步直接 finish、未知动作之后），仍补一张终态帧。
+                return null;
+            }
+            attemptedTerminal.add(evidence);
+            String key = captureAndPersist(step);
+            if (key != null) persistedTerminal.add(evidence);
+            return key;
+        }
+
+        private String captureAndPersist(int step) {
+            lastAttemptStep = Math.max(lastAttemptStep, step);
             // 导航期间 M2 可能暂时没有帧。只重试取帧，不重试结果不确定的数据库提交。
             for (int attempt = 1; attempt <= 2; attempt++) {
                 if (lastAttemptNanos != 0) {
@@ -812,6 +862,11 @@ public class RunExecutor {
                     return key;
                 } catch (RuntimeException ex) {
                     int status = ex instanceof M3ClientException client ? client.status() : -1;
+                    if ("persist".equals(phase)) {
+                        // 提交结果不确定（可能已落库）：本次调用不重试，同一轮自动循环也不对
+                        // 这些步再次提交；失败不推进 lastActionStep，后续步骤仍会重新尝试取帧。
+                        persistUncertainThroughStep = Math.max(persistUncertainThroughStep, step);
+                    }
                     boolean retry = attempt == 1 && phase.equals("snapshot")
                             && (status == 0 || status == 429 || status >= 500)
                             && !handle.isCancelled() && !registry.isTakeoverPending(handle.runId());

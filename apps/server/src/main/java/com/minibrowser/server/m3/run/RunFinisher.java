@@ -22,6 +22,8 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.dao.OptimisticLockingFailureException;
 import org.springframework.stereotype.Component;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 import java.time.Duration;
 import java.time.Instant;
@@ -29,6 +31,7 @@ import java.time.temporal.ChronoUnit;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
  * 集中终态收尾：写 run.finished（唯一最后事件）、failure_seq、evidence_retention_until、result、duration、tokens，
@@ -38,7 +41,9 @@ import java.util.Objects;
  * <ul>
  *   <li>普通成功/失败：调用方不要预先改状态；本类用 casStatus(非终态→SUCCEEDED/FAILED) 或 casStop 抢占，只有一个赢家写 run.finished。</li>
  *   <li>拒绝满 2 次：ControlService 先 casConfirmReject(→FAILED) 并写 confirm.resolved，再调 {@link #finishRejectedTwice(String)}；
- *       它也兼容 run 仍为 WAITING_CONFIRM 的情况（自行 casConfirmReject）。</li>
+ *       它也兼容 run 仍为 WAITING_CONFIRM 的情况（自行 casConfirmReject）。拒绝终态的进程内/远程副作用
+ *       （{@code registry.cancel} 与 best-effort {@code stopSession}）延迟到当前本地事务成功提交后执行，
+ *       事务回滚时不执行；没有活动事务同步（直接调用）时仍立即执行。</li>
  * </ul>
  */
 @Component
@@ -299,6 +304,11 @@ public class RunFinisher {
      *   <li>若 run 已终态且已有 run.finished、或被其它终态抢先 → 返回 false，不写第二条 finished。</li>
      * </ul>
      * 不修改 reject_count（除自行 casConfirmReject 的分支外）、不写 confirm.resolved（由 ControlService 写）、不写 run.finished 之外的任何事件。
+     *
+     * <p>副作用时机：CAS、confirm 锚点解析、run.finished 事件与 updateRun 仍在调用方事务内完成；
+     * {@code registry.cancel(runId)} 与 best-effort {@code stopSession} 通过 {@link #runTerminalSideEffects}
+     * 注册为事务 afterCommit 回调（无活动事务同步时立即执行）。本地事务回滚时不会取消执行器句柄或停止 M2 会话，
+     * afterCommit 回调仍运行在 ControlService 的 lockFor/stateLock 内，且其异常只告警不影响事务结果。
      */
     public boolean finishRejectedTwice(String runId) {
         if (runId == null) return false;
@@ -320,7 +330,6 @@ public class RunFinisher {
                 if (n == 0) return false;
                 run = runRepo.findById(runId).orElse(run);
             }
-            registry.cancel(runId);
             Instant now = Instant.now();
             AgentRunEventEntity lastResolved = eventRepo.findTopByRunIdAndTypeOrderBySeqDesc(runId, RunEventType.CONFIRM_RESOLVED.wire()).orElse(null);
             Integer anchor = lastResolved != null && lastResolved.getSeq() != null ? lastResolved.getSeq() : null;
@@ -346,7 +355,7 @@ public class RunFinisher {
                 e.setDurationMs(durationMs == null ? null : durationMs.intValue());
                 e.setEvidenceRetentionUntil(retention);
             });
-            stopSessionBestEffort(run);
+            runTerminalSideEffects(runId, run);
             return true;
         }
     }
@@ -562,6 +571,47 @@ public class RunFinisher {
 
     private Object lockFor(String runId) {
         return registry.stateLock(runId);
+    }
+
+    /**
+     * 把终态副作用（取消/唤醒运行循环、best-effort 停止 M2 会话）延迟到当前 Spring 事务成功提交之后执行：
+     * <ul>
+     *   <li>存在活动事务同步（如 ControlService 的本地事务）时注册 afterCommit 回调；事务回滚则不执行；</li>
+     *   <li>无活动事务同步（直接调用）时立即执行，保持原有语义；</li>
+     *   <li>回调内任何异常只记录 warn，绝不向外传播，避免已提交的事务被误判为失败而重试；</li>
+     *   <li>同一组副作用最多执行一次。</li>
+     * </ul>
+     */
+    private void runTerminalSideEffects(String runId, AgentRunEntity run) {
+        AtomicBoolean executed = new AtomicBoolean(false);
+        Runnable effects = () -> {
+            if (!executed.compareAndSet(false, true)) return;
+            try {
+                registry.cancel(runId);
+            } catch (RuntimeException ex) {
+                log.warn("m3 terminal side effect cancel failed runId={}: {}", runId, ex.toString());
+            }
+            try {
+                stopSessionBestEffort(run);
+            } catch (RuntimeException ex) {
+                log.warn("m3 terminal side effect stopSession failed runId={}: {}", runId, ex.toString());
+            }
+        };
+        if (TransactionSynchronizationManager.isSynchronizationActive()) {
+            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                @Override
+                public void afterCommit() {
+                    try {
+                        effects.run();
+                    } catch (Throwable ex) {
+                        // afterCommit 阶段事务已提交，任何异常都不能再外抛，避免调用方误判为事务失败而重试。
+                        log.warn("m3 terminal side effects after commit failed runId={}: {}", runId, ex.toString());
+                    }
+                }
+            });
+        } else {
+            effects.run();
+        }
     }
 
     /** M2 stopSession best-effort：404/409 吞掉，其它只 warn；永不抛。 */
