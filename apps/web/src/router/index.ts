@@ -2,6 +2,7 @@ import { createRouter, createWebHistory, type RouteRecordRaw } from 'vue-router'
 import M3HomeView from '@/views/M3/HomeView.vue'
 import M3TaskListView from '@/views/M3/TaskListView.vue'
 import M3TaskCreateView from '@/views/M3/TaskCreateView.vue'
+import { forwardTaskGoal } from '@/views/M3/createFlow'
 import M3TaskDetailView from '@/views/M3/TaskDetailView.vue'
 import M3ApprovalView from '@/views/M3/ApprovalView.vue'
 import M2SessionsPage from '@/views/M2/SessionsPage.vue'
@@ -51,6 +52,8 @@ const router = createRouter({
   history: createWebHistory(),
   routes,
 })
+
+router.beforeEach(forwardTaskGoal)
 
 // 接口层（apps/web/src/api/m3/http.ts）收到 401 时通过这里回到登录页并带上原地址回跳。
 // 反向注册而不是在 api 层 import router，避免 router → views → api → router 的循环依赖。

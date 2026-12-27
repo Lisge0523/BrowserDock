@@ -22,6 +22,7 @@ const {
   buildGoalCreateQuery,
   buildRerunQuery,
   buildTaskCreateLocation,
+  forwardTaskGoal,
   goalFromTaskCreateHash,
 } = await server.ssrLoadModule('/src/views/M3/createFlow.ts')
 const { emptyProfileChoice, resolveProfilePrefill, validateProfileSelection, buildProfilePayload } =
@@ -264,6 +265,50 @@ test('创建页 hash 目标：重新发起的长目标可完整读回，畸形 h
   assert.equal(goalFromTaskCreateHash('#goal=***'), '')
   assert.equal(goalFromTaskCreateHash('#goal=SGVsbG8='), '')
   assert.equal(goalFromTaskCreateHash('#goal=_w'), '')
+})
+
+test('未登录及 401 回跳时，2000 字长目标始终留在片段，刷新登录页后可读回', async () => {
+  const goal = '测'.repeat(2000)
+  const location = buildTaskCreateLocation({
+    goal, title: '题'.repeat(100), profileId: 'prof_demo', profileVersion: '1', startUrl: 'https://example.com/',
+  })
+  function makeRouter() {
+    const router = createRouter({
+      history: createMemoryHistory(),
+      routes: [
+        { path: '/tasks/new', name: 'task-create', component: {} },
+        { path: '/login', component: {} },
+        { path: '/settings', component: {} },
+      ],
+    })
+    router.beforeEach(forwardTaskGoal)
+    return router
+  }
+  for (const unauthenticated of [true, false]) {
+    const router = makeRouter()
+    if (unauthenticated) {
+      router.beforeEach((to) => to.path === '/login' || { path: '/login', query: { redirect: to.fullPath } })
+      await router.push(location)
+    } else {
+      await router.push(location)
+      await router.replace({ path: '/login', query: { redirect: router.currentRoute.value.fullPath } })
+    }
+    const login = router.currentRoute.value
+    assert.equal(login.path, '/login')
+    assert.equal(login.hash, location.hash)
+    assert.equal(login.query.redirect, router.resolve(location).fullPath.split('#')[0])
+    const requestPath = login.fullPath.split('#')[0]
+    assert.ok(requestPath.length < 2048)
+    assert.ok(!requestPath.includes(location.hash.slice(6)))
+    const refreshed = makeRouter()
+    await refreshed.push(login.fullPath)
+    await refreshed.replace(refreshed.currentRoute.value.query.redirect)
+    assert.equal(goalFromTaskCreateHash(refreshed.currentRoute.value.hash), goal)
+    assert.equal(refreshed.currentRoute.value.query.profileId, 'prof_demo')
+    await refreshed.push(login.fullPath)
+    await refreshed.replace('/settings')
+    assert.equal(refreshed.currentRoute.value.hash, '')
+  }
 })
 
 test('创建页 hash 长目标：经 vue-router push、刷新/重新解析后含特殊字符仍完整', async () => {

@@ -1,4 +1,5 @@
 import type { TaskDetail } from '@contracts/types'
+import type { NavigationGuard } from 'vue-router'
 
 /**
  * 创建页自由目标的硬上限：与 openapi RunTaskRequest.goal(maxLength=2000) 及服务端
@@ -17,6 +18,27 @@ export const TITLE_MAX_LENGTH = 100
 export const GOAL_QUERY_MAX_ENCODED_LENGTH = 2048
 const GOAL_HASH_PREFIX = '#goal='
 const BASE64URL_ALPHABET = /^[A-Za-z0-9_-]+$/
+
+/**
+ * 登录页把 redirect 放在查询串里。进入登录页前将创建页的长目标移回片段，
+ * 登录后只在回到原创建地址时恢复。两次导航都不把目标发给服务器。
+ */
+export const forwardTaskGoal: NavigationGuard = (to, from) => {
+  const redirect = to.query.redirect
+  if (to.path === '/login' && typeof redirect === 'string') {
+    const hashAt = redirect.indexOf('#')
+    if (hashAt < 0) return
+    const target = redirect.slice(0, hashAt)
+    const hash = redirect.slice(hashAt)
+    if (/^\/tasks\/new\/?(?:\?|$)/i.test(target) && hash.startsWith(GOAL_HASH_PREFIX)) {
+      return { path: to.path, query: { ...to.query, redirect: target }, hash }
+    }
+  }
+  if (from.path === '/login' && from.hash.startsWith(GOAL_HASH_PREFIX) &&
+      to.name === 'task-create' && !to.hash && from.query.redirect === to.fullPath) {
+    return { path: to.path, query: to.query, hash: from.hash }
+  }
+}
 
 /**
  * hash 载荷使用 UTF-8 base64url（仅 A-Za-z0-9_-，无 % & + = #）。
