@@ -17,8 +17,8 @@
       </div>
       <div class="shot-sub">
         <span>seq {{ seq }}</span>
-        <span v-if="dimensionText"> · {{ dimensionText }}</span>
-        <span v-if="formatDateTime(ts)"> · {{ formatDateTime(ts) }}</span>
+        <span v-if="dimensionText">· {{ dimensionText }}</span>
+        <span v-if="formatDateTime(ts)">· {{ formatDateTime(ts) }}</span>
       </div>
       <div class="shot-actions">
         <el-button v-if="objectUrl" size="small" text type="primary" @click="openPreview">新窗口查看</el-button>
@@ -188,10 +188,10 @@ defineExpose({ reload: load })
   font-size: 12px;
   line-height: 1.6;
   text-align: center;
-  color: #909399;
+  color: var(--muted);
 }
 .shot-placeholder--error {
-  color: #f56c6c;
+  color: var(--el-color-danger);
 }
 .shot-meta {
   display: flex;
@@ -212,11 +212,11 @@ defineExpose({ reload: load })
 }
 .shot-size {
   font-size: 12px;
-  color: #909399;
+  color: var(--muted);
 }
 .shot-sub {
   font-size: 12px;
-  color: #909399;
+  color: var(--muted);
 }
 .shot-actions {
   display: flex;
@@ -226,7 +226,7 @@ defineExpose({ reload: load })
   font-size: 12px;
 }
 .shot-download {
-  color: #409eff;
+  color: var(--el-color-primary);
   text-decoration: none;
 }
 .shot-download:hover {

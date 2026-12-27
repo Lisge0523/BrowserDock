@@ -1,20 +1,21 @@
 <template>
-  <div class="m3-page task-create-page">
-    <div class="page-nav">
-      <router-link :to="{ name: 'tasks' }" class="back-link">← 返回任务列表</router-link>
-    </div>
-
-    <div class="page-head">
-      <h1 class="page-title">创建任务</h1>
-      <p class="page-desc">
-        描述目标、确认运行限制与登录态后提交。提交成功会同时创建 task 与 run，并立即进入任务详情页查看实时画面。
-      </p>
-    </div>
-
-    <!-- 案例上下文 -->
-    <div v-if="casesLoading" class="case-banner case-banner--loading">正在加载案例信息…</div>
+  <div class="task-create-page">
+    <header class="console-heading">
+      <div class="console-actions">
+        <el-button :icon="ArrowLeft" text aria-label="返回任务列表" @click="goBack" />
+        <h1>新建任务</h1>
+      </div>
+      <el-button :disabled="submitting" :icon="Notebook" @click="openCases">从案例填入</el-button>
+    </header>
+    <el-dialog v-model="casePicker" title="案例库" width="520px">
+      <el-skeleton v-if="casesLoading" :rows="3" animated />
+      <el-alert v-else-if="casesError" :title="casesError" type="warning" :closable="false" />
+      <p v-else-if="!cases.length">暂无可用案例，可关闭此窗口后自由填写。</p>
+      <CaseCard v-for="c in cases" :key="c.caseId" :case-item="c" @select="chooseCase" />
+    </el-dialog>
+    <div v-if="casesLoading && !casePicker" class="case-banner case-banner--loading">正在加载案例信息…</div>
     <el-alert
-      v-else-if="casesError"
+      v-else-if="casesError && !casePicker"
       type="error"
       :closable="false"
       show-icon
@@ -23,8 +24,8 @@
     >
       <template #default>
         <div class="alert-actions">
-          <el-button size="small" @click="loadCases(true)">重试</el-button>
-          <span class="alert-tip">也可以不依赖案例，直接填写目标与开始地址。</span>
+          <el-button size="small" @click="loadCases(Boolean(queryCaseId))">重试</el-button>
+          <span class="alert-tip">也可以不依赖案例，直接填写目标与起始网址。</span>
         </div>
       </template>
     </el-alert>
@@ -36,158 +37,144 @@
       :title="`未找到案例「${queryCaseId}」（可能已停用或被删除），已按自由创建处理`"
       class="case-banner-alert"
     />
-    <div v-else-if="activeCase" class="case-banner">
-      <div class="case-banner-head">
-        <el-tag size="small" type="primary" effect="plain">{{ activeCase.code }}</el-tag>
-        <span class="case-banner-title">{{ activeCase.title }}</span>
-      </div>
-      <p v-if="activeCase.description" class="case-banner-desc">{{ activeCase.description }}</p>
-      <p class="case-banner-meta">
-        案例目标模板中的参数占位会按下方填写的参数自动替换为目标文案，替换后仍可在目标输入框中继续修改。
-        开始地址：<span class="mono">{{ activeCase.startUrl }}</span>
-      </p>
-    </div>
 
-    <!-- 1. 任务信息 -->
-    <section class="form-card">
-      <div class="card-head">
-        <h2 class="card-title">任务信息</h2>
-        <span class="card-sub">目标与开始地址为必填项</span>
-      </div>
-
-      <div class="form-item">
-        <label class="form-label" for="m3-create-title">任务标题<span class="optional">（可选）</span></label>
-        <el-input
-          id="m3-create-title"
-          v-model="form.title"
-          placeholder="留空时取目标前 40 字"
-          maxlength="100"
-          show-word-limit
-          clearable
-          :disabled="submitting"
-        />
-        <div v-if="titleError" class="field-error">{{ titleError }}</div>
-      </div>
-
-      <!-- 案例参数 -->
-      <div v-if="activeCase && activeCase.params && activeCase.params.length > 0" class="form-item">
-        <div class="form-label">案例参数<span class="required">*</span></div>
-        <CaseParamForm
-          :model-value="paramValues"
-          :params="activeCase.params"
-          :disabled="submitting"
-          @update:model-value="onParamValuesChange"
-        />
-        <div v-if="paramError" class="field-error">{{ paramError }}</div>
-        <div v-if="templateDirtyHint" class="template-hint">
-          <span>当前目标文案与按参数默认生成的结果不同，未自动覆盖。</span>
-          <el-button size="small" text type="primary" :disabled="submitting" @click="regenerateGoal">
-            用当前参数重新生成目标
-          </el-button>
-        </div>
-      </div>
-
-      <div class="form-item">
-        <label class="form-label" for="m3-create-goal">任务目标<span class="required">*</span></label>
-        <div id="m3-create-goal">
-          <GoalInput
-            v-model="form.goal"
-            placeholder="描述你希望浏览器完成的任务，越具体越好，例如：打开 https://example.com 搜索「机械键盘」，提取前 3 个商品的名称与价格"
-            :rows="5"
-            :maxlength="GOAL_MAX_LENGTH"
+    <div class="edit-layout">
+      <section>
+        <div class="form-item">
+          <label class="form-label" for="m3-create-title">
+            任务名称
+            <span class="optional">（可选）</span>
+          </label>
+          <el-input
+            id="m3-create-title"
+            v-model="form.title"
+            placeholder="留空时取目标前 40 字"
+            maxlength="100"
+            show-word-limit
+            clearable
             :disabled="submitting"
-            @submit="submit"
           />
+          <div v-if="titleError" class="field-error">{{ titleError }}</div>
         </div>
-        <div v-if="goalError" class="field-error">{{ goalError }}</div>
-      </div>
 
-      <div class="form-item">
-        <label class="form-label" for="m3-create-url">开始地址<span class="required">*</span></label>
-        <el-input
-          id="m3-create-url"
-          v-model="form.startUrl"
-          placeholder="https://example.com"
-          clearable
-          :disabled="submitting"
-          @keyup.enter="submit"
+        <div class="form-item">
+          <label class="form-label" for="m3-create-url">
+            起始网址
+            <span class="required">*</span>
+          </label>
+          <el-input
+            id="m3-create-url"
+            v-model="form.startUrl"
+            placeholder="https://example.com"
+            clearable
+            :disabled="submitting"
+            @keyup.enter="submit"
+          />
+          <div v-if="startUrlError" class="field-error" role="alert">{{ startUrlError }}</div>
+        </div>
+        <!-- 案例参数 -->
+        <div v-if="activeCase && activeCase.params && activeCase.params.length > 0" class="form-item">
+          <CaseParamForm
+            :model-value="paramValues"
+            :params="activeCase.params"
+            :disabled="submitting"
+            @update:model-value="onParamValuesChange"
+          />
+          <div v-if="paramError" class="field-error">{{ paramError }}</div>
+          <div v-if="templateDirtyHint" class="template-hint">
+            <span>当前目标文案与按参数默认生成的结果不同，未自动覆盖。</span>
+            <el-button size="small" text type="primary" :disabled="submitting" @click="regenerateGoal">
+              用当前参数重新生成目标
+            </el-button>
+          </div>
+        </div>
+
+        <div class="form-item">
+          <label class="form-label" for="m3-create-goal">
+            任务目标
+            <span class="required">*</span>
+          </label>
+          <div id="m3-create-goal">
+            <GoalInput
+              v-model="form.goal"
+              placeholder="说明希望浏览器完成的操作和返回的结果"
+              :rows="4"
+              :maxlength="GOAL_MAX_LENGTH"
+              :disabled="submitting"
+              @submit="submit"
+            />
+          </div>
+          <div v-if="goalError" class="field-error">{{ goalError }}</div>
+        </div>
+      </section>
+      <aside>
+        <h2>运行设置</h2>
+        <div class="form-label">登录档案</div>
+        <el-alert
+          v-if="profileNotice"
+          type="warning"
+          :closable="false"
+          show-icon
+          :title="profileNotice"
+          class="profile-prefill-alert"
         />
-        <div class="field-hint">必须是 http:// 或 https:// 开头的完整网址；选择案例时会带入其默认开始地址，可按需修改。</div>
-        <div v-if="startUrlError" class="field-error">{{ startUrlError }}</div>
-      </div>
-    </section>
+        <ProfileSelector
+          v-model="profileChoice"
+          :profiles="profiles"
+          :loading="profilesLoading"
+          :load-error="profilesError"
+          :disabled="submitting"
+          :external-errors="profileErrors"
+          @refresh="loadProfiles"
+        />
 
-    <!-- 2. 运行限制 -->
-    <section class="form-card">
-      <div class="card-head">
-        <h2 class="card-title">运行限制</h2>
-        <span class="card-sub">超过任一限制时任务会失败结束，可按需要调整</span>
-      </div>
-      <LimitForm v-model="limits" :disabled="submitting" :external-errors="limitErrors" />
-    </section>
-
-    <!-- 3. 登录态 Profile -->
-    <section class="form-card">
-      <div class="card-head">
-        <h2 class="card-title">登录态 Profile</h2>
-        <span class="card-sub">可选：目标站点需要登录时使用</span>
-      </div>
-      <el-alert
-        v-if="profileNotice"
-        type="warning"
-        :closable="false"
-        show-icon
-        :title="profileNotice"
-        class="profile-prefill-alert"
-      />
-      <ProfileSelector
-        v-model="profileChoice"
-        :profiles="profiles"
-        :loading="profilesLoading"
-        :load-error="profilesError"
-        :disabled="submitting"
-        :external-errors="profileErrors"
-        @refresh="loadProfiles"
-      />
-    </section>
-
-    <!-- 提交区 -->
-    <section class="submit-bar">
-      <el-alert
-        v-if="submitError"
-        type="error"
-        :closable="false"
-        show-icon
-        :title="submitError"
-        class="submit-alert"
-      >
-        <template v-if="submitErrorHint" #default>
-          <div class="submit-alert-hint">{{ submitErrorHint }}</div>
-        </template>
-      </el-alert>
-      <el-alert
-        v-else-if="attempted && hasErrors"
-        type="warning"
-        :closable="false"
-        show-icon
-        title="请先修正表单中标红的问题，再提交任务"
-        class="submit-alert"
-      />
-      <div class="submit-actions">
-        <span class="submit-tip">提交成功后将跳转到任务详情页；400/429/403 失败不会丢失已填写内容，可直接修改后重试；登录失效（401）会清理登录信息并跳转登录页，重新登录后需重新填写并提交。</span>
-        <div class="submit-buttons">
-          <el-button :disabled="submitting" @click="goBack">取消</el-button>
-          <el-button type="primary" :loading="submitting" :disabled="submitting" @click="submit">
-            {{ submitting ? '正在提交…' : '提交任务' }}
-          </el-button>
-        </div>
-      </div>
-    </section>
+        <LimitForm v-model="limits" :disabled="submitting" :external-errors="limitErrors" />
+        <section class="submit-bar">
+          <el-alert
+            v-if="submitError"
+            type="error"
+            :closable="false"
+            show-icon
+            :title="submitError"
+            class="submit-alert"
+          >
+            <template v-if="submitErrorHint" #default>
+              <div class="submit-alert-hint">{{ submitErrorHint }}</div>
+            </template>
+          </el-alert>
+          <el-alert
+            v-else-if="attempted && hasErrors"
+            type="warning"
+            :closable="false"
+            show-icon
+            title="请先修正表单中标红的问题，再提交任务"
+            class="submit-alert"
+          />
+          <div class="submit-actions">
+            <div class="submit-buttons">
+              <el-button :disabled="submitting" @click="goBack">取消</el-button>
+              <el-button
+                type="primary"
+                :icon="VideoPlay"
+                :loading="submitting"
+                :disabled="submitting"
+                @click="submit"
+              >
+                {{ submitting ? '正在提交…' : '开始运行' }}
+              </el-button>
+            </div>
+          </div>
+        </section>
+      </aside>
+    </div>
   </div>
 </template>
 
 <script setup lang="ts">
-import { computed, onBeforeUnmount, reactive, ref, watch } from 'vue'
+import { ElMessageBox } from 'element-plus'
+import { ArrowLeft, Notebook, VideoPlay } from '@element-plus/icons-vue'
+import CaseCard from './components/CaseCard.vue'
+import { nextTick, computed, onBeforeUnmount, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import type { CaseItem, ProfileMeta, RunTaskRequest } from '@contracts/types'
 import { asApiError, isAbortError } from '@/api/m3/http'
@@ -589,7 +576,11 @@ async function submit(): Promise<void> {
   attempted.value = true
   submitError.value = ''
   submitErrorHint.value = ''
-  if (hasErrors.value) return
+  if (hasErrors.value) {
+    await nextTick()
+    document.querySelector('.task-create-page :is(.field-error,.profile-error,.limit-error)')?.scrollIntoView({ block: 'center' })
+    return
+  }
 
   const limitPayload = buildLimitPayload(limits.value)
   if (!limitPayload) return
@@ -626,6 +617,25 @@ async function submit(): Promise<void> {
   } finally {
     submitting.value = false
   }
+}
+
+const casePicker = ref(false)
+async function openCases() {
+  casePicker.value = true
+  if (!casesLoaded.value || casesError.value) await loadCases(false)
+}
+async function chooseCase(item: CaseItem) {
+  if (form.goal.trim() || form.startUrl.trim() || form.title.trim() || profileChoice.value.mode !== 'none' || JSON.stringify(limits.value) !== JSON.stringify(defaultLimitForm())) {
+    try {
+      await ElMessageBox.confirm('新案例会替换当前任务内容和运行设置。', '替换当前草稿？', {
+        confirmButtonText: '替换', cancelButtonText: '保留草稿',
+      })
+    } catch { return }
+  }
+  casePicker.value = false
+  const to = { name: 'task-create', query: { caseId: item.caseId } }
+  if (route.fullPath === router.resolve(to).fullPath) applyQueryToForm()
+  else await router.push(to)
 }
 
 function goBack(): void {
@@ -700,198 +710,117 @@ onBeforeUnmount(() => {
 
 <style scoped>
 .task-create-page {
-  display: flex;
-  flex-direction: column;
-  gap: 16px;
-  max-width: 920px;
+  max-width: 1150px;
+  margin: auto;
+  padding: 0 var(--gutter);
 }
-.page-nav {
-  line-height: 1;
+.console-heading {
+  min-height: 76px;
+  border-bottom: 1px solid var(--line);
 }
-.back-link {
-  font-size: 13px;
-  color: #606266;
-  text-decoration: none;
+.edit-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 365px;
+  gap: 46px;
+  padding: 4px 0 32px;
 }
-.back-link:hover {
-  color: #409eff;
+.edit-layout > * {
+  min-width: 0;
 }
-.page-head .page-title {
-  margin: 0 0 6px;
-  font-size: 20px;
-  font-weight: 700;
-  color: #1f2d3d;
+aside {
+  border-left: 1px solid var(--line);
+  padding-left: 28px;
 }
-.page-desc {
-  margin: 0;
-  font-size: 13px;
-  line-height: 1.7;
-  color: #909399;
-}
-.case-banner {
-  padding: 14px 16px;
-  background: #f5faff;
-  border: 1px solid #d9ecff;
-  border-radius: 10px;
-}
-.case-banner--loading {
-  font-size: 13px;
-  color: #909399;
-  background: #fafafa;
-  border-color: #ebeef5;
-}
-.case-banner-head {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  flex-wrap: wrap;
-}
-.case-banner-title {
-  font-size: 14px;
-  font-weight: 600;
-  color: #303133;
-}
-.case-banner-desc {
-  margin: 8px 0 0;
-  font-size: 13px;
-  line-height: 1.65;
-  color: #606266;
-}
-.case-banner-meta {
-  margin: 8px 0 0;
-  font-size: 12px;
-  line-height: 1.7;
-  color: #909399;
-  word-break: break-word;
-}
-.case-banner-alert {
-  margin: 0;
-}
-.profile-prefill-alert {
-  margin: 0;
-}
-.alert-actions {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  flex-wrap: wrap;
-  margin-top: 6px;
-}
-.alert-tip {
-  font-size: 12px;
-  color: #909399;
-}
-.mono {
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-  color: #606266;
-  word-break: break-all;
-}
-.form-card {
-  display: flex;
-  flex-direction: column;
-  gap: 16px;
-  padding: 18px 20px 20px;
-  background: #fff;
-  border: 1px solid #ebeef5;
-  border-radius: 10px;
-}
-.card-head {
-  display: flex;
-  align-items: baseline;
-  gap: 10px;
-  flex-wrap: wrap;
-  padding-bottom: 10px;
-  border-bottom: 1px solid #f0f2f5;
-}
-.card-title {
-  margin: 0;
-  font-size: 15px;
-  font-weight: 600;
-  color: #303133;
-}
-.card-sub {
-  font-size: 12px;
-  color: #909399;
+h2 {
+  margin: 0 0 18px;
+  font-size: 17px;
 }
 .form-item {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
+  margin-bottom: 19px;
 }
 .form-label {
+  display: block;
+  margin-bottom: 8px;
+  font-weight: 500;
+}
+.optional,
+.template-hint,
+.case-banner {
   font-size: 13px;
-  font-weight: 600;
-  color: #303133;
+  color: var(--muted);
 }
-.optional {
-  font-weight: 400;
-  color: #909399;
-}
-.required {
-  margin-left: 2px;
-  color: #f56c6c;
-}
-.field-hint {
-  font-size: 12px;
-  line-height: 1.6;
-  color: #909399;
-}
+.required,
 .field-error {
-  font-size: 12px;
-  line-height: 1.6;
-  color: #f56c6c;
-}
-.template-hint {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  flex-wrap: wrap;
-  padding: 6px 10px;
-  font-size: 12px;
-  line-height: 1.6;
-  color: #e6a23c;
-  background: #fdf6ec;
-  border-radius: 6px;
-}
-.submit-bar {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-  padding: 16px 18px;
-  background: #fafbfc;
-  border: 1px solid #eef0f3;
-  border-radius: 10px;
-}
-.submit-alert {
-  margin: 0;
-}
-.submit-alert-hint {
-  font-size: 12px;
-  line-height: 1.6;
-  margin-top: 2px;
-}
-.submit-actions {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  flex-wrap: wrap;
-}
-.submit-tip {
-  font-size: 12px;
-  line-height: 1.6;
-  color: #909399;
-  flex: 1 1 260px;
+  color: var(--el-color-danger);
+  font-size: 13px;
 }
 .submit-buttons {
   display: flex;
-  align-items: center;
-  gap: 10px;
-  margin-left: auto;
 }
-@media (max-width: 720px) {
-  .form-card {
-    padding: 14px 14px 16px;
+.submit-buttons button {
+  height: 42px;
+}
+.submit-buttons .el-button--primary {
+  flex: 1;
+}
+.el-alert,
+.submit-bar {
+  margin: 12px 0;
+}
+.submit-bar {
+  position: sticky;
+  bottom: 0;
+  background: white;
+  padding-block: 10px;
+  z-index: 3;
+}
+.task-create-page :deep(.case-param-grid) {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 14px;
+}
+.task-create-page :deep(.case-param-item) {
+  display: flex;
+  align-items: center;
+  flex-direction: row;
+  gap: 12px;
+  margin: 0;
+}
+.task-create-page :deep(.case-param-item .el-form-item__label) {
+  margin: 0;
+}
+.task-create-page :deep(.case-param-item .el-form-item__content) {
+  min-width: 120px;
+}
+.task-create-page :deep(.param-key) {
+  display: none;
+}
+.task-create-page :deep(.el-input-number) {
+  max-width: 100%;
+}
+@media (max-width: 860px) {
+  .edit-layout {
+    display: block;
+    padding-bottom: 100px;
+  }
+  aside {
+    padding: 18px 0 0;
+    border: 0;
+    border-top: 1px solid var(--line);
+  }
+  .submit-bar {
+    position: fixed;
+    inset: auto 0 0;
+    border-top: 1px solid var(--line);
+    padding: 12px var(--gutter) calc(12px + env(safe-area-inset-bottom));
+    margin: 0;
+  }
+  .task-create-page :deep(input),
+  .task-create-page :deep(textarea) {
+    scroll-margin-bottom: 110px;
+  }
+  .console-heading .el-button {
+    padding-inline: 8px;
   }
 }
 </style>

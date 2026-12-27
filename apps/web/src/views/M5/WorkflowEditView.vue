@@ -1,87 +1,93 @@
 <template>
-  <el-card shadow="never" v-loading="loading">
-    <template #header>
-      <span>{{ isEdit ? '编辑工作流模板' : '新建工作流模板' }}</span>
-    </template>
+  <section v-loading="loading" class="workflow-edit">
+    <header class="console-heading">
+      <h1>{{ isEdit ? '编辑工作流模板' : '新建工作流模板' }}</h1>
+      <router-link to="/workflows">返回工作流</router-link>
+    </header>
+    <el-form :model="form" label-position="top">
+      <div class="editor">
+        <section>
+          <el-form-item label="名称" required>
+            <el-input v-model="form.name" maxlength="128" show-word-limit placeholder="例如，整理图书价格" />
+          </el-form-item>
 
-    <el-form :model="form" label-width="120px">
-      <el-form-item label="名称" required>
-        <el-input v-model="form.name" maxlength="128" show-word-limit placeholder="例如：招聘站投递简历" />
-      </el-form-item>
+          <el-form-item label="描述">
+            <el-input v-model="form.description" type="textarea" :rows="2" maxlength="512" show-word-limit />
+          </el-form-item>
 
-      <el-form-item label="描述">
-        <el-input v-model="form.description" type="textarea" :rows="2" maxlength="512" show-word-limit />
-      </el-form-item>
+          <el-form-item label="任务目标模板" required>
+            <el-input
+              v-model="form.goalTemplate"
+              type="textarea"
+              :rows="3"
+              placeholder="在 {site} 搜索 {keyword}，把前 3 条结果记下来"
+            />
+            <div class="hint">
+              用
+              <code>{参数名}</code>
+              做占位符，运行前在服务端替换成实际值。
+            </div>
+          </el-form-item>
 
-      <el-form-item label="goal 模板" required>
-        <el-input
-          v-model="form.goalTemplate"
-          type="textarea"
-          :rows="3"
-          placeholder="在 {site} 搜索 {keyword}，把前 3 条结果记下来"
-        />
-        <div class="hint">用 <code>{参数名}</code> 做占位符，运行前在服务端替换成实际值。</div>
-      </el-form-item>
+          <el-form-item label="起始网址模板" required>
+            <el-input v-model="form.startUrlTemplate" placeholder="https://example.com/search?q={keyword}" />
+          </el-form-item>
 
-      <el-form-item label="startUrl 模板" required>
-        <el-input v-model="form.startUrlTemplate" placeholder="https://example.com/search?q={keyword}" />
-      </el-form-item>
-
-      <el-form-item label="参数定义">
-        <div class="params">
-          <div v-for="(p, i) in form.inputParams" :key="i" class="param-row">
-            <el-input v-model="p.name" placeholder="参数名" style="width: 160px" />
-            <el-select v-model="p.type" style="width: 120px">
-              <el-option label="string" value="string" />
-              <el-option label="number" value="number" />
-              <el-option label="boolean" value="boolean" />
+          <el-form-item label="参数定义">
+            <div class="params">
+              <div v-for="(p, i) in form.inputParams" :key="i" class="param-row">
+                <el-input v-model="p.name" placeholder="参数名" style="width: 160px" />
+                <el-select v-model="p.type" style="width: 120px">
+                  <el-option label="string" value="string" />
+                  <el-option label="number" value="number" />
+                  <el-option label="boolean" value="boolean" />
+                </el-select>
+                <el-input v-model="p.default" placeholder="默认值（可空）" style="width: 180px" />
+                <el-checkbox v-model="p.required">必填</el-checkbox>
+                <el-button link type="danger" @click="form.inputParams.splice(i, 1)">删除</el-button>
+              </div>
+              <el-button link type="primary" @click="addParam">+ 添加参数</el-button>
+            </div>
+          </el-form-item>
+        </section>
+        <aside>
+          <el-form-item label="登录档案">
+            <el-select
+              v-model="profileKey"
+              :loading="profilesLoading"
+              clearable
+              filterable
+              placeholder="匿名访问"
+              style="width: 460px"
+            >
+              <el-option v-for="opt in profileOptions" :key="opt.key" :label="opt.label" :value="opt.key" />
             </el-select>
-            <el-input v-model="p.default" placeholder="默认值（可空）" style="width: 180px" />
-            <el-checkbox v-model="p.required">必填</el-checkbox>
-            <el-button link type="danger" @click="form.inputParams.splice(i, 1)">删除</el-button>
-          </div>
-          <el-button link type="primary" @click="addParam">+ 添加参数</el-button>
-        </div>
-      </el-form-item>
+            <div class="hint">保存时会绑定档案当前版本。档案更新后请重新选择。</div>
+          </el-form-item>
 
-      <el-form-item label="Profile">
-        <el-select
-          v-model="profileKey"
-          :loading="profilesLoading"
-          clearable
-          filterable
-          placeholder="不绑定 Profile（需要登录态的任务才选）"
-          style="width: 460px"
-        >
-          <el-option v-for="opt in profileOptions" :key="opt.key" :label="opt.label" :value="opt.key" />
-        </el-select>
-        <div class="hint">
-          选项来自 M6 的 Profile 列表；保存的是 profileId + 该 Profile 当前的版本号（成对存，M3 对这两个字段做成对强校验）。
-          Profile 更新后旧版本会失效，运行时报 profile-version-invalid 时回来重选一次即可。
-        </div>
-      </el-form-item>
+          <el-form-item label="输出格式">
+            <el-input v-model="form.outputFormat" placeholder="例如：返回 JSON 数组，字段 title/url" />
+          </el-form-item>
 
-      <el-form-item label="输出格式">
-        <el-input v-model="form.outputFormat" placeholder="例如：返回 JSON 数组，字段 title/url" />
-      </el-form-item>
+          <el-form-item label="默认上限">
+            <div class="limits">
+              <span>步骤</span>
+              <el-input-number v-model="form.maxSteps" :min="1" :max="60" />
+              <span>时长（秒）</span>
+              <el-input-number v-model="form.deadlineSeconds" :min="60" :max="3600" />
+              <span>Token 预算</span>
+              <el-input-number v-model="form.budgetTokens" :min="10000" :max="2000000" :step="10000" />
+            </div>
+          </el-form-item>
 
-      <el-form-item label="默认上限">
-        <div class="limits">
-          <span>步骤</span>
-          <el-input-number v-model="form.maxSteps" :min="1" :max="60" />
-          <span>时长(秒)</span>
-          <el-input-number v-model="form.deadlineSeconds" :min="60" :max="3600" />
-          <span>token 预算</span>
-          <el-input-number v-model="form.budgetTokens" :min="10000" :max="2000000" :step="10000" />
-        </div>
-      </el-form-item>
-
-      <el-form-item>
-        <el-button type="primary" :loading="saving" @click="save">保存</el-button>
-        <el-button @click="router.back()">取消</el-button>
-      </el-form-item>
+          <el-form-item>
+            <el-button type="primary" :loading="saving" @click="save">保存</el-button>
+            <el-button @click="router.back()">取消</el-button>
+          </el-form-item>
+        </aside>
+      </div>
     </el-form>
-  </el-card>
+  </section>
 </template>
 
 <script setup lang="ts">
@@ -239,9 +245,63 @@ onMounted(() => {
 </script>
 
 <style scoped>
-.hint { color: #909399; font-size: 12px; margin-top: 4px; }
-.params { width: 100%; }
-.param-row { display: flex; gap: 8px; align-items: center; margin-bottom: 8px; }
-.limits { display: flex; gap: 8px; align-items: center; }
-code { background: #f4f4f5; padding: 1px 4px; border-radius: 3px; }
+.workflow-edit {
+  max-width: 1180px;
+  margin: auto;
+}
+.editor {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 352px;
+  gap: 40px;
+  border-top: 1px solid var(--line);
+  padding-top: 24px;
+}
+.editor > * {
+  min-width: 0;
+}
+.editor aside {
+  padding-left: 28px;
+  border-left: 1px solid var(--line);
+}
+.editor :deep(.el-select),
+.editor :deep(.el-input),
+.params {
+  max-width: 100%;
+}
+.hint {
+  color: var(--muted);
+  margin-top: 5px;
+  font-size: 13px;
+  line-height: 1.65;
+}
+.param-row {
+  display: flex;
+  gap: 9px;
+  flex-wrap: wrap;
+  padding-bottom: 14px;
+  align-items: center;
+}
+.limits {
+  display: grid;
+  grid-template-columns: 1fr minmax(145px, 170px);
+  gap: 12px;
+  align-items: center;
+  width: 100%;
+}
+.limits :deep(.el-input-number) {
+  width: 100%;
+}
+@media (max-width: 930px) {
+  .editor {
+    display: block;
+  }
+  .editor aside {
+    border: 0;
+    padding: 0;
+  }
+  .param-row :deep(.el-input),
+  .param-row :deep(.el-select) {
+    flex: 1 1 110px;
+  }
+}
 </style>

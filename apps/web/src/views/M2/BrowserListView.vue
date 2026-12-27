@@ -4,19 +4,12 @@
       <div>
         <h2>浏览器会话</h2>
         <div class="subline">
-          <span>M2 · 会话与媒体</span>
           <span class="stamp">每 {{ POLL_INTERVAL_MS / 1000 }} 秒自动刷新</span>
           <span v-if="lastLoadedAt" class="stamp">最近刷新 {{ lastLoadedClock }}</span>
         </div>
       </div>
       <div class="header-actions">
-        <el-select
-          v-model="statusFilter"
-          placeholder="全部状态"
-          clearable
-          class="status-filter"
-          @change="reload"
-        >
+        <el-select v-model="statusFilter" placeholder="全部状态" clearable class="status-filter" @change="reload">
           <el-option
             v-for="option in STATUS_OPTIONS"
             :key="option.value"
@@ -29,71 +22,18 @@
       </div>
     </div>
 
-    <!-- 验收项「Profile、Session、Run 的定义在产品内清晰可查」。
-         默认收起：老手不该被一段术语表挡在第一屏；但必须是**能点开的**，
-         而不是只写在交付文档里——用户第一次看到「关联 ID」的时候就在这一页。 -->
-    <el-collapse v-model="helpOpen" class="m2-help">
-      <el-collapse-item name="glossary" title="概念说明：Profile / Session / Run 分别是什么？">
-        <dl class="glossary">
-          <dt>Profile（登录态）</dt>
-          <dd>
-            一份加密的浏览器登录态（cookies + localStorage，AES-256-GCM 落库）。会话启动时注入，
-            让远端页面直接处于已登录状态，不用每次扫码。只有 <b>VALID</b> 能用于跑任务；
-            <b>UNVERIFIED</b> 是刚导入还没校验过，<b>EXPIRED / LOGGED_OUT</b> 要去「登录态」页重新更新。
-            校验只是确认密文能解开、能还原成 storageState，<b>不等于真的登上了目标站点</b>。
-          </dd>
-          <dt>Session（浏览器会话）</dt>
-          <dd>
-            一次云浏览器实例。生命周期 启动中 → 可用 → 停止中 → 已停止（失败走另一条终态）。
-            带 viewport 尺寸；控制权是 <b>AGENT / HUMAN + 版本号</b>，改控制权必须带当前版本号做 CAS，
-            版本号过期不会排队，直接 409——所以两边同时抢会出现「刚才那下没生效」。
-            空闲超过阈值（默认 600s）会被回收，<b>停止或回收后画面里那个地址仍会显示</b>，
-            别把它当成「还在跑」。一个会话默认最多 8 路同时观看。
-          </dd>
-          <dt>Run（任务运行）</dt>
-          <dd>
-            M3 的一次任务执行。每次执行借走一个会话，并把 runId 写进会话的「关联 ID」。
-            所以<b>关联 ID 为空 = 手工 / 测试开的会话</b>（本文档里演示用的都是这种），
-            有值 = 某个 Run 正在用或用过。M2 不保证它唯一，不能拿它当幂等键。
-          </dd>
-        </dl>
-      </el-collapse-item>
-    </el-collapse>
-
     <!-- 没有项目上下文时接口会返 403 project-mismatch，那种报错对使用者毫无指向性，
          所以在发请求之前先拦住，直接告诉他去登录/选项目。 -->
-    <el-alert
-      v-if="!projectId"
-      title="还没选项目"
-      type="warning"
-      :closable="false"
-      show-icon
-      class="m2-alert"
-    >
-      <template #default>
-        会话按项目隔离，请先在设置页选一个项目，或重新登录。没有 X-Project-Id 时这个列表永远是空的。
-      </template>
+    <el-alert v-if="!projectId" title="还没选项目" type="warning" :closable="false" show-icon class="m2-alert">
+      <template #default>请在项目设置中选择项目，或重新登录。</template>
     </el-alert>
 
-    <el-alert
-      v-if="error"
-      :title="error"
-      type="error"
-      :closable="false"
-      show-icon
-      class="m2-alert"
-    />
+    <el-alert v-if="error" :title="error" type="error" :closable="false" show-icon class="m2-alert" />
 
-    <el-alert
-      v-if="notice"
-      :title="notice"
-      type="success"
-      :closable="false"
-      show-icon
-      class="m2-alert"
-    />
+    <el-alert v-if="notice" :title="notice" type="success" :closable="false" show-icon class="m2-alert" />
 
     <el-table
+      :show-header="!compact"
       v-loading="loading"
       :data="items"
       row-key="sessionId"
@@ -101,96 +41,105 @@
       :empty-text="emptyText"
       @row-dblclick="openSession"
     >
-      <el-table-column label="会话" min-width="170">
-        <template #default="{ row }">
-          <el-tooltip :content="row.sessionId" placement="top">
-            <span class="mono">{{ shortId(row.sessionId) }}</span>
-          </el-tooltip>
-          <!-- 来源：不加单独一列。七列在 1024 宽屏下必出横向滚动，
+      <template v-if="!compact">
+        <el-table-column label="会话" min-width="170">
+          <template #default="{ row }">
+            <el-tooltip :content="row.sessionId" placement="top">
+              <span class="mono">{{ shortId(row.sessionId) }}</span>
+            </el-tooltip>
+            <!-- 来源：不加单独一列。七列在 1024 宽屏下必出横向滚动，
                而这行字本来就是「这个会话是谁开的」，和会话 ID 放一起最省地方。 -->
-          <div class="src">
-            <template v-if="row.correlationId">
-              <el-tag size="small" type="info" effect="plain">Run</el-tag>
-              <el-tooltip
-                :content="`关联 ID：${row.correlationId}（由调用方写入，M2 不保证唯一）`"
-                placement="top"
-              >
-                <span class="corr">{{ row.correlationId.slice(0, 8) }}</span>
-              </el-tooltip>
-            </template>
-            <span v-else class="corr dim">手工创建</span>
-          </div>
-        </template>
-      </el-table-column>
+            <div class="src">
+              <template v-if="row.correlationId">
+                <el-tag size="small" type="info" effect="plain">Run</el-tag>
+                <el-tooltip
+                  :content="`关联 ID：${row.correlationId}（可用于查找相关会话，可能重复）`"
+                  placement="top"
+                >
+                  <span class="corr">{{ row.correlationId.slice(0, 8) }}</span>
+                </el-tooltip>
+              </template>
+              <span v-else class="corr dim">手工创建</span>
+            </div>
+          </template>
+        </el-table-column>
 
-      <el-table-column label="状态" width="100">
-        <template #default="{ row }">
-          <el-tag :type="statusMeta(row.status).tag" size="small" effect="light">
-            {{ statusMeta(row.status).label }}
-          </el-tag>
-        </template>
-      </el-table-column>
+        <el-table-column label="状态" width="100">
+          <template #default="{ row }">
+            <el-tag :type="statusMeta(row.status).tag" size="small" effect="light">
+              {{ statusMeta(row.status).label }}
+            </el-tag>
+          </template>
+        </el-table-column>
 
-      <el-table-column label="控制方" width="110">
-        <template #default="{ row }">
-          <span class="mono">{{ row.control?.holder ?? '—' }}</span>
-          <span class="dim">v{{ row.control?.version ?? 0 }}</span>
-        </template>
-      </el-table-column>
+        <el-table-column label="控制方" width="110">
+          <template #default="{ row }">
+            <span class="mono">{{ row.control?.holder ?? '—' }}</span>
+            <span class="dim">v{{ row.control?.version ?? 0 }}</span>
+          </template>
+        </el-table-column>
 
-      <el-table-column label="当前页面" min-width="200">
-        <template #default="{ row }">
-          <!-- 这个地址是**远端浏览器**里的页面地址，不是你本机能去访问的站点：
+        <el-table-column label="当前页面" min-width="200">
+          <template #default="{ row }">
+            <!-- 这个地址是**远端浏览器**里的页面地址，不是你本机能去访问的站点：
                点它只会进入「观看这个会话」的画面页，不会新开标签页。
                早先它是纯文本，点上去毫无反应，用户会以为链接坏了——所以这里做成可点的，
                并在 tooltip 里把「点了会发生什么」说清楚。 -->
-          <el-tooltip
-            v-if="row.currentUrl"
-            :content="`${row.currentUrl}　—　远端浏览器里的地址，点击进入观看（不会新开标签页）`"
-            placement="top"
-          >
-            <a
-              class="url"
-              :class="{ 'url-live': row.status === 'READY' }"
-              role="button"
-              @click.stop="openSession(row)"
-            >{{ row.currentUrl }}</a>
-          </el-tooltip>
-          <span v-else class="dim">—</span>
-        </template>
-      </el-table-column>
+            <el-tooltip
+              v-if="row.currentUrl"
+              :content="`${row.currentUrl}　—　远端浏览器里的地址，点击进入观看（不会新开标签页）`"
+              placement="top"
+            >
+              <a
+                class="url"
+                :class="{ 'url-live': row.status === 'READY' }"
+                role="button"
+                tabindex="0"
+                @keydown.enter.prevent="openSession(row)"
+                @click.stop="openSession(row)"
+              >
+                {{ row.currentUrl }}
+              </a>
+            </el-tooltip>
+            <span v-else class="dim">—</span>
+          </template>
+        </el-table-column>
 
-      <el-table-column label="空闲" width="110">
-        <template #default="{ row }">
-          <!-- 列表接口不返回该会话自己的 idleTimeoutSeconds，所以这里只能提示"可能被回收"，
+        <el-table-column label="空闲" width="110">
+          <template #default="{ row }">
+            <!-- 列表接口不返回该会话自己的 idleTimeoutSeconds，所以这里只能提示"可能被回收"，
                不能断言它一定被回收。600 是 CreateSessionRequest 的默认值，仅作参考刻度。 -->
-          <span v-if="row.idleSeconds == null" class="dim">—</span>
-          <el-tooltip
-            v-else
-            :content="`距最后一次活动 ${row.idleSeconds}s；默认阈值为 600s，实际以会话自身的 idleTimeoutSeconds 为准`"
-            placement="top"
-          >
-            <span :class="{ idle: row.idleSeconds >= 600 }">{{ formatIdle(row.idleSeconds) }}</span>
-          </el-tooltip>
-        </template>
-      </el-table-column>
+            <span v-if="row.idleSeconds == null" class="dim">—</span>
+            <el-tooltip
+              v-else
+              :content="`距最后一次活动 ${row.idleSeconds}s；默认阈值为 600s，实际以会话自身的 idleTimeoutSeconds 为准`"
+              placement="top"
+            >
+              <span :class="{ idle: row.idleSeconds >= 600 }">{{ formatIdle(row.idleSeconds) }}</span>
+            </el-tooltip>
+          </template>
+        </el-table-column>
 
-      <el-table-column label="创建时间" width="160">
-        <template #default="{ row }">
-          <span class="mono">{{ formatTime(row.createdAt) }}</span>
-        </template>
-      </el-table-column>
+        <el-table-column label="创建时间" width="160">
+          <template #default="{ row }">
+            <span class="mono">{{ formatTime(row.createdAt) }}</span>
+          </template>
+        </el-table-column>
 
-      <!-- 不加 fixed="right"：六列合计已经贴近内容区宽度，固定列会浮在「创建时间」上面
+        <!-- 不加 fixed="right"：六列合计已经贴近内容区宽度，固定列会浮在「创建时间」上面
            把它压掉半截（1024 宽屏下必然复现）。窄屏靠横向滚动更诚实。 -->
-      <el-table-column label="操作" width="150">
+      </template>
+      <el-table-column label="操作" :width="compact ? undefined : 150">
         <template #default="{ row }">
-          <el-button
-            link
-            type="primary"
-            :disabled="row.status !== 'READY'"
-            @click.stop="openSession(row)"
-          >
+          <div v-if="compact" class="row-summary">
+            <strong>{{ shortId(row.sessionId) }} · {{ statusMeta(row.status).label }}</strong>
+            <span>{{ row.currentUrl || '等待打开页面' }}</span>
+            <span>
+              控制方 {{ row.control?.holder ?? '—' }} · 空闲
+              {{ row.idleSeconds == null ? '—' : formatIdle(row.idleSeconds) }}
+            </span>
+          </div>
+          <el-button link type="primary" :disabled="row.status !== 'READY'" @click.stop="openSession(row)">
             观看
           </el-button>
           <el-button
@@ -219,14 +168,34 @@
       />
     </div>
 
-    <p class="tip">
-      列表只做轮询（每 {{ POLL_INTERVAL_MS / 1000 }} 秒一次），不开实时通道：一个列表页挂十条 WS
-      只会白占执行器的连接数和 Redis 的票。要看画面点「观看」，那条通道是单独换票建的。
-    </p>
+    <p class="tip">选择“观看”打开会话画面。</p>
+    <!-- 验收项「Profile、Session、Run 的定义在产品内清晰可查」。
+         默认收起：老手不该被一段术语表挡在第一屏；但必须是**能点开的**，
+         而不是只写在交付文档里——用户第一次看到「关联 ID」的时候就在这一页。 -->
+    <el-collapse v-model="helpOpen" class="m2-help">
+      <el-collapse-item name="glossary" title="登录档案、浏览器会话和任务运行有什么关系？">
+        <dl class="glossary">
+          <dt>登录档案</dt>
+          <dd>
+            保存浏览器的登录状态，供后续会话使用。只有状态为「有效」的档案可用于执行任务。档案过期或退出登录时，请到「登录档案」重新登录。
+          </dd>
+          <dt>浏览器会话</dt>
+          <dd>
+            每个会话对应一个独立的远程浏览器。接管后可以用键盘和鼠标操作，归还控制后由系统继续执行。空闲超时会自动停止，最后访问的网址仍会保留在列表中。
+          </dd>
+          <dt>任务运行</dt>
+          <dd>
+            每次执行任务都会使用浏览器会话。可通过关联 ID 查找该次运行使用的会话。手动创建的会话可以不填关联 ID。
+          </dd>
+        </dl>
+      </el-collapse-item>
+    </el-collapse>
   </div>
 </template>
 
 <script setup lang="ts">
+import { useCompactTable } from '@/composables/useCompactTable'
+
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
@@ -469,6 +438,7 @@ onBeforeUnmount(() => {
   }
   document.removeEventListener('visibilitychange', onVisibilityChange)
 })
+const compact = useCompactTable(1050)
 </script>
 
 <style scoped>
@@ -492,7 +462,7 @@ onBeforeUnmount(() => {
 
 .subline {
   margin-top: 4px;
-  color: #909399;
+  color: var(--muted);
   font-size: 12px;
 }
 
@@ -526,7 +496,7 @@ onBeforeUnmount(() => {
 
 .corr {
   margin-left: 8px;
-  color: #909399;
+  color: var(--muted);
   font-size: 12px;
 }
 
@@ -590,7 +560,7 @@ onBeforeUnmount(() => {
 }
 
 .idle {
-  color: #e6a23c;
+  color: var(--el-color-warning);
   font-variant-numeric: tabular-nums;
 }
 
@@ -602,8 +572,41 @@ onBeforeUnmount(() => {
 
 .tip {
   margin: 14px 0 0;
-  color: #909399;
+  color: var(--muted);
   font-size: 12px;
   line-height: 1.7;
+}
+.m2-list {
+  padding: 0;
+}
+.page-header {
+  flex-wrap: wrap;
+  align-items: center;
+}
+.page-header h2 {
+  font-size: 23px;
+  font-weight: 600;
+}
+.header-actions {
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.header-actions .el-button {
+  margin-left: 0;
+}
+@media (max-width: 640px) {
+  .header-actions {
+    width: 100%;
+  }
+  .status-filter {
+    flex: 1;
+    min-width: 100px;
+  }
+  .header-actions :deep(.el-button) {
+    padding-inline: 10px;
+  }
+  .glossary {
+    overflow-wrap: anywhere;
+  }
 }
 </style>

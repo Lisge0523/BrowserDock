@@ -110,12 +110,12 @@ function hintFor(param: CaseParam): string {
   padding: 0 5px;
   font-size: 11px;
   line-height: 18px;
-  color: #909399;
+  color: var(--muted);
   background: #f4f4f5;
   border-radius: 4px;
 }
 .param-required {
-  color: #f56c6c;
+  color: var(--el-color-danger);
 }
 .param-control {
   width: 100%;
@@ -124,6 +124,6 @@ function hintFor(param: CaseParam): string {
   margin-top: 4px;
   font-size: 12px;
   line-height: 1.5;
-  color: #909399;
+  color: var(--muted);
 }
 </style>

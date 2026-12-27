@@ -1,0 +1,105 @@
+.run-header,
+.run-title {
+  display: flex;
+  gap: 14px;
+  align-items: center;
+}
+.run-header {
+  position: sticky;
+  top: 0;
+  z-index: 12;
+  background: white;
+  justify-content: space-between;
+  min-height: 76px;
+  padding: 12px var(--gutter);
+  border-bottom: 1px solid var(--line);
+}
+.run-title {
+  min-width: 0;
+}
+.run-title a {
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 32px;
+  color: #4f5d72;
+}
+.run-title a:hover {
+  color: var(--el-color-primary);
+}
+.run-title h1 {
+  font-size: 21px;
+  text-overflow: ellipsis;
+  overflow: hidden;
+  white-space: nowrap;
+}
+.run-title .status-tag {
+  border-left: 1px solid var(--line);
+  padding-left: 14px;
+}
+.run-header .console-actions {
+  flex: none;
+}
+.task-detail-page,
+.approval-page {
+  overflow-wrap: anywhere;
+}
+:is(.task-detail-page, .approval-page)
+  :is(.skeleton-panel, .empty-panel, .state-card, .detail-alert, .approval-alert) {
+  margin: 20px var(--gutter);
+  width: auto;
+}
+.empty-title {
+  font-size: 18px;
+  font-weight: 600;
+}
+.empty-desc {
+  margin: 10px 0 20px;
+  color: var(--muted);
+}
+@media (min-width: 821px) and (max-height: 815px) {
+  .run-header {
+    min-height: 63px;
+  }
+}
+@media (max-width: 820px) {
+  .run-header {
+    flex-wrap: wrap;
+    min-height: 64px;
+    gap: 8px;
+  }
+  .run-title {
+    gap: 7px;
+    max-width: 100%;
+  }
+  .run-title h1 {
+    font-size: 18px;
+  }
+  .run-title .status-tag {
+    padding-left: 8px;
+  }
+  .run-header .console-actions {
+    flex-wrap: wrap;
+    gap: 5px;
+    max-width: 100%;
+  }
+  .run-header .el-button {
+    padding-inline: 10px;
+    height: 40px;
+  }
+  .run-header .control-actions {
+    gap: 5px;
+  }
+  .approval-page .run-title {
+    flex: 1 1 0;
+  }
+}
+@media (max-width: 410px) {
+  .run-header .el-button {
+    padding-inline: 6px;
+    font-size: 13px;
+  }
+  .run-header .el-button .el-icon + span {
+    margin-left: 3px;
+  }
+}

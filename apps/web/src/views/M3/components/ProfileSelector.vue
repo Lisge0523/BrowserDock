@@ -2,22 +2,26 @@
   <div class="profile-selector">
     <div class="profile-head">
       <el-radio-group :model-value="modelValue.mode" :disabled="disabled" @update:model-value="onModeChange">
-        <el-radio-button label="none">不使用 Profile</el-radio-button>
-        <el-radio-button label="select">从当前项目选择</el-radio-button>
-        <el-radio-button label="manual">手填 ID + 版本</el-radio-button>
+        <el-radio-button value="none">匿名访问</el-radio-button>
+        <el-radio-button value="select">项目档案</el-radio-button>
+        <el-radio-button value="manual">手工填写</el-radio-button>
       </el-radio-group>
       <div class="profile-head-links">
-        <el-button v-if="modelValue.mode === 'select'" size="small" text :disabled="disabled || loading" @click="emit('refresh')">
+        <el-button
+          v-if="modelValue.mode === 'select'"
+          size="small"
+          text
+          :disabled="disabled || loading"
+          @click="emit('refresh')"
+        >
           {{ loading ? '加载中…' : '刷新列表' }}
         </el-button>
-        <router-link to="/profiles" class="profile-link">管理 Profile →</router-link>
+        <router-link to="/profiles" class="profile-link">管理登录档案 →</router-link>
       </div>
     </div>
 
     <!-- 不使用 Profile -->
-    <div v-if="modelValue.mode === 'none'" class="profile-hint">
-      不携带登录态（匿名运行）。若目标站点需要登录，请选择或手填 Profile。
-    </div>
+    <div v-if="modelValue.mode === 'none'" class="profile-hint">需要登录时，请选择已验证的档案。</div>
 
     <!-- 从当前项目列表选择 -->
     <div v-else-if="modelValue.mode === 'select'" class="profile-panel">
@@ -103,11 +107,13 @@
 
     <!-- 校验错误 -->
     <div v-if="errors.profileId && modelValue.mode !== 'select'" class="profile-error">{{ errors.profileId }}</div>
-    <div v-if="errors.profileVersion && modelValue.mode !== 'none'" class="profile-error">{{ errors.profileVersion }}</div>
+    <div v-if="errors.profileVersion && modelValue.mode !== 'none'" class="profile-error">
+      {{ errors.profileVersion }}
+    </div>
     <div v-if="errors.form" class="profile-error">{{ errors.form }}</div>
 
-    <div class="profile-note">
-      Profile 只在创建任务时作为版本快照生效；运行中若提示登录态/版本问题，需要重选后重新发起 run。
+    <div v-if="modelValue.mode !== 'none'" class="profile-note">
+      登录档案按创建时的版本使用。档案失效后需重新发起任务。
     </div>
   </div>
 </template>
@@ -237,7 +243,7 @@ function onManualVersionInput(raw: unknown): void {
 }
 .profile-link,
 .profile-link-inline {
-  color: #409eff;
+  color: var(--el-color-primary);
   text-decoration: none;
 }
 .profile-link:hover,
@@ -276,17 +282,17 @@ function onManualVersionInput(raw: unknown): void {
 .profile-hint {
   font-size: 12px;
   line-height: 1.6;
-  color: #909399;
+  color: var(--muted);
 }
 .profile-warn {
   font-size: 12px;
   line-height: 1.6;
-  color: #e6a23c;
+  color: var(--el-color-warning);
 }
 .profile-error {
   font-size: 12px;
   line-height: 1.6;
-  color: #f56c6c;
+  color: var(--el-color-danger);
 }
 .profile-note {
   font-size: 12px;
@@ -296,6 +302,21 @@ function onManualVersionInput(raw: unknown): void {
 .profile-alert-tip {
   margin-left: 8px;
   font-size: 12px;
-  color: #909399;
+  color: var(--muted);
+}
+.profile-selector :deep(.el-radio-button__inner) {
+  font-size: 13px;
+  padding-inline: 11px;
+}
+.profile-selector .profile-head {
+  align-items: flex-start;
+  gap: 6px;
+}
+.profile-selector .profile-manual-grid {
+  grid-template-columns: minmax(0, 1fr) 95px;
+}
+.profile-selector .profile-hint {
+  overflow-wrap: anywhere;
+  color: var(--muted);
 }
 </style>

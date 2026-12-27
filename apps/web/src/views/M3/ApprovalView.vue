@@ -1,10 +1,28 @@
 <template>
   <div class="m3-page approval-page">
-    <div class="top-nav">
-      <router-link :to="detailLink" class="back-link">← 返回任务详情</router-link>
-      <el-button size="small" :loading="refreshing" :disabled="loading" @click="manualRefresh">刷新</el-button>
-    </div>
-
+    <header class="run-header">
+      <div class="run-title">
+        <router-link :to="detailLink" aria-label="返回任务详情">
+          <el-icon><ArrowLeft /></el-icon>
+        </router-link>
+        <h1 :title="task?.title">{{ task?.title || '人工确认' }}</h1>
+        <RunStatusTag v-if="run" :status="run.status" />
+      </div>
+      <div class="console-actions">
+        <el-button
+          :icon="Refresh"
+          text
+          aria-label="刷新"
+          title="刷新"
+          :loading="refreshing"
+          :disabled="loading"
+          @click="manualRefresh"
+        />
+        <el-button v-if="awaiting" type="danger" plain :loading="pending.stop" :disabled="busy" @click="onStop">
+          停止
+        </el-button>
+      </div>
+    </header>
     <!-- 首次加载 -->
     <div v-if="loading && !task" class="skeleton-panel">
       <el-skeleton :rows="6" animated />
@@ -35,23 +53,6 @@
     </el-alert>
 
     <template v-else-if="task">
-      <!-- 头部 -->
-      <section class="approval-head">
-        <div class="title-row">
-          <h1 class="page-title">人工确认</h1>
-          <RunStatusTag v-if="run" :status="run.status" size="default" />
-          <el-tag v-else size="small" type="info" effect="plain">尚无运行记录</el-tag>
-        </div>
-        <div class="head-sub">
-          <span class="head-title">{{ task.title || '任务详情' }}</span>
-          <span class="head-meta">Task {{ task.taskId }}</span>
-          <template v-if="run">
-            <span class="head-meta">Run {{ run.runId }}</span>
-            <span class="head-meta">控制版本 v{{ run.controlVersion }}</span>
-          </template>
-        </div>
-      </section>
-
       <!-- 后台静默刷新失败 -->
       <el-alert
         v-if="loadError"
@@ -75,7 +76,9 @@
       <!-- 尚无 run -->
       <div v-if="!run" class="empty-panel state-panel">
         <div class="empty-title">该任务尚未开始运行</div>
-        <div class="empty-desc">当前没有需要确认的操作。运行开始后若 Agent 请求人工确认，本页会自动显示确认请求。</div>
+        <div class="empty-desc">
+          当前没有需要确认的操作。运行开始后若 Agent 请求人工确认，本页会自动显示确认请求。
+        </div>
         <div class="state-actions">
           <el-button type="primary" plain @click="goDetail">返回任务详情</el-button>
           <el-button @click="manualRefresh">刷新</el-button>
@@ -86,7 +89,8 @@
       <div v-else-if="runStatus === 'WAITING_CONFIG'" class="state-card state-card--warning">
         <div class="state-title">登录态 / Profile 配置不可用，本次运行无法继续</div>
         <p class="state-text">
-          当前 run 不会自动恢复，也不会改用新的 Profile 继续执行。请到 Profile 页处理登录态（重新登录验证或选择可用的 Profile），然后「重选后重新发起 run」——会创建一个新任务。
+          当前 run 不会自动恢复，也不会改用新的 Profile 继续执行。请到 Profile
+          页处理登录态（重新登录验证或选择可用的 Profile），然后「重选后重新发起 run」——会创建一个新任务。
         </p>
         <div class="state-actions">
           <el-button type="primary" @click="goProfiles">去 Profile 页处理</el-button>
@@ -106,7 +110,8 @@
       <div v-else-if="runStatus === 'WAITING_HUMAN'" class="empty-panel state-panel">
         <div class="empty-title">你已接管浏览器，当前没有等待确认的操作</div>
         <div class="empty-desc">
-          Agent 正在等待你归还控制权，本次确认不再等待批准或驳回。请到任务详情页查看实时画面手动处理，完成后点击「归还控制」。
+          Agent
+          正在等待你归还控制权，本次确认不再等待批准或驳回。请到任务详情页查看实时画面手动处理，完成后点击「归还控制」。
         </div>
         <el-button type="primary" plain @click="goDetail">去任务详情</el-button>
       </div>
@@ -114,50 +119,8 @@
       <!-- 有等待处理的确认请求 -->
       <section v-else-if="awaiting" class="confirm-grid">
         <div class="panel confirm-main">
-          <div class="panel-head">
-            <h2 class="panel-title">Agent 请求确认</h2>
-            <span class="panel-sub">
-              步骤 {{ lastConfirm?.step ?? '—' }} · {{ formatDateTime(lastConfirm?.ts) }} · 事件 seq {{ lastConfirm?.seq ?? '—' }}
-            </span>
-          </div>
-
-          <!-- 300s 倒计时：仅展示，不触发任何自动动作 -->
-          <div class="countdown-row" :class="{ 'countdown-row--overdue': countdown.overdue }">
-            <div class="countdown-main">
-              <span class="countdown-label">{{ countdown.overdue ? '已超过建议确认时间' : '建议确认倒计时' }}</span>
-              <span class="countdown-value">{{ countdown.overdue ? '已超时' : formatMsCountdown(countdown.remainingMs) }}</span>
-            </div>
-            <span class="countdown-note">
-              300 秒仅为建议处理时长，仅作展示：不会自动批准或驳回，也不会自动取消本次运行；超时后你仍可继续处理。
-            </span>
-          </div>
-          <div class="countdown-track" aria-hidden="true">
-            <div class="countdown-fill" :style="{ width: `${countdown.percent}%` }"></div>
-          </div>
-
-          <div class="question-block">
-            <div class="block-label">Agent 的问题</div>
-            <div class="question-text">{{ confirmQuestion }}</div>
-          </div>
-
-          <div v-if="confirmOptions.length > 0" class="options-block">
-            <div class="block-label">Agent 原本的选项（仅供参考，请直接在右侧选择批准、驳回或我来操作）</div>
-            <ul class="option-list">
-              <li v-for="(opt, idx) in confirmOptions" :key="idx" class="option-item">{{ opt }}</li>
-            </ul>
-          </div>
-
-          <el-alert
-            v-if="confirmBlockingDialog"
-            type="info"
-            :closable="false"
-            show-icon
-            title="该确认涉及阻塞式弹窗：批准后 Agent 会继续处理页面上的弹窗。"
-            class="approval-alert"
-          />
-
           <div class="shot-block">
-            <div class="block-label">确认时的页面截图</div>
+            <div v-if="!confirmShot" class="block-label">确认时的页面截图</div>
             <EvidenceScreenshot
               v-if="confirmShot"
               :run-id="activeRunId"
@@ -172,62 +135,67 @@
             />
             <div v-else-if="shotKey && shotLoading" class="shot-empty">正在定位确认截图…</div>
             <div v-else class="shot-empty">
-              {{ shotKey ? '截图信息暂时无法获取，请稍后刷新或到任务详情页查看全部证据截图。' : '本次确认事件未附带证据截图（screenshotKey 为空）。' }}
-            </div>
-            <div v-if="shotKey" class="shot-key">
-              <span class="shot-key-label">screenshotKey</span>
-              <span class="mono">{{ shotKey }}</span>
+              {{
+                shotKey
+                  ? '截图信息暂时无法获取，请稍后刷新或到任务详情页查看全部证据截图。'
+                  : '本次确认事件未附带证据截图。'
+              }}
             </div>
           </div>
         </div>
-
         <aside class="panel confirm-side">
-          <div class="panel-head">
-            <h2 class="panel-title">你的决定</h2>
-            <span class="panel-sub">请确认后选择一种处理方式</span>
+          <h2>等待你的确认</h2>
+          <p class="question-text">{{ confirmQuestion }}</p>
+          <ul v-if="confirmOptions.length">
+            <li v-for="(option, index) in confirmOptions" :key="index">{{ option }}</li>
+          </ul>
+          <el-alert
+            v-if="confirmBlockingDialog"
+            type="warning"
+            :closable="false"
+            title="批准后将继续处理网页上的弹窗。"
+          />
+          <div class="advice">
+            {{
+              countdown.overdue
+                ? '已超过建议处理时间，仍可操作'
+                : '建议处理时间还剩 ' + formatMsCountdown(countdown.remainingMs)
+            }}，超时不会自动批准。
           </div>
-
-          <div class="decision-section">
-            <div class="decision-title">批准并继续</div>
-            <p class="decision-desc">
-              同意 Agent 执行这一步操作，它会继续后续步骤；若之后再次遇到关键操作，仍会重新请求你确认。
-            </p>
-            <el-button type="primary" class="decision-btn" :loading="pending.confirm" :disabled="busy" @click="onApprove">
+          <div class="decisions">
+            <el-button
+              type="primary"
+              class="decision-btn"
+              :loading="pending.confirm"
+              :disabled="busy"
+              @click="onApprove"
+            >
               批准并继续
             </el-button>
-          </div>
-
-          <div class="decision-divider"></div>
-
-          <div class="decision-section">
-            <div class="decision-title">驳回并说明理由</div>
-            <p class="decision-desc">
-              拒绝执行这一步。理由必填，会反馈给 Agent 作为下一步的参考；累计驳回次数超过上限时本次运行会直接结束。
-            </p>
-            <el-input
-              v-model="rejectNote"
-              type="textarea"
-              :rows="4"
-              maxlength="500"
-              show-word-limit
-              resize="none"
-              placeholder="必填：说明为什么不能执行该操作（例如「不要提交订单，先核对收货地址」）"
-              :disabled="busy"
-              @input="rejectError = ''"
-            />
-            <div v-if="rejectError" class="field-error">{{ rejectError }}</div>
-            <el-button type="danger" plain class="decision-btn" :loading="pending.confirm" :disabled="busy" @click="onReject">
+            <el-button v-if="!rejectOpen" class="decision-btn" :disabled="busy" @click="rejectOpen = true">
               驳回并说明理由
             </el-button>
-          </div>
-
-          <div class="decision-divider"></div>
-
-          <div class="decision-section">
-            <div class="decision-title">我来操作</div>
-            <p class="decision-desc">
-              接管浏览器后 Agent 会暂停操作，本次确认不再等待批准或驳回。你可以到任务详情页查看实时画面并手动处理，完成后归还控制权。
-            </p>
+            <template v-else>
+              <el-input
+                v-model="rejectNote"
+                aria-label="驳回理由"
+                type="textarea"
+                :rows="3"
+                maxlength="500"
+                show-word-limit
+                placeholder="请输入驳回理由，将反馈给执行程序"
+                :disabled="busy"
+                @input="rejectError = ''"
+              />
+              <div v-if="rejectError" class="field-error" role="alert">{{ rejectError }}</div>
+              <small>累计驳回超过上限时，本次运行会结束。</small>
+              <div class="console-actions">
+                <el-button :disabled="busy" @click="rejectOpen = false">取消</el-button>
+                <el-button type="danger" plain :loading="pending.confirm" :disabled="busy" @click="onReject">
+                  确认驳回
+                </el-button>
+              </div>
+            </template>
             <el-button
               class="decision-btn"
               data-testid="approval-takeover-awaiting"
@@ -238,8 +206,14 @@
               我来操作
             </el-button>
           </div>
-
-          <div class="side-foot">所有决定都会记录到本次 run 的事件时间线中。</div>
+          <details class="context">
+            <summary>任务目标与确认记录</summary>
+            <p>{{ task.goal }}</p>
+            <p>第 {{ lastConfirm?.step ?? '—' }} 步 · {{ formatDateTime(lastConfirm?.ts) }}</p>
+            <p>任务编号　{{ task.taskId }}</p>
+            <p>运行编号　{{ run.runId }} · 版本 {{ run.controlVersion }}</p>
+            <p v-if="shotKey">截图编号　{{ shotKey }}</p>
+          </details>
         </aside>
       </section>
 
@@ -249,7 +223,9 @@
           <template v-if="lastResolved">
             <div class="empty-title">本次确认已提交，正在同步最新状态…</div>
             <div class="empty-desc">
-              你（或协作者）已选择「{{ resolvedDecisionText }}」<template v-if="resolvedNote">，理由：{{ resolvedNote }}</template>。正在等待运行状态更新，本页会自动刷新；也可以直接前往任务详情查看后续步骤。
+              你（或协作者）已选择「{{ resolvedDecisionText }}」
+              <template v-if="resolvedNote">，理由：{{ resolvedNote }}</template>
+              。正在等待运行状态更新，本页会自动刷新；也可以直接前往任务详情查看后续步骤。
             </div>
           </template>
           <template v-else-if="eventsErrorText">
@@ -263,14 +239,16 @@
           <template v-else>
             <div class="empty-title">事件流中暂未找到确认请求</div>
             <div class="empty-desc">
-              运行状态为等待确认，但已拉取的事件里还没有 confirm.request。页面每 1 秒增量拉取事件，出现后会自动显示；若长时间如此，请刷新或返回任务详情。
+              运行状态为等待确认，但已拉取的事件里还没有 confirm.request。页面每 1
+              秒增量拉取事件，出现后会自动显示；若长时间如此，请刷新或返回任务详情。
             </div>
           </template>
         </template>
         <template v-else>
           <div class="empty-title">当前没有等待你确认的操作</div>
           <div class="empty-desc">
-            Run 状态：{{ statusMeta(runStatus).label }}。若 Agent 后续请求人工确认，本页会自动显示；你也可以返回任务详情查看进展。
+            Run 状态：{{ statusMeta(runStatus).label }}。若 Agent
+            后续请求人工确认，本页会自动显示；你也可以返回任务详情查看进展。
           </div>
         </template>
         <div class="state-actions">
@@ -296,6 +274,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
+import { ArrowLeft, Refresh } from '@element-plus/icons-vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import type {
   ConfirmRequest,
@@ -335,7 +314,8 @@ const detailLink = computed(() => ({ name: 'task-detail', params: { id: taskId.v
 // 运行控制动作（confirm / takeover 的在途标记）
 const actions = useRunActions()
 const { pending } = actions
-const busy = computed<boolean>(() => pending.confirm || pending.takeover)
+const busy = computed<boolean>(() => pending.confirm || pending.takeover || pending.stop)
+const rejectOpen = ref(false)
 
 // ---------------------------------------------------------------------------
 // 任务详情 + 轮询（2s 静默刷新；run 终态后停止）
@@ -526,6 +506,7 @@ const resolvedNote = computed<string>(() => (lastResolved.value ? payloadString(
 watch(
   () => lastConfirm.value?.seq ?? 0,
   () => {
+    rejectOpen.value = false
     rejectNote.value = ''
     rejectError.value = ''
   },
@@ -758,6 +739,22 @@ async function submitDecision(
   goDetail()
 }
 
+async function onStop(): Promise<void> {
+  const current = run.value
+  if (!current || busy.value || !awaiting.value) return
+  try {
+    await ElMessageBox.confirm('停止后本次运行无法恢复，已有记录会保留。', '停止任务？', {
+      confirmButtonText: '确认停止', cancelButtonText: '取消', type: 'warning',
+    })
+  } catch { return }
+  if (busy.value || !awaiting.value || current.runId !== run.value?.runId ||
+    current.controlVersion !== run.value?.controlVersion) return
+  try {
+    await actions.stop(current.runId)
+    await fetchTask(true)
+  } catch (err) { handleActionError(err, '停止任务失败') }
+}
+
 async function onApprove(): Promise<void> {
   if (busy.value) return
   const first = currentActionContext()
@@ -914,320 +911,100 @@ onBeforeUnmount(() => {
 </script>
 
 <style scoped>
-.approval-page {
-  display: flex;
-  flex-direction: column;
-  gap: 14px;
+.confirm-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) clamp(335px, 28vw, 450px);
+  min-height: calc(100dvh - var(--nav-height) - 76px);
 }
-.top-nav {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
+.confirm-main {
+  background: #f1f3f6;
+  min-width: 0;
+  padding: 24px;
 }
-.back-link {
+.shot-block {
+  max-width: max(620px, calc(177.78dvh - 515px));
+  margin: auto;
+}
+.shot-block :deep(.shot-meta) {
+  background: white;
+}
+.block-label {
+  color: var(--muted);
   font-size: 13px;
-  color: #606266;
-  text-decoration: none;
+  margin-bottom: 10px;
 }
-.back-link:hover {
-  color: #409eff;
-}
-.skeleton-panel {
-  padding: 20px;
-  background: #fff;
-  border: 1px solid #ebeef5;
-  border-radius: 10px;
-}
-.empty-panel {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 8px;
-  padding: 40px 20px;
+.shot-empty {
+  padding: 40px 25px;
+  border: 1px dashed #c7ced8;
   text-align: center;
-  background: #fafafa;
-  border: 1px dashed #dcdfe6;
-  border-radius: 10px;
+  color: var(--muted);
 }
-.empty-title {
+.confirm-side {
+  border-left: 1px solid var(--line);
+  padding: 24px;
+  overflow-wrap: anywhere;
+}
+h2 {
+  font-size: 17px;
+  color: var(--el-color-warning);
+  margin: 0;
+}
+.question-text {
   font-size: 15px;
-  font-weight: 600;
-  color: #303133;
+  line-height: 1.8;
+  white-space: pre-wrap;
 }
-.empty-desc {
-  max-width: 520px;
+.advice,
+.context {
   font-size: 13px;
-  line-height: 1.7;
-  color: #909399;
-  margin-bottom: 6px;
+  color: var(--muted);
+}
+.decisions {
+  display: grid;
+  gap: 10px;
+  margin: 20px 0;
+}
+.decisions .decision-btn {
+  margin: 0;
+  height: 42px;
+  width: 100%;
+}
+.field-error {
+  color: var(--el-color-danger);
+}
+.context {
+  border-top: 1px solid var(--line);
+  padding-top: 16px;
+}
+.context summary {
+  cursor: pointer;
 }
 .state-actions {
   display: flex;
-  align-items: center;
-  justify-content: center;
   flex-wrap: wrap;
-  gap: 8px;
-  margin-top: 4px;
-}
-.state-panel {
-  padding: 44px 20px;
-}
-.state-card {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  padding: 18px 20px;
-  border: 1px solid #f3d19e;
-  border-radius: 10px;
-  background: #fdf6ec;
+  gap: 9px;
 }
 .state-title {
-  font-size: 15px;
+  font-size: 18px;
   font-weight: 600;
-  color: #b88230;
 }
-.state-text {
-  margin: 0;
-  font-size: 13px;
-  line-height: 1.75;
-  color: #7d5b22;
-}
-.state-card .state-actions {
-  justify-content: flex-start;
-  margin-top: 6px;
-}
-.approval-alert {
-  margin: 0;
-}
-.alert-actions {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  margin-top: 6px;
-}
-.approval-head {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-.title-row {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 10px;
-}
-.page-title {
-  margin: 0;
-  font-size: 20px;
-  font-weight: 600;
-  color: #303133;
-}
-.head-sub {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 8px 14px;
-  font-size: 12px;
-  color: #909399;
-}
-.head-title {
-  color: #606266;
-  font-size: 13px;
-}
-.head-meta {
-  word-break: break-all;
-}
-.panel {
-  padding: 16px 18px;
-  background: #fff;
-  border: 1px solid #ebeef5;
-  border-radius: 10px;
-}
-.panel-head {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  flex-wrap: wrap;
-  gap: 6px 12px;
-  padding-bottom: 10px;
-  border-bottom: 1px solid #f0f2f5;
-  margin-bottom: 12px;
-}
-.panel-title {
-  margin: 0;
-  font-size: 15px;
-  font-weight: 600;
-  color: #303133;
-}
-.panel-sub {
-  font-size: 12px;
-  color: #909399;
-}
-.confirm-grid {
-  display: grid;
-  grid-template-columns: minmax(0, 1.5fr) minmax(280px, 1fr);
-  gap: 14px;
-  align-items: start;
-}
-@media (max-width: 900px) {
+@media (max-width: 1000px) {
   .confirm-grid {
-    grid-template-columns: minmax(0, 1fr);
+    display: flex;
+    flex-direction: column;
+    justify-content: flex-end;
+    min-height: auto;
   }
-}
-.countdown-row {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  padding: 10px 12px;
-  border: 1px solid #e4e7ed;
-  border-radius: 8px;
-  background: #fafafa;
-}
-.countdown-row--overdue {
-  border-color: #f3d19e;
-  background: #fdf6ec;
-}
-.countdown-main {
-  display: flex;
-  align-items: baseline;
-  gap: 10px;
-}
-.countdown-label {
-  font-size: 13px;
-  color: #606266;
-}
-.countdown-value {
-  font-size: 20px;
-  font-weight: 600;
-  font-variant-numeric: tabular-nums;
-  color: #303133;
-  letter-spacing: 0.5px;
-}
-.countdown-note {
-  font-size: 12px;
-  line-height: 1.65;
-  color: #909399;
-}
-.countdown-track {
-  height: 6px;
-  margin: 8px 0 16px;
-  border-radius: 3px;
-  background: #f0f2f5;
-  overflow: hidden;
-}
-.countdown-fill {
-  height: 100%;
-  border-radius: 3px;
-  background: #409eff;
-  transition: width 0.4s linear;
-}
-.countdown-row--overdue + .countdown-track .countdown-fill {
-  background: #e6a23c;
-}
-.block-label {
-  font-size: 13px;
-  font-weight: 600;
-  color: #303133;
-  margin-bottom: 8px;
-}
-.question-block {
-  margin-bottom: 16px;
-}
-.question-text {
-  padding: 12px 14px;
-  font-size: 14px;
-  line-height: 1.75;
-  color: #303133;
-  background: #f5f7fa;
-  border-left: 3px solid #409eff;
-  border-radius: 6px;
-  white-space: pre-wrap;
-  word-break: break-word;
-}
-.options-block {
-  margin-bottom: 16px;
-}
-.option-list {
-  margin: 0;
-  padding-left: 20px;
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-}
-.option-item {
-  font-size: 13px;
-  line-height: 1.7;
-  color: #606266;
-  word-break: break-word;
-}
-.shot-block {
-  margin-top: 14px;
-}
-.shot-empty {
-  padding: 14px;
-  font-size: 13px;
-  color: #909399;
-  background: #fafafa;
-  border: 1px dashed #dcdfe6;
-  border-radius: 8px;
-}
-.shot-key {
-  display: flex;
-  align-items: baseline;
-  flex-wrap: wrap;
-  gap: 8px;
-  margin-top: 8px;
-  font-size: 12px;
-  color: #909399;
-}
-.shot-key-label {
-  flex-shrink: 0;
-}
-.mono {
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-  word-break: break-all;
-}
-.confirm-side {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-}
-.confirm-side .panel-head {
-  margin-bottom: 0;
-}
-.decision-section {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-.decision-title {
-  font-size: 14px;
-  font-weight: 600;
-  color: #303133;
-}
-.decision-desc {
-  margin: 0;
-  font-size: 12px;
-  line-height: 1.7;
-  color: #909399;
-}
-.decision-btn {
-  width: 100%;
-  margin-top: 2px;
-}
-.decision-divider {
-  height: 1px;
-  background: #f0f2f5;
-}
-.field-error {
-  font-size: 12px;
-  line-height: 1.5;
-  color: #f56c6c;
-}
-.side-foot {
-  font-size: 12px;
-  color: #c0c4cc;
-  line-height: 1.6;
+  .confirm-side {
+    order: -1;
+    padding: 18px var(--gutter);
+    border: 0;
+  }
+  .confirm-main {
+    padding: 12px;
+  }
+  .decisions .decision-btn {
+    height: 44px;
+  }
 }
 </style>

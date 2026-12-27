@@ -2,13 +2,21 @@
   <div class="frame-viewer">
     <div class="frame-head">
       <div class="frame-title-wrap">
-        <span class="frame-title">实时画面</span>
+        <span class="frame-title">浏览器画面</span>
         <span class="frame-state" :class="`is-${state}`">{{ stateLabel }}</span>
         <span v-if="fps !== null && fps !== undefined" class="frame-meta">当前 {{ fps }} fps</span>
-        <span v-if="lastFrameId !== null && lastFrameId !== undefined" class="frame-meta">帧 #{{ lastFrameId }}</span>
+        <span v-if="lastFrameId !== null && lastFrameId !== undefined" class="frame-meta">
+          帧 #{{ lastFrameId }}
+        </span>
         <span class="frame-meta">{{ viewport.width }} × {{ viewport.height }}</span>
       </div>
-      <el-button v-if="showRefresh" size="small" :disabled="busy" :loading="state === 'connecting'" @click="emit('refresh')">
+      <el-button
+        v-if="showRefresh"
+        size="small"
+        :disabled="busy"
+        :loading="state === 'connecting'"
+        @click="emit('refresh')"
+      >
         刷新画面
       </el-button>
     </div>
@@ -22,7 +30,7 @@
       class="frame-alert"
     />
     <el-alert
-      v-if="notice && !overlayText"
+      v-if="notice && !overlayText && frameUrl && state !== 'reconnecting' && state !== 'connecting'"
       type="warning"
       :closable="false"
       show-icon
@@ -42,9 +50,12 @@
         @error="emit('failed')"
       />
       <div v-else class="frame-empty">
-        <div class="frame-empty-icon" :class="{ 'is-pulsing': state === 'connecting' || state === 'live' || state === 'reconnecting' }" />
+        <div
+          class="frame-empty-icon"
+          :class="{ 'is-pulsing': state === 'connecting' || state === 'live' || state === 'reconnecting' }"
+        />
         <div class="frame-empty-text">{{ emptyText }}</div>
-        <div v-if="notice" class="frame-empty-sub">{{ notice }}</div>
+        <div v-if="notice && notice !== emptyText" class="frame-empty-sub">{{ notice }}</div>
       </div>
       <div v-if="overlayText && frameUrl" class="frame-overlay" :class="`is-${tone}`">
         <span class="frame-overlay-text">{{ overlayText }}</span>
@@ -275,5 +286,35 @@ const emptyText = computed(() => {
   font-size: 12px;
   line-height: 1.6;
   color: #909399;
+}
+.frame-viewer {
+  gap: 0;
+}
+.frame-head,
+.frame-hint {
+  padding: 8px 14px;
+}
+.frame-hint {
+  color: var(--muted);
+  font-size: 13px;
+}
+.frame-stage {
+  border-radius: 0;
+}
+.frame-state.is-live {
+  color: var(--el-color-primary);
+  background: var(--picked);
+}
+.frame-state.is-connecting,
+.frame-state.is-reconnecting {
+  color: var(--el-color-warning);
+}
+.frame-meta {
+  color: var(--muted);
+}
+@media (max-width: 600px) {
+  .frame-meta {
+    display: none;
+  }
 }
 </style>

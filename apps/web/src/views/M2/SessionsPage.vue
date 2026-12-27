@@ -5,7 +5,8 @@
     <div v-if="viewing" class="back-bar">
       <el-button link type="primary" @click="backToList">← 返回会话列表</el-button>
       <span class="back-sub">
-        正在观看 <span class="mono">{{ shortId }}</span>
+        会话
+        <span class="mono">{{ shortId }}</span>
       </span>
     </div>
 
@@ -61,5 +62,12 @@ function backToList(): void {
 .mono {
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
   color: #606266;
+}
+.m2-sessions {
+  min-width: 0;
+  padding: 0;
+}
+.back-bar {
+  flex-wrap: wrap;
 }
 </style>

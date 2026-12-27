@@ -1,180 +1,143 @@
 <template>
   <div class="profile-login-page">
-    <el-card shadow="never">
-      <template #header>
-        <div class="page-head">
-          <el-button link type="primary" @click="goBack">← 返回 Profile 列表</el-button>
-          <span class="page-title">Profile 登录</span>
-          <el-tag size="small" type="info">M6</el-tag>
-          <span v-if="profile" class="page-sub">
-            {{ profile.name }} · v{{ profile.currentVersion }}
-          </span>
-        </div>
-      </template>
+    <header class="console-heading">
+      <div>
+        <h1>更新登录档案</h1>
+        <p v-if="profile">{{ profile.name }} · v{{ profile.currentVersion }}</p>
+      </div>
+      <el-button @click="goBack">返回档案列表</el-button>
+    </header>
+    <el-alert
+      v-if="!hasProject"
+      title="请先在项目设置中选择当前项目，再更新登录档案。"
+      type="info"
+      :closable="false"
+      show-icon
+      class="notice"
+    />
+
+    <template v-else>
+      <el-alert v-if="errorText" :title="errorText" type="error" :closable="false" show-icon class="notice" />
+
+      <el-descriptions v-if="profile" :column="compact ? 1 : 4" border size="small" class="summary">
+        <el-descriptions-item label="名称">{{ profile.name }}</el-descriptions-item>
+        <el-descriptions-item label="站点">{{ profile.site || '-' }}</el-descriptions-item>
+        <el-descriptions-item label="状态">
+          <el-tag :type="statusInfo(profile.status).type" size="small">
+            {{ statusInfo(profile.status).label }}
+          </el-tag>
+        </el-descriptions-item>
+        <el-descriptions-item label="版本">v{{ profile.currentVersion }}</el-descriptions-item>
+      </el-descriptions>
 
       <el-alert
-        v-if="!hasProject"
-        title="请先在项目设置中选择当前项目，再使用 Profile 登录页。"
+        title="创建会话后，接管浏览器完成登录，再导出并保存登录态。"
+        description="每次会话只能导出一次。保存失败时请重试保存。"
+        type="info"
+        :closable="false"
+        show-icon
+        class="notice"
+      />
+      <el-alert
+        v-if="loginModeNote"
+        :title="loginModeNote"
         type="info"
         :closable="false"
         show-icon
         class="notice"
       />
 
-      <template v-else>
-        <el-alert
-          v-if="errorText"
-          :title="errorText"
-          type="error"
-          :closable="false"
-          show-icon
-          class="notice"
-        />
+      <el-form label-width="120px" class="login-form" @submit.prevent>
+        <el-form-item label="1. 目标站点">
+          <el-input
+            v-model="loginUrl"
+            :disabled="hasSession || creating"
+            placeholder="例如 https://example.com 或 example.com"
+            clearable
+          />
+          <div class="form-hint">会话创建后无法更改起始站点。支持单点登录跨域跳转。</div>
+        </el-form-item>
+        <el-form-item>
+          <el-button
+            type="primary"
+            :loading="creating"
+            :disabled="!profile || hasSession || loadingProfile"
+            @click="startLoginSession"
+          >
+            创建登录会话
+          </el-button>
+          <el-button :disabled="!hasSession || !canStop" :loading="stopping" @click="stopLoginSession">
+            {{ saved ? '停止会话' : '取消并停止会话' }}
+          </el-button>
+        </el-form-item>
+      </el-form>
 
-        <el-descriptions
-          v-if="profile"
-          :column="4"
-          border
-          size="small"
-          class="summary"
-        >
-          <el-descriptions-item label="名称">{{ profile.name }}</el-descriptions-item>
-          <el-descriptions-item label="站点">{{ profile.site || '-' }}</el-descriptions-item>
-          <el-descriptions-item label="状态">
-            <el-tag :type="statusInfo(profile.status).type" size="small">
-              {{ statusInfo(profile.status).label }}
-            </el-tag>
-          </el-descriptions-item>
-          <el-descriptions-item label="版本">
-            v{{ profile.currentVersion }}
-          </el-descriptions-item>
-        </el-descriptions>
+      <el-alert
+        v-if="hasSession"
+        :title="`登录会话 ${sessionId}`"
+        :type="sessionReady ? (controlHolder === 'HUMAN' ? 'success' : 'warning') : 'info'"
+        :description="sessionDescription"
+        :closable="false"
+        show-icon
+        class="notice"
+      />
 
-        <el-alert
-          title="登录流程：创建会话 → 在画面工具栏点击「接管控制」并完成登录 → 导出并保存登录态 → 停止会话并验证。"
-          description="只有控制权在 HUMAN 时才能导出；同一会话只能导出一次。保存失败时请直接重试保存，不要重新导出。"
-          type="info"
-          :closable="false"
-          show-icon
-          class="notice"
-        />
-        <el-alert
-          v-if="loginModeNote"
-          :title="loginModeNote"
-          type="info"
-          :closable="false"
-          show-icon
-          class="notice"
-        />
-
-        <el-form label-width="120px" class="login-form" @submit.prevent>
-          <el-form-item label="目标站点">
-            <el-input
-              v-model="loginUrl"
-              :disabled="hasSession || creating"
-              placeholder="例如 https://example.com 或 example.com"
-              clearable
-            />
-            <div class="form-hint">
-              用于自动打开登录页首页；为支持 SSO 跨域跳转，本会话不额外限制导航域名。创建会话后不可修改。
-            </div>
-          </el-form-item>
-          <el-form-item>
-            <el-button
-              type="primary"
-              :loading="creating"
-              :disabled="!profile || hasSession || loadingProfile"
-              @click="startLoginSession"
-            >
-              1. 创建登录会话
-            </el-button>
-            <el-button
-              :disabled="!hasSession || !canStop"
-              :loading="stopping"
-              @click="stopLoginSession"
-            >
-              {{ saved ? '停止会话' : '取消并停止会话' }}
-            </el-button>
-          </el-form-item>
-        </el-form>
-
-        <el-alert
-          v-if="hasSession"
-          :title="`登录会话 ${sessionId}`"
-          :type="sessionReady ? (controlHolder === 'HUMAN' ? 'success' : 'warning') : 'info'"
-          :description="sessionDescription"
-          :closable="false"
-          show-icon
-          class="notice"
-        />
-
-        <el-divider />
-
-        <el-form label-width="120px" class="login-form" @submit.prevent>
-          <el-form-item label="3. 登录态">
-            <el-button
-              type="success"
-              :loading="exporting"
-              :disabled="!canExport"
-              @click="exportLoginState"
-            >
-              {{ exported ? '已导出' : '导出登录态' }}
-            </el-button>
-            <el-button
-              type="primary"
-              :loading="saving"
-              :disabled="!canSave"
-              @click="saveLoginState"
-            >
-              {{ saveFailed ? '重试保存登录态' : '保存登录态' }}
-            </el-button>
-            <span class="form-hint">
-              <template v-if="saved">已保存到 v{{ profile?.currentVersion }}</template>
-              <template v-else-if="exported">已导出，请点击「保存登录态」</template>
-              <template v-else>控制权为 HUMAN 时才能导出</template>
-            </span>
-          </el-form-item>
-          <el-form-item label="4. 停止并验证">
-            <el-button
-              type="primary"
-              :loading="verifying"
-              :disabled="!saved || verifying"
-              @click="verifyAfterLogin"
-            >
-              停止会话并验证
-            </el-button>
-            <span class="form-hint">
-              保存成功后调用 Profile verify；验证会新建一个临时 M2 会话。
-            </span>
-          </el-form-item>
-        </el-form>
-
-        <div v-if="hasSession && !stageReady" v-loading="true" class="waiting">
-          正在启动浏览器会话…
-        </div>
+      <div class="login-session">
+        <h2>2. 接管浏览器并完成登录</h2>
+        <p v-if="!hasSession" class="form-hint">创建会话后，浏览器画面会出现在这里。</p>
+        <div v-if="hasSession && !stageReady" v-loading="true" class="waiting">正在启动浏览器会话…</div>
         <SessionStage
           v-if="hasSession && stageReady"
           :session-id="sessionId"
           :project-id="projectId"
           :auto-connect="true"
         />
+      </div>
+      <el-divider />
 
-        <el-alert
-          v-if="verifyResult"
-          :title="`验证结果：${VERIFY_RESULT_LABEL[verifyResult.result]}；Profile 状态：${statusInfo(verifyResult.profileStatus).label}`"
-          :type="verifyResult.result === 'LOGGED_IN'
+      <el-form label-width="120px" class="login-form" @submit.prevent>
+        <el-form-item label="3. 登录态">
+          <el-button type="success" :loading="exporting" :disabled="!canExport" @click="exportLoginState">
+            {{ exported ? '已导出' : '导出登录态' }}
+          </el-button>
+          <el-button type="primary" :loading="saving" :disabled="!canSave" @click="saveLoginState">
+            {{ saveFailed ? '重试保存登录态' : '保存登录态' }}
+          </el-button>
+          <span class="form-hint">
+            <template v-if="saved">已保存到 v{{ profile?.currentVersion }}</template>
+            <template v-else-if="exported">已导出，请点击「保存登录态」</template>
+            <template v-else>接管浏览器后可导出</template>
+          </span>
+        </el-form-item>
+        <el-form-item label="4. 停止并验证">
+          <el-button type="primary" :loading="verifying" :disabled="!saved || verifying" @click="verifyAfterLogin">
+            停止会话并验证
+          </el-button>
+          <span class="form-hint">验证时会创建临时浏览器会话。</span>
+        </el-form-item>
+      </el-form>
+
+      <el-alert
+        v-if="verifyResult"
+        :title="`验证结果：${VERIFY_RESULT_LABEL[verifyResult.result]}；档案状态：${statusInfo(verifyResult.profileStatus).label}`"
+        :type="
+          verifyResult.result === 'LOGGED_IN'
             ? 'success'
-            : (verifyResult.result === 'LOGIN_REQUIRED' ? 'warning' : 'info')"
-          :closable="false"
-          show-icon
-          class="notice"
-        />
-      </template>
-    </el-card>
+            : verifyResult.result === 'LOGIN_REQUIRED'
+              ? 'warning'
+              : 'info'
+        "
+        :closable="false"
+        show-icon
+        class="notice"
+      />
+    </template>
   </div>
 </template>
 
 <script setup lang="ts">
+import { useCompactTable } from '@/composables/useCompactTable'
+
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
@@ -488,8 +451,8 @@ async function startLoginSession() {
           target.status === 'UNVERIFIED'
             // 不能用「已使用登录态」：UNVERIFIED 的 Profile 从未验证过，存储态可能是空的，
             // 说成已登录会让人以为进去就是登录后的页面，实际打开仍是登录页。只陈述"加载了存储态"这个事实。
-            ? '已加载当前 Profile 的存储态（该 Profile 尚未验证，可能仍需要重新登录）。'
-            : '当前 Profile 为有效状态，登录会话已加载现有登录态；保存后会生成新版本。'
+            ? '已载入档案。该档案尚未验证，可能需要重新登录。'
+            : '已载入现有登录态。保存后会生成新版本。'
       } catch (err) {
         if (
           err instanceof ApiError
@@ -499,11 +462,11 @@ async function startLoginSession() {
             || err.code === 'profile-not-verified'
           )
         ) {
-          loginModeNote.value = '加载当前 Profile 的登录态失败，已改用匿名会话打开登录页面。'
+          loginModeNote.value = '未能加载登录态，已改用匿名会话打开登录页面。'
           created = await createSession(buildCreateRequest(target, undefined, 'verify'))
         } else if (err instanceof ApiError && err.code === 'profile-version-conflict') {
           await refreshProfile()
-          throw new Error(`${toMessage(err)}（已刷新 Profile 版本，请重新点击创建）`)
+          throw new Error(`${toMessage(err)}（已刷新档案版本，请重新点击创建）`)
         } else {
           throw err
         }
@@ -596,7 +559,7 @@ async function saveLoginState() {
     if (err instanceof ApiError && err.code === 'profile-version-conflict') {
       await refreshProfile()
       errorText.value =
-        `保存登录态失败：Profile 版本已变化，已刷新到 v${profile.value?.currentVersion ?? '-'}；`
+        `保存登录态失败：档案版本已变化，已刷新到 v${profile.value?.currentVersion ?? '-'}；`
         + '请确认后重试保存（不要重新导出）。'
     }
   } finally {
@@ -637,7 +600,7 @@ async function verifyAfterLogin() {
       type: result.result === 'LOGGED_IN' ? 'success' : 'warning',
       message:
         `验证完成：${VERIFY_RESULT_LABEL[result.result]}；`
-        + `Profile 状态：${statusInfo(result.profileStatus).label}。`,
+        + `档案状态：${statusInfo(result.profileStatus).label}。`,
     })
     await refreshProfile()
   } catch (err) {
@@ -679,6 +642,7 @@ onBeforeUnmount(() => {
   if (id) void stopSessionQuietly(id).catch(() => {})
   exportedState.value = null
 })
+const compact = useCompactTable(850)
 </script>
 
 <style scoped>
@@ -700,7 +664,7 @@ onBeforeUnmount(() => {
 
 .page-sub {
   margin-left: auto;
-  color: #909399;
+  color: var(--muted);
   font-size: 12px;
 }
 
@@ -718,7 +682,7 @@ onBeforeUnmount(() => {
 
 .form-hint {
   margin-left: 8px;
-  color: #909399;
+  color: var(--muted);
   font-size: 12px;
   line-height: 1.5;
 }
@@ -728,6 +692,35 @@ onBeforeUnmount(() => {
   display: flex;
   align-items: center;
   justify-content: center;
-  color: #909399;
+  color: var(--muted);
+}
+.login-session h2 {
+  font-size: 15px;
+  margin: 0 0 10px;
+}
+.login-session {
+  border-top: 1px solid var(--line);
+  padding-top: 16px;
+}
+.login-session .form-hint {
+  margin: 0;
+}
+.profile-login-page .login-form :deep(.el-form-item__content) {
+  row-gap: 8px;
+}
+@media (max-width: 680px) {
+  .login-form :deep(.el-form-item) {
+    display: block;
+  }
+  .login-form :deep(.el-form-item__label) {
+    justify-content: flex-start;
+  }
+  .login-form :deep(.el-form-item__content) {
+    margin-left: 0 !important;
+  }
+  .login-form :deep(.el-button) {
+    padding: 0 8px;
+    margin: 0 6px 0 0;
+  }
 }
 </style>

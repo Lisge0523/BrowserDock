@@ -1,47 +1,26 @@
 <template>
   <div class="evaluation-page">
-    <el-card shadow="never">
-      <template #header>
-        <div class="page-head">
-          <span class="page-title">评测中心</span>
-          <el-tag size="small" type="info">M6 · C6</el-tag>
-          <span class="page-sub">MiniWoB++ 子集评测 · 可复现报告</span>
-        </div>
-      </template>
+    <header class="console-heading">
+      <h1>评测中心</h1>
+      <div class="console-actions">
+        <el-button v-if="!hasProject" @click="goSettings">选择项目</el-button>
+        <el-button :disabled="!hasProject" :loading="loading" @click="load()">刷新</el-button>
+        <el-button type="primary" :disabled="!hasProject" @click="openCreate">新建评测</el-button>
+      </div>
+    </header>
+    <el-alert
+      v-if="!hasProject"
+      title="请先在项目设置中选择当前项目，再查看和创建评测批次。"
+      type="info"
+      :closable="false"
+      show-icon
+      class="notice"
+    />
+    <el-alert v-if="errorText" :title="errorText" type="error" :closable="false" show-icon class="notice" />
 
-      <el-form :inline="true" class="toolbar" @submit.prevent>
-        <el-form-item label="当前项目">
-          <span v-if="hasProject" class="project-value" :title="projectId">{{ projectId }}</span>
-          <span v-else class="project-value muted">未选择</span>
-        </el-form-item>
-        <el-form-item>
-          <el-button @click="goSettings">项目设置</el-button>
-          <el-button :disabled="!hasProject" :loading="loading" @click="load()">刷新</el-button>
-          <el-button type="primary" :disabled="!hasProject" @click="openCreate">
-            新建评测
-          </el-button>
-        </el-form-item>
-      </el-form>
-
-      <el-alert
-        v-if="!hasProject"
-        title="请先在项目设置中选择当前项目，再查看和创建评测批次。"
-        type="info"
-        :closable="false"
-        show-icon
-        class="notice"
-      />
-      <el-alert
-        v-if="errorText"
-        :title="errorText"
-        type="error"
-        :closable="false"
-        show-icon
-        class="notice"
-      />
-
-      <el-table v-loading="loading" :data="runs" row-key="runId" :empty-text="emptyText">
-        <el-table-column prop="runId" label="runId" min-width="190" show-overflow-tooltip />
+    <el-table :show-header="!compact" v-loading="loading" :data="runs" row-key="runId" :empty-text="emptyText">
+      <template v-if="!compact">
+        <el-table-column prop="runId" label="评测批次" min-width="150" show-overflow-tooltip />
         <el-table-column label="状态" width="100">
           <template #default="{ row }">
             <el-tag :type="statusInfo(row.status).type" size="small">
@@ -52,16 +31,16 @@
         <el-table-column label="模式" width="80">
           <template #default="{ row }">{{ row.mode === 'formal' ? '正式' : '开发' }}</template>
         </el-table-column>
-        <el-table-column label="任务集 / 子集" min-width="180" show-overflow-tooltip>
+        <el-table-column label="任务集 / 子集" min-width="150" show-overflow-tooltip>
           <template #default="{ row }">{{ row.tasksetVersion }} / {{ row.subsetId }}</template>
         </el-table-column>
-        <el-table-column label="模型 / Prompt" min-width="180" show-overflow-tooltip>
+        <el-table-column label="模型 / 提示词" min-width="150" show-overflow-tooltip>
           <template #default="{ row }">{{ row.modelVersion }} / {{ row.promptVersion }}</template>
         </el-table-column>
         <el-table-column label="进度" width="110">
           <template #default="{ row }">{{ row.finishedTasks }} / {{ row.totalTasks }}</template>
         </el-table-column>
-        <el-table-column label="Profile" min-width="160" show-overflow-tooltip>
+        <el-table-column label="登录档案" min-width="112" show-overflow-tooltip>
           <template #default="{ row }">
             {{ profileLabel(row) }}
           </template>
@@ -69,70 +48,75 @@
         <el-table-column label="创建时间" width="180">
           <template #default="{ row }">{{ formatTime(row.createdAt) }}</template>
         </el-table-column>
-        <el-table-column label="操作" width="190" fixed="right">
-          <template #default="{ row }">
-            <el-button link type="primary" @click="openDetail(row.runId)">详情</el-button>
-            <el-button
-              link
-              type="danger"
-              :disabled="!isActive(row.status)"
-              :loading="cancellingId === row.runId"
-              @click="cancelRun(row)"
-            >
-              取消
-            </el-button>
-          </template>
-        </el-table-column>
-      </el-table>
-    </el-card>
+      </template>
+      <el-table-column label="操作" :width="compact ? undefined : 146" :fixed="compact ? false : 'right'">
+        <template #default="{ row }">
+          <div v-if="compact" class="row-summary">
+            <strong>
+              {{ row.tasksetVersion }} / {{ row.subsetId }} · {{ row.mode === 'formal' ? '正式' : '开发' }}
+            </strong>
+            <span>
+              {{ statusInfo(row.status).label }}　{{ row.finishedTasks }} / {{ row.totalTasks }}　{{
+                row.modelVersion
+              }}
+              / {{ row.promptVersion }}
+            </span>
+            <span>{{ formatTime(row.createdAt) }} · {{ profileLabel(row) }}</span>
+            <span>{{ row.runId }}</span>
+          </div>
+          <el-button link type="primary" @click="openDetail(row.runId)">详情</el-button>
+          <el-button
+            link
+            type="danger"
+            :disabled="!isActive(row.status)"
+            :loading="cancellingId === row.runId"
+            @click="cancelRun(row)"
+          >
+            取消
+          </el-button>
+        </template>
+      </el-table-column>
+    </el-table>
 
-    <el-dialog
-      v-model="createVisible"
-      title="新建评测批次"
-      width="620px"
-      :close-on-click-modal="false"
-    >
+    <el-dialog v-model="createVisible" title="新建评测批次" width="620px" :close-on-click-modal="false">
       <el-form :model="createForm" label-width="110px" @submit.prevent="submitCreate">
-        <el-form-item label="tasksetVersion" required>
+        <el-form-item label="任务集版本" required>
           <el-input v-model="createForm.tasksetVersion" placeholder="例如 miniwob_v1" />
         </el-form-item>
-        <el-form-item label="subsetId" required>
+        <el-form-item label="子集 ID" required>
           <el-input v-model="createForm.subsetId" placeholder="例如 subset_miniwob_20" />
         </el-form-item>
-        <el-form-item label="modelVersion" required>
+        <el-form-item label="模型版本" required>
           <el-input v-model="createForm.modelVersion" placeholder="例如 mock-v1" />
         </el-form-item>
-        <el-form-item label="promptVersion" required>
+        <el-form-item label="提示词版本" required>
           <el-input v-model="createForm.promptVersion" placeholder="例如 prompt-v1" />
         </el-form-item>
-        <el-form-item label="mode" required>
+        <el-form-item label="评测模式" required>
           <el-select v-model="createForm.mode" style="width: 180px">
             <el-option label="开发评测（dev）" value="dev" />
             <el-option label="正式报告（formal）" value="formal" />
           </el-select>
         </el-form-item>
-        <el-form-item label="maxSteps">
+        <el-form-item label="步数上限">
           <el-input v-model="createForm.maxSteps" placeholder="默认 20" />
         </el-form-item>
-        <el-form-item label="maxBudget">
+        <el-form-item label="预算上限">
           <el-input v-model="createForm.maxBudget" placeholder="CNY，例如 10（选填）" />
         </el-form-item>
-        <el-form-item label="taskIds">
+        <el-form-item label="任务 ID 列表">
           <el-input
             v-model="createForm.taskIds"
             type="textarea"
             :rows="3"
-            placeholder="每行或逗号分隔；不填表示整个 subset"
+            placeholder="用换行或逗号分隔，留空评测整个子集"
           />
         </el-form-item>
-        <el-form-item label="profileId">
-          <el-input
-            v-model="createForm.profileId"
-            placeholder="C5 Profile ID（选填，需与 profileVersion 成对）"
-          />
+        <el-form-item label="登录档案 ID">
+          <el-input v-model="createForm.profileId" placeholder="选填，使用时需同时填写档案版本" />
         </el-form-item>
-        <el-form-item label="profileVersion">
-          <el-input v-model="createForm.profileVersion" placeholder="Profile 当前版本，例如 1" />
+        <el-form-item label="档案版本">
+          <el-input v-model="createForm.profileVersion" placeholder="填写当前版本号，例如 1" />
         </el-form-item>
       </el-form>
       <p class="dialog-tip">不传 taskIds 时后端使用固定默认子集。未知字段或非法值会被拒绝。</p>
@@ -142,13 +126,7 @@
       </template>
     </el-dialog>
 
-    <el-dialog
-      v-model="detailVisible"
-      title="评测批次详情"
-      width="1100px"
-      top="5vh"
-      :close-on-click-modal="false"
-    >
+    <el-dialog v-model="detailVisible" title="评测批次详情" width="1100px" top="5vh" :close-on-click-modal="false">
       <div v-loading="detailLoading">
         <el-alert
           v-if="detailError"
@@ -159,8 +137,8 @@
           class="notice"
         />
         <template v-if="detailRun">
-          <el-descriptions :column="3" border size="small" class="detail-card">
-            <el-descriptions-item label="runId" :span="2">{{ detailRun.runId }}</el-descriptions-item>
+          <el-descriptions :column="compact ? 1 : 3" border size="small" class="detail-card">
+            <el-descriptions-item label="评测批次 ID" :span="2">{{ detailRun.runId }}</el-descriptions-item>
             <el-descriptions-item label="状态">
               <el-tag :type="statusInfo(detailRun.status).type" size="small">
                 {{ statusInfo(detailRun.status).label }}
@@ -172,13 +150,13 @@
             <el-descriptions-item label="模式">
               {{ detailRun.mode === 'formal' ? '正式报告' : '开发评测' }}
             </el-descriptions-item>
-            <el-descriptions-item label="模型 / Prompt" :span="2">
+            <el-descriptions-item label="模型 / 提示词" :span="2">
               {{ detailRun.modelVersion }} / {{ detailRun.promptVersion }}
             </el-descriptions-item>
             <el-descriptions-item label="进度">
               {{ detailRun.finishedTasks }} / {{ detailRun.totalTasks }}
             </el-descriptions-item>
-            <el-descriptions-item label="Profile" :span="2">
+            <el-descriptions-item label="登录档案" :span="2">
               {{ profileLabel(detailRun) }}
             </el-descriptions-item>
             <el-descriptions-item label="预算 / 步数">
@@ -201,7 +179,7 @@
             <span class="section-sub">共 {{ detailTasks.length }} 条</span>
           </div>
           <el-table :data="detailTasks" row-key="taskId" size="small" max-height="280">
-            <el-table-column prop="taskId" label="taskId" min-width="160" show-overflow-tooltip />
+            <el-table-column prop="taskId" label="任务 ID" min-width="160" show-overflow-tooltip />
             <el-table-column label="状态" width="90">
               <template #default="{ row }">
                 <el-tag :type="taskStatusInfo(row.status).type" size="small">
@@ -228,7 +206,7 @@
             <el-table-column label="成本(CNY)" width="110">
               <template #default="{ row }">{{ row.cost == null ? '-' : row.cost.toFixed(6) }}</template>
             </el-table-column>
-            <el-table-column prop="m3RunId" label="m3RunId" min-width="180" show-overflow-tooltip />
+            <el-table-column prop="m3RunId" label="任务运行 ID" min-width="180" show-overflow-tooltip />
           </el-table>
 
           <template v-if="isTerminal(detailRun.status)">
@@ -268,7 +246,9 @@
                 </div>
                 <div class="stat">
                   <div class="stat-label">P50 / P95 延迟 (ms)</div>
-                  <div class="stat-value">{{ detailReport.p50LatencyMs ?? '-' }} / {{ detailReport.p95LatencyMs ?? '-' }}</div>
+                  <div class="stat-value">
+                    {{ detailReport.p50LatencyMs ?? '-' }} / {{ detailReport.p95LatencyMs ?? '-' }}
+                  </div>
                 </div>
               </div>
               <p class="report-rule">无效任务规则：{{ detailReport.invalidTaskRule }}</p>
@@ -303,6 +283,8 @@
 </template>
 
 <script setup lang="ts">
+import { useCompactTable } from '@/composables/useCompactTable'
+
 import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
@@ -517,7 +499,7 @@ function buildRequest(): EvalRunRequest | null {
   const modelVersion = createForm.modelVersion.trim()
   const promptVersion = createForm.promptVersion.trim()
   if (!tasksetVersion || !subsetId || !modelVersion || !promptVersion) {
-    ElMessage.warning('请填写 tasksetVersion、subsetId、modelVersion、promptVersion')
+    ElMessage.warning('请填写任务集版本、子集 ID、模型版本和提示词版本')
     return null
   }
   if (!hasProject.value) {
@@ -537,7 +519,7 @@ function buildRequest(): EvalRunRequest | null {
   if (createForm.maxSteps.trim()) {
     const value = Number(createForm.maxSteps)
     if (!Number.isInteger(value) || value < 1) {
-      ElMessage.warning('maxSteps 必须是大于 0 的整数')
+      ElMessage.warning('步数上限必须是大于 0 的整数')
       return null
     }
     body.maxSteps = value
@@ -545,7 +527,7 @@ function buildRequest(): EvalRunRequest | null {
   if (createForm.maxBudget.trim()) {
     const value = Number(createForm.maxBudget)
     if (!Number.isFinite(value) || value < 0) {
-      ElMessage.warning('maxBudget 必须是不小于 0 的数字')
+      ElMessage.warning('预算上限必须是不小于 0 的数字')
       return null
     }
     body.maxBudget = value
@@ -560,12 +542,12 @@ function buildRequest(): EvalRunRequest | null {
   const profileVersion = createForm.profileVersion.trim()
   if (profileId || profileVersion) {
     if (!profileId || !profileVersion) {
-      ElMessage.warning('profileId 与 profileVersion 必须成对填写')
+      ElMessage.warning('请同时填写登录档案 ID 和档案版本')
       return null
     }
     const version = Number(profileVersion)
     if (!Number.isInteger(version) || version < 1) {
-      ElMessage.warning('profileVersion 必须是大于 0 的整数')
+      ElMessage.warning('档案版本必须是大于 0 的整数')
       return null
     }
     body.profileId = profileId
@@ -674,6 +656,7 @@ onMounted(() => {
 onBeforeUnmount(() => {
   if (pollTimer != null) window.clearTimeout(pollTimer)
 })
+const compact = useCompactTable(1279)
 </script>
 
 <style scoped>
@@ -682,38 +665,8 @@ onBeforeUnmount(() => {
   margin: 0 auto;
 }
 
-.page-head {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-}
-
-.page-title {
-  font-size: 16px;
-  font-weight: 600;
-}
-
-.page-sub {
-  margin-left: auto;
-  color: #909399;
-  font-size: 12px;
-}
-
-.toolbar {
-  margin-bottom: 4px;
-}
-
-.project-value {
-  display: inline-block;
-  max-width: 320px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  vertical-align: middle;
-}
-
 .muted {
-  color: #909399;
+  color: var(--muted);
 }
 
 .notice {
@@ -722,7 +675,7 @@ onBeforeUnmount(() => {
 
 .dialog-tip {
   margin: 0;
-  color: #909399;
+  color: var(--muted);
   font-size: 12px;
 }
 
@@ -742,7 +695,7 @@ onBeforeUnmount(() => {
 }
 
 .section-sub {
-  color: #909399;
+  color: var(--muted);
   font-size: 12px;
 }
 
@@ -770,7 +723,7 @@ onBeforeUnmount(() => {
 }
 
 .stat-label {
-  color: #909399;
+  color: var(--muted);
   font-size: 12px;
 }
 
@@ -788,5 +741,26 @@ onBeforeUnmount(() => {
 
 .distribution {
   line-height: 1.8;
+}
+@media (max-width: 760px) {
+  .console-heading {
+    gap: 12px;
+  }
+  .console-actions {
+    gap: 6px;
+  }
+  .console-actions .el-button {
+    padding: 0 9px;
+  }
+  .row-actions {
+    gap: 4px 12px;
+  }
+  .row-actions .el-button {
+    min-height: 35px;
+    margin-left: 0;
+  }
+  .report-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
 }
 </style>

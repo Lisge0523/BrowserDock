@@ -25,15 +25,20 @@
         >
           接管控制
         </el-button>
-        <el-button v-else size="small" :loading="controlBusy" @click="releaseControl">
-          交还控制
-        </el-button>
+        <el-button v-else size="small" :loading="controlBusy" @click="releaseControl">交还控制</el-button>
       </template>
     </div>
 
     <el-alert v-if="errorText" :title="errorText" type="error" show-icon :closable="false" class="stage-alert" />
     <el-alert v-if="notice" :title="notice" type="warning" show-icon :closable="false" class="stage-alert" />
-    <el-alert v-if="inputNotice" :title="inputNotice" type="info" show-icon :closable="false" class="stage-alert" />
+    <el-alert
+      v-if="inputNotice"
+      :title="inputNotice"
+      type="info"
+      show-icon
+      :closable="false"
+      class="stage-alert"
+    />
 
     <div class="stage">
       <canvas
@@ -61,24 +66,49 @@
     </div>
 
     <div v-if="showMeta" class="meta">
-      <span>会话状态 <b>{{ sessionStatus || '—' }}</b></span>
-      <span>控制方 <b>{{ control.holder }} v{{ control.version }}</b></span>
-      <span>输入 <b>{{ inputLabel }}</b></span>
-      <span>帧率 <b>{{ fps || '—' }}{{ fps ? ' fps' : '' }}</b></span>
-      <span>frameId <b>{{ lastFrameId ?? '—' }}</b></span>
-      <span>帧延迟 <b>{{ frameLatencyMs === null ? '—' : frameLatencyMs + ' ms' }}</b></span>
-      <span>时钟偏移 <b>{{ clockOffsetMs }} ms</b></span>
-      <span>已连接 <b>{{ connectedSeconds }}s</b></span>
-      <span>最近一帧 <b>{{ sinceFrameSeconds === null ? '—' : sinceFrameSeconds + 's 前' }}</b></span>
-      <span v-if="dialogInfo">页面弹窗 <b>{{ dialogInfo.kind || 'unknown' }}</b></span>
+      <span>
+        会话状态
+        <b>{{ sessionStatus || '—' }}</b>
+      </span>
+      <span>
+        控制方
+        <b>{{ control.holder }} v{{ control.version }}</b>
+      </span>
+      <span>
+        输入
+        <b>{{ inputLabel }}</b>
+      </span>
+      <span>
+        帧率
+        <b>{{ fps || '—' }}{{ fps ? ' fps' : '' }}</b>
+      </span>
+      <span>
+        frameId
+        <b>{{ lastFrameId ?? '—' }}</b>
+      </span>
+      <span>
+        帧延迟
+        <b>{{ frameLatencyMs === null ? '—' : frameLatencyMs + ' ms' }}</b>
+      </span>
+      <span>
+        时钟偏移
+        <b>{{ clockOffsetMs }} ms</b>
+      </span>
+      <span>
+        已连接
+        <b>{{ connectedSeconds }}s</b>
+      </span>
+      <span>
+        最近一帧
+        <b>{{ sinceFrameSeconds === null ? '—' : sinceFrameSeconds + 's 前' }}</b>
+      </span>
+      <span v-if="dialogInfo">
+        页面弹窗
+        <b>{{ dialogInfo.kind || 'unknown' }}</b>
+      </span>
     </div>
 
-    <p v-if="showTip" class="tip">
-      画面是 <b>CDP 帧流</b>，渲染完才回 ack；键鼠走 <b>WS 上行 <code>input</code> 帧</b>
-      （<code>POST /act</code> 是给 AI 的结构化动作，不是这条路）。点画面即聚焦，
-      左/中/右键、滚轮、键盘、中文输入都会发到远端。控制方是 AGENT 时点击不生效，
-      先用上面的「接管控制」。
-    </p>
+    <p v-if="showTip" class="tip">接管后，点击画面即可向远程浏览器发送鼠标、滚轮和键盘输入。完成后请归还控制。</p>
   </el-card>
 </template>
 
@@ -189,7 +219,7 @@ onMounted(() => {
 }
 
 .stage-bar-sub {
-  color: #909399;
+  color: var(--muted);
   font-size: 12px;
 }
 
@@ -292,7 +322,7 @@ onMounted(() => {
 
 .tip {
   margin: 10px 0 0;
-  color: #909399;
+  color: var(--muted);
   font-size: 12px;
   line-height: 1.7;
 }
@@ -301,5 +331,26 @@ onMounted(() => {
   background: #f4f4f5;
   padding: 1px 4px;
   border-radius: 3px;
+}
+.stage-bar {
+  flex-wrap: wrap;
+  row-gap: 8px;
+}
+.stage-bar-sub,
+.meta,
+.tip {
+  overflow-wrap: anywhere;
+}
+@media (max-width: 650px) {
+  .stage-bar :deep(.el-button) {
+    padding-inline: 7px;
+    margin-left: 0;
+  }
+  .stage-bar .spacer {
+    display: none;
+  }
+  .stage {
+    min-height: 135px;
+  }
 }
 </style>

@@ -1,5 +1,5 @@
 <template>
-  <div v-loading="loading">
+  <div class="workflow-detail" v-loading="loading">
     <el-card shadow="never">
       <template #header>
         <div class="card-header">
@@ -12,15 +12,15 @@
       </template>
 
       <template v-if="detail">
-        <el-descriptions :column="2" border>
+        <el-descriptions :column="compact ? 1 : 2" border>
           <el-descriptions-item label="描述" :span="2">{{ detail.description || '—' }}</el-descriptions-item>
-          <el-descriptions-item label="goal 模板" :span="2">
+          <el-descriptions-item label="任务目标模板" :span="2">
             <pre class="tpl">{{ detail.goalTemplate }}</pre>
           </el-descriptions-item>
-          <el-descriptions-item label="startUrl 模板" :span="2">
+          <el-descriptions-item label="起始网址模板" :span="2">
             <pre class="tpl">{{ detail.startUrlTemplate }}</pre>
           </el-descriptions-item>
-          <el-descriptions-item label="Profile">
+          <el-descriptions-item label="登录档案">
             {{ detail.profileId ? `${detail.profileId} @ v${detail.profileVersion}` : '未绑定' }}
           </el-descriptions-item>
           <el-descriptions-item label="默认上限">
@@ -32,7 +32,7 @@
 
         <el-form label-width="120px" class="run-form">
           <el-form-item v-for="p in params" :key="p.name" :label="p.name" :required="Boolean(p.required)">
-            <el-input v-model="values[p.name]" :placeholder="p.default ? `默认：${p.default}` : '未填且无默认值会直接 400'" />
+            <el-input v-model="values[p.name]" :placeholder="p.default ? `默认：${p.default}` : '输入参数值'" />
           </el-form-item>
           <el-form-item v-if="params.length === 0">
             <span class="hint">该模板没有参数，直接运行即可。</span>
@@ -42,7 +42,7 @@
             <span v-if="lastRun" class="hint">
               已提交：taskId {{ lastRun.taskId }} / runId {{ lastRun.runId }}。
               <el-button link type="primary" @click="router.push(`/tasks/${lastRun.taskId}`)">
-                去 M3 任务详情看执行过程
+                查看任务执行过程
               </el-button>
             </span>
           </el-form-item>
@@ -58,28 +58,32 @@
         </div>
       </template>
 
-      <el-table v-loading="runsLoading" :data="runs">
-        <el-table-column label="发起时间" width="180">
-          <template #default="{ row }">{{ formatTime(row.createdAt) }}</template>
-        </el-table-column>
-        <el-table-column prop="renderedGoal" label="渲染后 goal" min-width="260" show-overflow-tooltip />
-        <el-table-column prop="runId" label="runId" width="300" show-overflow-tooltip />
-        <el-table-column label="状态 / 执行过程" width="160">
+      <el-table :show-header="!compact" v-loading="runsLoading" :data="runs">
+        <template v-if="!compact">
+          <el-table-column label="发起时间" width="180">
+            <template #default="{ row }">{{ formatTime(row.createdAt) }}</template>
+          </el-table-column>
+          <el-table-column prop="renderedGoal" label="实际任务目标" min-width="260" show-overflow-tooltip />
+          <el-table-column prop="runId" label="运行编号" width="300" show-overflow-tooltip />
+        </template>
+        <el-table-column label="状态 / 执行过程" :width="compact ? undefined : 160">
           <template #default="{ row }">
+            <div v-if="compact" class="row-summary">
+              <strong>{{ row.renderedGoal }}</strong>
+              <span>{{ formatTime(row.createdAt) }} · {{ row.runId }}</span>
+            </div>
             <!-- M5 不复制 run 状态（真源在 M3），这里只给跳转入口 -->
-            <el-button link type="primary" @click="router.push(`/tasks/${row.taskId}`)">
-              去 M3 查看
-            </el-button>
+            <el-button link type="primary" @click="router.push(`/tasks/${row.taskId}`)">查看任务</el-button>
           </template>
         </el-table-column>
       </el-table>
-
-      <el-empty v-if="!runsLoading && runs.length === 0" description="还没有运行过" />
     </el-card>
   </div>
 </template>
 
 <script setup lang="ts">
+import { useCompactTable } from '@/composables/useCompactTable'
+
 import { computed, onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
@@ -151,12 +155,58 @@ onMounted(async () => {
   await loadDetail()
   await loadRuns()
 })
+const compact = useCompactTable(1050)
 </script>
 
 <style scoped>
-.card-header { display: flex; justify-content: space-between; align-items: center; }
-.tpl { margin: 0; white-space: pre-wrap; font-family: inherit; }
-.hint { color: #909399; font-size: 12px; margin-left: 8px; }
-.run-form { max-width: 760px; }
-.history { margin-top: 16px; }
+.card-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+.tpl {
+  margin: 0;
+  white-space: pre-wrap;
+  font-family: inherit;
+}
+.hint {
+  color: #909399;
+  font-size: 12px;
+  margin-left: 8px;
+}
+.run-form {
+  max-width: 760px;
+}
+.history {
+  margin-top: 16px;
+}
+.workflow-detail {
+  max-width: 1160px;
+  margin: auto;
+  overflow-wrap: anywhere;
+}
+.workflow-detail > :deep(.el-card) {
+  border: 0;
+}
+.workflow-detail :deep(.el-card__body),
+.workflow-detail :deep(.el-card__header) {
+  padding-inline: 0;
+}
+.workflow-detail > .el-card:first-child :deep(.el-card__header) {
+  padding-top: 0;
+}
+.card-header {
+  font-weight: 600;
+  font-size: 18px;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+.workflow-detail > .el-card:first-child .card-header {
+  font-size: 22px;
+}
+@media (max-width: 640px) {
+  .run-form :deep(.el-form-item__label) {
+    width: 86px !important;
+  }
+}
 </style>

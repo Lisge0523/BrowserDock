@@ -94,7 +94,7 @@ function onSubmit(): void {
   color: #606266;
 }
 .goal-examples-label {
-  color: #909399;
+  color: var(--muted);
 }
 .goal-footer {
   display: flex;
@@ -105,7 +105,7 @@ function onSubmit(): void {
 }
 .goal-tip {
   font-size: 12px;
-  color: #909399;
+  color: var(--muted);
 }
 .goal-actions {
   display: flex;

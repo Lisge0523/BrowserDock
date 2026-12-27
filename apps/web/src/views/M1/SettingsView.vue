@@ -1,44 +1,39 @@
 <template>
   <div class="settings-page">
-    <el-card shadow="never">
-      <template #header>
-        <div class="page-head">
-          <span class="page-title">项目设置</span>
-          <el-tag size="small" type="info">M1 · C1</el-tag>
-          <span class="page-sub">{{ user ? `当前账号：${user.email}` : '未登录' }}</span>
-          <el-button size="small" class="logout" :disabled="!user" @click="logout">退出登录</el-button>
-        </div>
-      </template>
+    <header class="console-heading">
+      <div>
+        <h1>项目设置</h1>
+        <p v-if="user">{{ user.displayName }}　{{ user.email }}</p>
+      </div>
+      <el-button :disabled="!user" @click="logout">退出登录</el-button>
+    </header>
+    <el-alert v-if="errorText" :title="errorText" type="error" :closable="false" show-icon class="notice" />
 
-      <el-alert
-        v-if="errorText"
-        :title="errorText"
-        type="error"
-        :closable="false"
-        show-icon
-        class="notice"
-      />
+    <el-form :inline="true" class="toolbar" @submit.prevent="create">
+      <el-form-item label="新建项目">
+        <el-input
+          v-model="newName"
+          maxlength="100"
+          placeholder="项目名称，1–100 字"
+          clearable
+          class="name-input"
+          @keyup.enter="create"
+        />
+      </el-form-item>
+      <el-form-item>
+        <el-button type="primary" :loading="creating" :disabled="!user" @click="create">创建</el-button>
+        <el-button :loading="loading" :disabled="!user" @click="load">刷新</el-button>
+      </el-form-item>
+    </el-form>
 
-      <el-form :inline="true" class="toolbar" @submit.prevent="create">
-        <el-form-item label="新建项目">
-          <el-input
-            v-model="newName"
-            maxlength="100"
-            placeholder="项目名称，1–100 字"
-            clearable
-            class="name-input"
-            @keyup.enter="create"
-          />
-        </el-form-item>
-        <el-form-item>
-          <el-button type="primary" :loading="creating" :disabled="!user" @click="create">
-            创建
-          </el-button>
-          <el-button :loading="loading" :disabled="!user" @click="load">刷新</el-button>
-        </el-form-item>
-      </el-form>
-
-      <el-table v-loading="loading" :data="items" row-key="id" empty-text="还没有项目，先在上方创建一个">
+    <el-table
+      :show-header="!compact"
+      v-loading="loading"
+      :data="items"
+      row-key="id"
+      empty-text="还没有项目，先在上方创建一个"
+    >
+      <template v-if="!compact">
         <el-table-column prop="name" label="项目名称" min-width="200" show-overflow-tooltip />
         <el-table-column label="我的角色" width="120">
           <template #default="{ row }">
@@ -47,29 +42,29 @@
         </el-table-column>
         <el-table-column label="当前项目" width="120">
           <template #default="{ row }">
-            <el-tag v-if="row.id === currentId" size="small" type="warning">使用中</el-tag>
+            <el-tag v-if="row.id === currentId" size="small" type="primary">使用中</el-tag>
             <span v-else class="muted">—</span>
           </template>
         </el-table-column>
-        <el-table-column label="操作" width="140">
-          <template #default="{ row }">
-            <el-button
-              size="small"
-              :disabled="row.id === currentId"
-              @click="useProject(row.id)"
-            >
-              设为当前
-            </el-button>
-          </template>
-        </el-table-column>
-      </el-table>
+      </template>
+      <el-table-column label="操作" :width="compact ? undefined : 140">
+        <template #default="{ row }">
+          <div v-if="compact" class="row-summary">
+            <strong>{{ row.name }}</strong>
+            <span>{{ row.role }} · {{ row.id === currentId ? '使用中' : '未选中' }}</span>
+          </div>
+          <el-button size="small" :disabled="row.id === currentId" @click="useProject(row.id)">设为当前</el-button>
+        </template>
+      </el-table-column>
+    </el-table>
 
-      <p class="hint">项目 ID 会作为 X-Project-Id 随请求发送，其他模块的数据都按它隔离。</p>
-    </el-card>
+    <p class="hint">切换项目后，任务、会话与登录档案将随当前项目切换。</p>
   </div>
 </template>
 
 <script setup lang="ts">
+import { useCompactTable } from '@/composables/useCompactTable'
+
 /**
  * 项目设置页（M1 · 契约 C1）。
  *
@@ -207,53 +202,29 @@ async function logout() {
 }
 
 onMounted(load)
+const compact = useCompactTable(820)
 </script>
 
 <style scoped>
 .settings-page {
-  padding: 24px 16px;
+  max-width: 1100px;
+  margin: 0 auto;
+  overflow-wrap: anywhere;
 }
-
-.page-head {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  flex-wrap: wrap;
+.toolbar {
+  margin: 24px 0 0;
 }
-
-.page-title {
-  font-size: 16px;
-  font-weight: 600;
-}
-
-.page-sub {
-  color: #909399;
+.hint,
+.muted {
+  color: var(--muted);
   font-size: 13px;
 }
-
-.logout {
-  margin-left: auto;
-}
-
 .notice {
   margin-bottom: 16px;
 }
-
-.toolbar {
-  margin-bottom: 8px;
-}
-
-.name-input {
-  width: 260px;
-}
-
-.muted {
-  color: #c0c4cc;
-}
-
-.hint {
-  margin: 12px 0 0;
-  color: #909399;
-  font-size: 12px;
+@media (max-width: 820px) {
+  .toolbar :deep(.el-form-item) {
+    display: flex;
+  }
 }
 </style>
