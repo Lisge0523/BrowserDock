@@ -56,7 +56,9 @@ $runId = '替换为刚执行的任务 runId'
 Get-Content -Raw -Encoding UTF8 evidence/m3/scripts/check-run-evidence.sql | docker exec -i deploy-postgres-1 psql -X -U minibrowser -d minibrowser -v run_id=$runId
 ```
 
-[只读 SQL](../scripts/check-run-evidence.sql) 第一行结果依次为 runId、终态、动作数、截图事件数、产物数、不匹配数、匹配步数、判定。第二组为 C5 的 runId、版本、步数和结果。MATCHED 只表示库内数据匹配，仍应点开详情和回放核实可读性。NO_FRAME 要先看是否建过会话，再对照部署版本与同一 runId 的 `m3 screenshot retry/skipped/discarded` 日志。phase=snapshot 查 M2 取帧，phase=persist 查登记事务。PAIR_MISMATCH 查同序字段，CHECK_STEPS 查缺帧或重复步骤，RUN_NOT_FOUND 先核对环境。
+[只读 SQL](../scripts/check-run-evidence.sql) 第一行结果依次为 runId、终态、动作数、截图事件数、产物数、不匹配数、匹配步数、判定。第二组为 C5 的 runId、版本、步数和结果。MATCHED 只表示库内数据匹配，仍应点开详情和回放核实可读性。NO_FRAME 要先看是否建过会话，再对照部署版本与同一 runId 的 `m3 screenshot retry/skipped/discarded` 日志。phase=snapshot 查 M2 取帧，phase=persist 查登记事务。PAIR_MISMATCH 查同序字段，CHECK_STEPS 查缺帧、越界或异常重复，RUN_NOT_FOUND 先核对环境。
+
+12 月 27 日更新了复跑判定。零动作时允许一张第 0 步截图。登录失效、模型错误、模型限流、输出无效或预算耗尽时，末步允许多一张独立的终态图。新版 C5 样例两次动作留三张图，历史记录仍保留旧版实测值。可运行 `node evidence/m3/scripts/check-run-evidence.test.mjs` 复测只读样例，默认使用本机 Docker 的 deploy-postgres-1，可依次附加容器名、用户名和库名。
 
 ### 隔离端到端测试
 
@@ -67,7 +69,7 @@ Get-Content -Raw -Encoding UTF8 evidence/m3/scripts/check-run-evidence.sql | doc
 ```powershell
 .\mvnw.cmd -B -ntp package
 npm.cmd run check
-npm.cmd --prefix apps/web run test:errors
+npm.cmd --prefix apps/web test
 node.exe evidence/m3/scripts/replay-smoke.mjs --week3 --c5
 node.exe evidence/m3/scripts/replay-smoke.mjs --handoff
 ```

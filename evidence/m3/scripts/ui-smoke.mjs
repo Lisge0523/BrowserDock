@@ -82,7 +82,7 @@ export async function testUi({ base, webPort, account, sample, expectedTitle, go
       '/ws': { target: base.replace(/^http/, 'ws'), ws: true, changeOrigin: true }
     } }
   })
-  const folder = resolve('apps/server/target/m3-ui-smoke')
+  const folder = resolve(process.env.M3_UI_OUTPUT || 'apps/server/target/m3-ui-smoke')
   let browser
   const failedRequests = []
   try {

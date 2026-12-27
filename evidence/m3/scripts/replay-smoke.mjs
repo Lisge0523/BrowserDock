@@ -23,7 +23,8 @@ let navigationGate, loginFixture = false, handoff
 const fixture = createServer(async (req, res) => {
   if (req.url === '/login') {
     res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' })
-    return res.end('<title>Sign in</title><input type="password"><button>Sign in</button>')
+    return res.end('<title>Sign in | Account Security</title><p>Session expired. Please sign in again.</p>' +
+      '<input type="password"><button>Sign in</button>')
   }
   if (req.url === '/typed' && handoff) {
     handoff.typed = true
@@ -379,6 +380,8 @@ async function testApi(task) {
     assert.equal(run.errorCode, 'LOGIN_REQUIRED')
     assert.equal(run.stepsUsed, 2)
     assert.equal(meta.status, 'EXPIRED')
+    assert.deepEqual(run.evidenceScreenshots.map(shot => shot.step), [1, 2, 2])
+    assert.equal(new Set(run.evidenceScreenshots.map(shot => shot.objectKey)).size, 3)
     results.logout = { runId, steps: run.stepsUsed, status: run.status, code: run.errorCode,
       profileStatus: meta.status, screenshots: run.evidenceScreenshots.length }
   }
