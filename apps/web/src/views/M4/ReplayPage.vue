@@ -37,17 +37,20 @@
 
     <template v-if="summary">
       <el-alert
-        v-if="summary.replayStatus !== 'READY'"
+        v-if="effectiveStatus !== 'READY'"
         :title="statusMeta.description"
-        :type="summary.replayStatus === 'FAILED' ? 'error' : 'warning'"
+        :type="effectiveStatus === 'FAILED' ? 'error' : 'warning'"
         :closable="false"
         show-icon
       >
         <template #default>
-          <span v-if="summary.replayStatus === 'FAILED'">
+          <span v-if="waitingForManifest">
+            录像正在收尾，页面会自动重试加载时间轴清单。
+          </span>
+          <span v-else-if="effectiveStatus === 'FAILED'">
             {{ summary.recording?.errorMessage ?? 'Recording 生成失败' }}
           </span>
-          <span v-else-if="summary.replayStatus === 'RECORDING'">
+          <span v-else-if="effectiveStatus === 'RECORDING'">
             当前可查看事件，页面每 1 秒自动刷新；录制完成后将自动接上关键帧。
           </span>
           <span v-else>
@@ -92,10 +95,12 @@
             :frame-count="manifest?.frames.length ?? 0"
             :can-previous="canPreviousFrame"
             :can-next="canNextFrame"
+            :can-download="Boolean(currentFrame?.url)"
             :empty-text="frameEmptyText"
             :loading="framesLoading"
             @previous="selectPreviousFrame"
             @next="selectNextFrame"
+            @download="downloadCurrentFrame"
             @frame-error="retryCurrentFrame"
           />
         </el-col>
@@ -113,10 +118,56 @@
           <EventDetail
             :event="selectedEvent"
             :artifact="selectedArtifact"
+            :context="selectedContext"
             :frame-offset="selectedFrameOffset"
           />
         </el-col>
       </el-row>
+
+      <el-card class="artifact-card" shadow="never">
+        <template #header>
+          <div class="card-header">
+            <span>证据与产物</span>
+            <el-tag size="small" type="info">{{ sortedArtifacts.length }} 项</el-tag>
+          </div>
+        </template>
+
+        <div v-if="sortedArtifacts.length === 0" class="artifact-empty">
+          {{ artifactEmptyText }}
+        </div>
+        <div v-else class="artifact-list">
+          <div
+            v-for="artifact in sortedArtifacts"
+            :key="artifact.artifactKey"
+            class="artifact-row"
+            :class="{ selected: selectedArtifact?.artifactKey === artifact.artifactKey }"
+            role="button"
+            tabindex="0"
+            @click="locateArtifact(artifact)"
+            @keyup.enter="locateArtifact(artifact)"
+          >
+            <span class="artifact-seq">#{{ artifact.seq }}</span>
+            <div class="artifact-main">
+              <strong>{{ artifact.fileName || artifact.artifactKey }}</strong>
+              <span>
+                {{ artifact.kind === 'SCREENSHOT' ? '证据截图' : artifact.kind }}
+                · {{ artifact.step == null ? 'Run 级' : `步骤 ${artifact.step}` }}
+                · {{ formatArtifactTime(artifact.ts) }}
+              </span>
+            </div>
+            <span class="artifact-size">{{ formatBytes(artifact.sizeBytes) }}</span>
+            <el-button
+              size="small"
+              text
+              type="primary"
+              :loading="downloadingArtifactKey === artifact.artifactKey"
+              @click.stop="downloadArtifactFile(artifact)"
+            >
+              下载
+            </el-button>
+          </div>
+        </div>
+      </el-card>
     </template>
   </div>
 </template>
@@ -124,12 +175,16 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
+import { ElMessage } from 'element-plus'
 import type {
+  ReplayStatus,
   ReplaySummary,
   RunArtifact,
   TaskEvent,
 } from '@contracts/types'
 import {
+  downloadArtifact,
+  downloadFrameUrl,
   getAllArtifacts,
   getAllEvents,
   getArtifactsPage,
@@ -141,10 +196,13 @@ import {
   replayStatusMeta,
 } from './api'
 import {
-  eventOffsetMs,
+  eventAnchorOffsetMs,
+  eventForArtifact,
   initialReplayEvent,
+  manifestPending,
   nearestPrecedingIndex,
   RecordingManifestLoader,
+  resolveEventContext,
   type RecordingManifest,
 } from './timeline'
 import { RecordingFrameUrlStore } from './frameUrls'
@@ -176,21 +234,31 @@ const frameUrls = ref<Record<string, string>>({})
 const framesLoading = ref(false)
 const selectedSeq = ref<number | null>(null)
 const selectedFrameIndex = ref(-1)
+const downloadingArtifactKey = ref('')
+let manifestRetryCount = 0
+const MAX_MANIFEST_RETRIES = 10
 const manifestLoader = new RecordingManifestLoader()
 const frameStore = new RecordingFrameUrlStore(getRecordingFramesPage)
 const frameRefreshAttempts = new Map<string, number>()
 const poller = new SerialPoller(1_000, pollReplay)
 let pollErrorWarned = false
 
-const statusMeta = computed(() => {
+const waitingForManifest = computed(() => manifestPending(summary.value))
+const effectiveStatus = computed<ReplayStatus>(() => {
   if (!summary.value) {
-    return replayStatusMeta('DISABLED')
+    return 'DISABLED'
   }
-  return replayStatusMeta(summary.value.replayStatus)
+  return waitingForManifest.value ? 'RECORDING' : summary.value.replayStatus
 })
+
+const statusMeta = computed(() => replayStatusMeta(effectiveStatus.value))
 
 const selectedEvent = computed(
   () => events.value.find(event => event.seq === selectedSeq.value) ?? null,
+)
+
+const selectedContext = computed(
+  () => resolveEventContext(selectedEvent.value, events.value, artifacts.value),
 )
 
 const timelineStartedAt = computed(
@@ -201,10 +269,21 @@ const timelineDurationMs = computed(
 )
 
 const selectedArtifact = computed(() => {
-  if (!selectedEvent.value) {
-    return null
+  return selectedContext.value?.artifact ?? null
+})
+
+const sortedArtifacts = computed(() =>
+  [...artifacts.value].sort((left, right) => left.seq - right.seq),
+)
+
+const artifactEmptyText = computed(() => {
+  if (effectiveStatus.value === 'RECORDING') {
+    return '录像仍在生成或收尾，证据截图出现后会显示在这里。'
   }
-  return artifacts.value.find(item => item.seq === selectedEvent.value?.seq) ?? null
+  if (effectiveStatus.value === 'READY') {
+    return '该 Run 暂无永久证据截图；关键帧仍可在左侧回看。'
+  }
+  return '当前状态没有可展示的证据产物。'
 })
 
 const currentFrame = computed(() => {
@@ -228,11 +307,14 @@ const selectedFrameOffset = computed(() => {
   if (!selectedEvent.value) {
     return null
   }
-  return eventOffsetMs(selectedEvent.value, timelineStartedAt.value)
+  return eventAnchorOffsetMs(selectedEvent.value, events.value, timelineStartedAt.value)
 })
 
 const frameEmptyText = computed(() => {
-  switch (summary.value?.replayStatus) {
+  if (waitingForManifest.value) {
+    return '录像收尾中，正在等待时间轴清单'
+  }
+  switch (effectiveStatus.value) {
     case 'READY':
       return '本次录像没有关键帧'
     case 'RECORDING':
@@ -264,6 +346,7 @@ async function load(): Promise<void> {
   selectedSeq.value = null
   selectedFrameIndex.value = -1
   pollErrorWarned = false
+  manifestRetryCount = 0
 
   try {
     manifestLoader.clear()
@@ -309,7 +392,7 @@ async function load(): Promise<void> {
     if (initialEvent) {
       await selectEvent(initialEvent)
     }
-    if (summary.value.replayStatus === 'RECORDING') {
+    if (effectiveStatus.value === 'RECORDING' || waitingForManifest.value) {
       poller.start()
     }
   } catch (reason) {
@@ -333,9 +416,14 @@ async function loadReadyManifest(current: ReplaySummary): Promise<void> {
     }
     return
   }
+  if (!current.recording.manifestUrl?.trim()) {
+    // 录像还在收尾：不要报成 manifest 损坏，继续由轮询等待下一轮摘要。
+    return
+  }
   try {
     const loaded = await manifestLoader.load(current.recording)
     manifest.value = loaded.manifest
+    manifestRetryCount = 0
     for (const warning of loaded.warnings) {
       if (!warnings.value.includes(warning)) {
         warnings.value.push(warning)
@@ -351,7 +439,8 @@ async function loadReadyManifest(current: ReplaySummary): Promise<void> {
 
 async function pollReplay(): Promise<boolean> {
   const runId = activeRunId.value
-  if (!runId || summary.value?.replayStatus !== 'RECORDING') {
+  if (!runId || !summary.value
+      || (summary.value.replayStatus !== 'RECORDING' && !manifestPending(summary.value))) {
     return false
   }
   try {
@@ -367,7 +456,18 @@ async function pollReplay(): Promise<boolean> {
       return true
     }
     if (next.replayStatus === 'READY') {
+      if (manifestPending(next)) {
+        manifestRetryCount += 1
+        if (manifestRetryCount > MAX_MANIFEST_RETRIES) {
+          warnings.value.push('录像时间轴清单仍未就绪，请稍后点击「刷新」重试。')
+          return false
+        }
+        return true
+      }
       await loadReadyManifest(next)
+      if (!manifest.value) {
+        return false
+      }
       const target = selectedEvent.value
         ?? initialReplayEvent(events.value, next.run.failureSeq)
       if (target) {
@@ -428,7 +528,7 @@ async function selectEvent(event: TaskEvent): Promise<void> {
     selectedFrameIndex.value = -1
     return
   }
-  const offsetMs = eventOffsetMs(event, timelineStartedAt.value)
+  const offsetMs = eventAnchorOffsetMs(event, events.value, timelineStartedAt.value)
   if (offsetMs == null) {
     selectedFrameIndex.value = 0
     await ensureFramesAround(selectedFrameIndex.value)
@@ -437,6 +537,59 @@ async function selectEvent(event: TaskEvent): Promise<void> {
   const index = nearestPrecedingIndex(manifest.value.frames, offsetMs)
   selectedFrameIndex.value = index >= 0 ? index : 0
   await ensureFramesAround(selectedFrameIndex.value)
+}
+
+async function locateArtifact(artifact: RunArtifact): Promise<void> {
+  const target = eventForArtifact(artifact, events.value)
+  if (target) {
+    await selectEvent(target)
+  }
+}
+
+async function downloadArtifactFile(artifact: RunArtifact): Promise<void> {
+  if (downloadingArtifactKey.value) {
+    return
+  }
+  downloadingArtifactKey.value = artifact.artifactKey
+  try {
+    await downloadArtifact(artifact)
+  } catch (reason) {
+    ElMessage.error(readableError(reason))
+  } finally {
+    downloadingArtifactKey.value = ''
+  }
+}
+
+async function downloadCurrentFrame(): Promise<void> {
+  const frame = currentFrame.value
+  if (!frame?.url) {
+    return
+  }
+  try {
+    await downloadFrameUrl(frame.url, `frame-${String(frame.offsetMs).padStart(9, '0')}.jpg`)
+  } catch (reason) {
+    ElMessage.error(readableError(reason))
+  }
+}
+
+function formatArtifactTime(ts: number): string {
+  if (!Number.isFinite(ts) || ts <= 0) {
+    return '—'
+  }
+  return new Date(ts).toLocaleString()
+}
+
+function formatBytes(bytes: number): string {
+  if (!Number.isFinite(bytes) || bytes <= 0) {
+    return '—'
+  }
+  if (bytes < 1024) {
+    return `${bytes} B`
+  }
+  if (bytes < 1024 * 1024) {
+    return `${(bytes / 1024).toFixed(1)} KB`
+  }
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`
 }
 
 function selectPreviousFrame(): void {
@@ -569,9 +722,96 @@ onBeforeUnmount(() => poller.stop())
   white-space: nowrap;
 }
 
+.artifact-card {
+  overflow: hidden;
+}
+
+.card-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.artifact-empty {
+  padding: 20px 12px;
+  color: var(--el-text-color-secondary);
+  font-size: 13px;
+  text-align: center;
+}
+
+.artifact-list {
+  display: flex;
+  flex-direction: column;
+}
+
+.artifact-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 8px;
+  border-bottom: 1px solid var(--el-border-color-lighter);
+  cursor: pointer;
+  transition: background-color 0.15s ease;
+}
+
+.artifact-row:last-child {
+  border-bottom: 0;
+}
+
+.artifact-row:hover,
+.artifact-row:focus-visible {
+  outline: none;
+  background: var(--el-fill-color-light);
+}
+
+.artifact-row.selected {
+  background: var(--el-color-primary-light-9);
+  box-shadow: inset 3px 0 var(--el-color-primary);
+}
+
+.artifact-seq {
+  flex: 0 0 42px;
+  color: var(--el-text-color-secondary);
+  font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+  font-size: 12px;
+}
+
+.artifact-main {
+  min-width: 0;
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.artifact-main strong {
+  overflow: hidden;
+  color: var(--el-text-color-primary);
+  font-size: 13px;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.artifact-main span,
+.artifact-size {
+  color: var(--el-text-color-secondary);
+  font-size: 12px;
+}
+
+.artifact-size {
+  flex: 0 0 auto;
+  font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+}
+
 @media (max-width: 900px) {
   .summary-strip {
     grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .artifact-size {
+    display: none;
   }
 }
 </style>

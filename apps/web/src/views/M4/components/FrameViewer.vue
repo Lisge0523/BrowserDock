@@ -51,6 +51,15 @@
       >
         下一帧
       </el-button>
+      <el-button
+        v-if="canDownload"
+        plain
+        type="primary"
+        :disabled="!frame?.url"
+        @click="$emit('download')"
+      >
+        下载当前帧
+      </el-button>
     </div>
   </el-card>
 </template>
@@ -70,6 +79,7 @@ defineProps<{
   frameCount: number
   canPrevious: boolean
   canNext: boolean
+  canDownload?: boolean
   emptyText: string
   loading?: boolean
 }>()
@@ -77,6 +87,7 @@ defineProps<{
 defineEmits<{
   previous: []
   next: []
+  download: []
   'frame-error': []
 }>()
 </script>
@@ -90,6 +101,7 @@ defineEmits<{
 .frame-controls {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   justify-content: space-between;
   gap: 12px;
 }

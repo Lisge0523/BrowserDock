@@ -1,4 +1,4 @@
-import type { Recording, TaskEvent } from '@contracts/types'
+import type { Recording, ReplaySummary, RunArtifact, TaskEvent } from '@contracts/types'
 
 /** 冻结清单结构。OpenAPI 用 Recording.description 描述它，尚未生成独立 TS schema。 */
 export interface RecordingManifestFrame {
@@ -28,6 +28,19 @@ export interface TimelineMarker {
   event: TaskEvent
   offsetMs: number
   positionPercent: number
+}
+
+/** 当前事件对应的步骤上下文：动作、错误和证据截图可能来自同一步骤里的其他事件。 */
+export interface ReplayEventContext {
+  artifact: RunArtifact | null
+  stepEvents: TaskEvent[]
+  actionEvent: TaskEvent | null
+  anchorEvent: TaskEvent
+  errorEvent: TaskEvent | null
+  action: string | null
+  status: string | null
+  errorCode: string | null
+  errorMessage: string | null
 }
 
 export class ReplayManifestError extends Error {
@@ -129,6 +142,127 @@ export function eventOffsetMs(event: TaskEvent, startedAt?: number | null): numb
     return null
   }
   return Math.max(0, event.ts - startedAt)
+}
+
+/**
+ * 步骤内事件定位的关键帧统一以 agent.action 的 ts 为基准。
+ * agent.observe / artifact.screenshot 发生在动作完成之后，直接拿它们自己的 ts
+ * 定位会把 1 秒预算花在动作执行耗时上；Run 级事件没有步骤动作，使用自身 ts。
+ */
+export function anchorEventFor(event: TaskEvent, events: readonly TaskEvent[]): TaskEvent {
+  if (event.step == null || event.type === 'agent.action') {
+    return event
+  }
+  const actionEvents = events
+    .filter(candidate => candidate.step === event.step && candidate.type === 'agent.action')
+    .sort((left, right) => left.seq - right.seq)
+  const preceding = actionEvents.filter(candidate => candidate.seq <= event.seq)
+  return preceding[preceding.length - 1] ?? actionEvents[0] ?? event
+}
+
+/** 当前事件用于定位关键帧的录制偏移（步骤事件锚定到 agent.action.ts）。 */
+export function eventAnchorOffsetMs(
+  event: TaskEvent,
+  events: readonly TaskEvent[],
+  startedAt?: number | null,
+): number | null {
+  return eventOffsetMs(anchorEventFor(event, events), startedAt)
+}
+
+/**
+ * 找当前事件关联的证据产物：同 seq 精确匹配优先；M3 的永久截图是独立的
+ * artifact.screenshot 事件，因此动作/观察事件按同 step 匹配最近产物。
+ */
+export function artifactForEvent(
+  event: TaskEvent | null,
+  artifacts: readonly RunArtifact[],
+): RunArtifact | null {
+  if (!event) {
+    return null
+  }
+  const exact = artifacts.find(item => item.seq === event.seq)
+  if (exact) {
+    return exact
+  }
+  if (event.step == null) {
+    return null
+  }
+  const candidates = artifacts.filter(item => item.step === event.step)
+  if (candidates.length === 0) {
+    return null
+  }
+  return [...candidates].sort((left, right) => {
+    const leftAfter = left.seq >= event.seq ? 0 : 1
+    const rightAfter = right.seq >= event.seq ? 0 : 1
+    if (leftAfter !== rightAfter) {
+      return leftAfter - rightAfter
+    }
+    return Math.abs(left.seq - event.seq) - Math.abs(right.seq - event.seq)
+  })[0] ?? null
+}
+
+/** 产物列表点击定位：先找同 seq 的事件，再退回同步骤的动作事件。 */
+export function eventForArtifact(
+  artifact: RunArtifact,
+  events: readonly TaskEvent[],
+): TaskEvent | null {
+  const exact = events.find(event => event.seq === artifact.seq)
+  if (exact) {
+    return exact
+  }
+  if (artifact.step == null) {
+    return null
+  }
+  const stepEvents = events
+    .filter(event => event.step === artifact.step)
+    .sort((left, right) => left.seq - right.seq)
+  return stepEvents.find(event => event.type === 'agent.action')
+    ?? stepEvents.find(event => event.action != null)
+    ?? stepEvents[0]
+    ?? null
+}
+
+/** 汇总当前选中事件的步骤上下文，供详情区同时展示动作、错误和证据。 */
+export function resolveEventContext(
+  event: TaskEvent | null,
+  events: readonly TaskEvent[],
+  artifacts: readonly RunArtifact[],
+): ReplayEventContext | null {
+  if (!event) {
+    return null
+  }
+  const stepEvents = event.step == null
+    ? [event]
+    : events
+      .filter(candidate => candidate.step === event.step)
+      .sort((left, right) => left.seq - right.seq)
+  const actionEvent = event.type === 'agent.action'
+    ? event
+    : stepEvents.find(candidate => candidate.type === 'agent.action')
+      ?? stepEvents.find(candidate => candidate.action != null)
+      ?? null
+  const errorEvents = stepEvents.filter(candidate => candidate.errorCode != null || candidate.errorMessage != null)
+  const ownError = event.errorCode != null || event.errorMessage != null ? event : null
+  const errorEvent = ownError ?? errorEvents[errorEvents.length - 1] ?? null
+  return {
+    artifact: artifactForEvent(event, artifacts),
+    stepEvents,
+    actionEvent,
+    anchorEvent: anchorEventFor(event, events),
+    errorEvent,
+    action: event.action ?? actionEvent?.action ?? null,
+    status: event.status ?? errorEvent?.status ?? actionEvent?.status ?? null,
+    errorCode: event.errorCode ?? errorEvent?.errorCode ?? null,
+    errorMessage: event.errorMessage ?? errorEvent?.errorMessage ?? null,
+  }
+}
+
+/** READY 但 Recording.manifestUrl 尚未生成：录像正在收尾，页面应继续短轮询。 */
+export function manifestPending(summary: ReplaySummary | null): boolean {
+  if (!summary || summary.replayStatus !== 'READY' || !summary.run.sessionId) {
+    return false
+  }
+  return Boolean(summary.recording) && !summary.recording?.manifestUrl?.trim()
 }
 
 /**

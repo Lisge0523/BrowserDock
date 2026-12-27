@@ -53,6 +53,9 @@
           <span class="body">
             <span class="title">
               <span>{{ event.type }}</span>
+              <el-tag v-if="event.type === 'artifact.screenshot'" size="small" type="success" effect="plain">
+                证据
+              </el-tag>
               <el-tag v-if="event.seq === failureSeq" size="small" type="danger">失败</el-tag>
             </span>
             <span class="meta">
