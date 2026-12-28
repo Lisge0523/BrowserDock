@@ -43,8 +43,6 @@ import java.util.regex.Pattern;
 public class TaskService {
     private static final Logger log = LoggerFactory.getLogger(TaskService.class);
     private static final Pattern PROFILE_ID = Pattern.compile("^prof_[A-Za-z0-9_]+$");
-    private static final Pattern UUID_PATTERN = Pattern.compile(
-            "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$");
 
     private final AgentTaskRepository taskRepo;
     private final AgentRunRepository runRepo;
@@ -248,10 +246,10 @@ public class TaskService {
 
         String caseId = req.caseId();
         if (caseId != null) {
-            if (caseId.isBlank() || !UUID_PATTERN.matcher(caseId.trim()).matches()) {
-                throw invalid("caseId 必须是合法 UUID");
-            }
             caseId = caseId.trim();
+            if (caseId.isEmpty() || caseId.length() > 64) {
+                throw invalid("caseId 长度 1..64");
+            }
             if (caseRepo.findByIdAndEnabledTrue(caseId).isEmpty()) {
                 throw invalid("caseId 对应的案例不存在或已停用");
             }
