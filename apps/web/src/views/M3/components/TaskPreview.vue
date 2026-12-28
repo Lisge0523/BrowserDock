@@ -1,20 +1,19 @@
 <template>
   <aside class="preview" aria-label="任务预览">
-    <div class="preview-head">
-      <strong>任务预览</strong>
-      <el-button text :icon="Fold" aria-label="收起任务预览" title="收起任务预览" @click="$emit('collapse')" />
-    </div>
     <div class="preview-title">
       <h2>{{ task?.title || row.title }}</h2>
       <RunStatusTag :status="status" />
+      <el-button text :icon="Fold" aria-label="收起任务预览" title="收起任务预览" @click="$emit('collapse')" />
     </div>
     <p v-if="task" class="goal">{{ task.goal }}</p>
     <el-skeleton v-if="loading && !task" :rows="3" animated />
-    <el-alert v-if="error" type="warning" :title="error" :closable="false" />
+    <el-alert v-if="error" type="warning" :title="error" :closable="false">
+      <el-button link type="primary" @click="emit('refresh')">刷新预览</el-button>
+    </el-alert>
     <template v-if="run">
       <section v-if="shot" class="recent">
-        <div class="url" :title="task?.startUrl">{{ task?.startUrl }}</div>
         <EvidenceScreenshot
+          :preview-url="task?.startUrl || ''"
           :key="run.runId + ':' + shot.seq"
           :run-id="run.runId"
           :seq="shot.seq"
@@ -26,19 +25,27 @@
           label="最近截图"
         />
       </section>
+      <div v-else-if="!loading && !error" class="no-shot">
+        本次运行暂无截图
+        <el-button link type="primary" @click="emit('refresh')">刷新预览</el-button>
+      </div>
       <div class="progress">
-        <strong>执行进度</strong>
-        <span>{{ formatSteps(run.stepsUsed, run.maxSteps) }} 步</span>
+        <strong>最近步骤</strong>
+        <span>已执行 {{ run.stepsUsed ?? '—' }} 步 · 上限 {{ run.maxSteps ?? '—' }} 步</span>
       </div>
       <StepList :events="events" :limit="3" />
-      <p v-if="message" class="goal">{{ message }}</p>
+      <p v-if="message" class="note" :class="status">{{ message }}</p>
     </template>
     <div class="preview-actions">
+      <span class="duration" v-if="row.durationMs != null">
+        <el-icon><Clock /></el-icon>
+        已用 {{ formatDuration(row.durationMs) }}
+      </span>
       <el-button v-if="run?.status === 'RUNNING'" :icon="Pointer" :loading="pending.takeover" @click="takeControl">
         接管浏览器
       </el-button>
       <el-button v-if="status === 'WAITING_CONFIRM'" @click="open(false)">任务详情</el-button>
-      <el-button type="primary" :icon="ArrowRight" @click="open(status === 'WAITING_CONFIRM')">
+      <el-button type="primary" @click="open(status === 'WAITING_CONFIRM')">
         {{ nextAction }}
       </el-button>
     </div>
@@ -50,13 +57,13 @@ import { computed, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { useRunActions } from '@/composables/m3/useRunActions'
-import { ArrowRight, Fold, Pointer } from '@element-plus/icons-vue'
+import { Clock, Fold, Pointer } from '@element-plus/icons-vue'
 import type { TaskDetail, TaskEvent, TaskSummary, RunArtifact } from '@contracts/types'
 import { getTask } from '@/api/m3/tasks'
 import { listRunArtifacts } from '@/api/m3/artifacts'
 import { fetchAllRunEvents } from '@/api/m3/runs'
 import { apiErrorMessage, actionErrorFeedback } from '../errorMessages'
-import { formatSteps, payloadString } from '../presentation'
+import { formatDuration, payloadString } from '../presentation'
 import EvidenceScreenshot from './EvidenceScreenshot.vue'
 import RunStatusTag from './RunStatusTag.vue'
 import StepList from './StepList.vue'
@@ -172,98 +179,122 @@ watch(
 
 <style scoped>
 .preview {
+  background: var(--paper);
   min-width: 0;
-  background: #fafbfc;
-  border-left: 1px solid var(--line);
-  padding: 0 clamp(18px, 2vw, 32px) 24px;
-}
-.preview-head,
-.preview-title,
-.progress {
   display: flex;
-  justify-content: space-between;
-  align-items: center;
-  gap: 10px;
-}
-.preview-head {
-  height: 64px;
-  border-bottom: 1px solid var(--line);
-}
-.preview-title {
-  margin-top: 20px;
-}
-h2 {
-  font-size: 18px;
-  overflow-wrap: anywhere;
-  margin: 0;
-}
-.goal {
-  color: #505969;
-  font-size: 13px;
-  line-height: 1.8;
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-  max-height: 6em;
+  flex-direction: column;
+  padding: clamp(22px, 3.6vh, 40px) clamp(22px, 3vw, 54px) 0;
   overflow: auto;
-  margin: 8px 0 16px;
+  scrollbar-width: thin;
 }
-.recent {
-  margin: 14px 0;
+.preview > * {
+  flex-shrink: 0;
 }
-.url {
-  background: #f3f5f8;
-  border: 1px solid var(--line);
-  border-bottom: 0;
-  border-radius: 5px 5px 0 0;
-  padding: 7px 11px;
-  overflow: hidden;
-  white-space: nowrap;
-  text-overflow: ellipsis;
-  font-size: 12px;
-}
-.recent :deep(.evidence-shot) {
-  border-radius: 0 0 5px 5px;
-}
-.recent :deep(.shot-meta) {
-  display: flex;
-  flex-flow: row wrap;
-  justify-content: space-between;
-  align-items: center;
-  padding: 5px 9px;
-}
-.recent :deep(.shot-sub) {
-  display: none;
-}
-.progress {
-  border-top: 1px solid var(--line);
-  margin-top: 14px;
-  padding-top: 14px;
-}
-.progress span {
-  color: var(--muted);
-  font-size: 13px;
-}
+.preview-title,
+.progress,
+.duration,
 .preview-actions {
   display: flex;
-  padding: 12px 0;
+  align-items: center;
+  gap: 9px;
+}
+.preview-title h2 {
+  margin: 0 auto 0 0;
+  font-size: clamp(21px, 1.8vw, 29px);
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+  letter-spacing: -0.55px;
+}
+.preview-title .el-button {
+  padding: 6px;
+  color: var(--muted);
+  font-size: 17px;
+}
+.goal {
+  margin: 8px 0 20px;
+  color: var(--muted);
+  line-height: 1.7;
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+}
+.no-shot {
+  background: var(--alt);
+  min-height: 130px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  border-radius: 16px;
+  color: var(--muted);
+}
+.progress {
+  justify-content: space-between;
+  margin-top: clamp(16px, 3vh, 31px);
+  font-size: 15px;
+}
+.progress span,
+.duration {
+  font-size: 13px;
+  color: var(--muted);
+  font-weight: 400;
+}
+.note {
+  margin: 5px 0 14px;
+  padding: 13px 16px;
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+  background: var(--soft);
+  border-radius: 14px;
+}
+.note.WAITING_CONFIRM {
+  background: var(--el-color-warning-light-9);
+  color: var(--el-color-warning);
+}
+.note.FAILED {
+  color: var(--el-color-danger);
+}
+.preview-actions {
   position: sticky;
   bottom: 0;
-  background: #fafbfc;
+  background: var(--paper);
+  margin-top: auto;
+  justify-content: flex-end;
+  padding: 16px 0 21px;
+  border-top: 1px solid var(--line);
+  flex-wrap: wrap;
 }
-.preview-actions button {
-  flex: 1;
-  padding-inline: 9px;
-  min-height: 37px;
+.duration {
+  margin-right: auto;
+  gap: 6px;
 }
-@media (max-height: 815px) {
-  .preview-head {
-    height: 51px;
+.preview-actions .el-button {
+  margin-left: 0;
+  padding: 0 20px;
+  min-height: 42px;
+}
+@media (max-height: 790px) {
+  .preview {
+    padding-top: 18px;
   }
-  .preview-title {
-    margin-top: 14px;
+  .progress {
+    margin-top: 16px;
   }
-  .preview :deep(.step-list) {
-    margin: 4px 0;
+  .goal {
+    margin: 6px 0 14px;
+  }
+  .preview-actions {
+    padding: 10px 0 13px;
+  }
+  .preview-actions .el-button {
+    min-height: 38px;
+  }
+}
+@media (max-width: 1080px) {
+  .preview {
+    padding-inline: 20px;
+  }
+  .preview-actions .el-button {
+    padding-inline: 12px;
   }
 }
 </style>

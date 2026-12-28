@@ -29,16 +29,25 @@ const domain = computed(() => {
   display: flex;
   align-items: center;
   gap: 16px;
-  padding: 13px 8px;
+  padding: 14px 12px;
+  border-radius: 14px;
+  margin: 6px 0;
   width: 100%;
   cursor: pointer;
-  background: white;
+  background: var(--paper);
   border: 0;
-  border-bottom: 1px solid var(--line);
+
   color: var(--ink);
   font-size: 14px;
   text-align: left;
   overflow-wrap: anywhere;
+}
+.case-card .el-icon:first-child {
+  background: var(--picked);
+  color: var(--el-color-primary);
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
 }
 .case-card:hover {
   color: var(--el-color-primary);

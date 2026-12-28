@@ -28,25 +28,32 @@
           </el-descriptions-item>
         </el-descriptions>
 
-        <el-divider content-position="left">运行参数</el-divider>
-
-        <el-form label-width="120px" class="run-form">
-          <el-form-item v-for="p in params" :key="p.name" :label="p.name" :required="Boolean(p.required)">
-            <el-input v-model="values[p.name]" :placeholder="p.default ? `默认：${p.default}` : '输入参数值'" />
-          </el-form-item>
-          <el-form-item v-if="params.length === 0">
-            <span class="hint">该模板没有参数，直接运行即可。</span>
-          </el-form-item>
-          <el-form-item>
-            <el-button type="primary" :loading="running" @click="run">运行</el-button>
-            <span v-if="lastRun" class="hint">
-              已提交：taskId {{ lastRun.taskId }} / runId {{ lastRun.runId }}。
-              <el-button link type="primary" @click="router.push(`/tasks/${lastRun.taskId}`)">
-                查看任务执行过程
-              </el-button>
-            </span>
-          </el-form-item>
-        </el-form>
+        <h2>运行参数</h2>
+        <div class="run-grid">
+          <el-form label-width="120px" class="run-form">
+            <el-form-item v-for="p in params" :key="p.name" :label="p.name" :required="Boolean(p.required)">
+              <el-input v-model="values[p.name]" :placeholder="p.default ? `默认：${p.default}` : '输入参数值'" />
+            </el-form-item>
+            <el-form-item v-if="params.length === 0">
+              <span class="hint">该模板没有参数，直接运行即可。</span>
+            </el-form-item>
+            <el-form-item>
+              <el-button type="primary" :loading="running" @click="run">运行</el-button>
+              <span v-if="lastRun" class="hint">
+                已提交：taskId {{ lastRun.taskId }} / runId {{ lastRun.runId }}。
+                <el-button link type="primary" @click="router.push(`/tasks/${lastRun.taskId}`)">
+                  查看任务执行过程
+                </el-button>
+              </span>
+            </el-form-item>
+          </el-form>
+          <WorkflowPreview
+            :goal="detail.goalTemplate"
+            :url="detail.startUrlTemplate"
+            :params="params"
+            :values="values"
+          />
+        </div>
       </template>
     </el-card>
 
@@ -84,6 +91,7 @@
 <script setup lang="ts">
 import { useCompactTable } from '@/composables/useCompactTable'
 
+import WorkflowPreview from './WorkflowPreview.vue'
 import { computed, onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
@@ -155,7 +163,7 @@ onMounted(async () => {
   await loadDetail()
   await loadRuns()
 })
-const compact = useCompactTable(1050)
+const compact = useCompactTable(1270)
 </script>
 
 <style scoped>
@@ -170,7 +178,7 @@ const compact = useCompactTable(1050)
   font-family: inherit;
 }
 .hint {
-  color: #909399;
+  color: var(--muted);
   font-size: 12px;
   margin-left: 8px;
 }
@@ -185,15 +193,26 @@ const compact = useCompactTable(1050)
   margin: auto;
   overflow-wrap: anywhere;
 }
-.workflow-detail > :deep(.el-card) {
-  border: 0;
+.run-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 20px;
+  align-items: start;
 }
-.workflow-detail :deep(.el-card__body),
-.workflow-detail :deep(.el-card__header) {
-  padding-inline: 0;
+.run-grid > * {
+  min-width: 0;
 }
-.workflow-detail > .el-card:first-child :deep(.el-card__header) {
-  padding-top: 0;
+h2 {
+  font-size: 17px;
+  margin: 22px 0 18px;
+}
+@media (max-width: 1040px) {
+  .run-grid {
+    display: flex;
+    flex-direction: column-reverse;
+    align-items: stretch;
+    gap: 0;
+  }
 }
 .card-header {
   font-weight: 600;

@@ -37,6 +37,9 @@ const icons = {
 
 <style scoped>
 .status-tag {
+  padding: 4px 10px;
+  border-radius: 99px;
+  background: color-mix(in srgb, currentColor 9%, transparent);
   display: inline-flex;
   align-items: center;
   gap: 5px;

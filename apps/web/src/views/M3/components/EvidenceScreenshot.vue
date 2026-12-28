@@ -1,5 +1,20 @@
 <template>
   <div class="evidence-shot">
+    <div v-if="previewUrl !== undefined" class="shot-bar">
+      <span>
+        <el-icon><Camera /></el-icon>
+        {{ label }}
+      </span>
+      <span v-if="previewUrl" class="address" :title="'起始网址 · ' + previewUrl">{{ previewUrl }}</span>
+      <div v-if="objectUrl" class="shot-controls">
+        <a :href="objectUrl" :download="downloadName" title="下载截图" aria-label="下载截图">
+          <el-icon><Download /></el-icon>
+        </a>
+        <button title="新窗口查看" aria-label="新窗口查看" @click="openPreview">
+          <el-icon><FullScreen /></el-icon>
+        </button>
+      </div>
+    </div>
     <div class="shot-stage" :style="{ aspectRatio: ratio }">
       <template v-if="objectUrl">
         <img :src="objectUrl" :alt="label || `证据截图 seq ${seq}`" class="shot-img" @click="openPreview" />
@@ -10,7 +25,7 @@
         <el-button size="small" text type="primary" :disabled="loading" @click="load">重试</el-button>
       </div>
     </div>
-    <div class="shot-meta">
+    <div v-if="previewUrl === undefined" class="shot-meta">
       <div class="shot-title-line">
         <span class="shot-title">{{ label }}</span>
         <span v-if="sizeText" class="shot-size">{{ sizeText }}</span>
@@ -30,6 +45,7 @@
 </template>
 
 <script setup lang="ts">
+import {Camera,Download,FullScreen} from '@element-plus/icons-vue'
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { isAbortError } from '@/api/m3/http'
 import { fetchArtifactBlob } from '@/api/m3/artifacts'
@@ -42,6 +58,7 @@ const props = withDefaults(
     seq: number
     /** 契约给出的 /api/runs/{runId}/artifacts/content?seq=N；缺省时按 runId/seq 拼接。 */
     contentPath?: string
+    previewUrl?: string
     label?: string
     fileName?: string
     sizeBytes?: number
@@ -157,17 +174,17 @@ defineExpose({ reload: load })
 .evidence-shot {
   display: flex;
   flex-direction: column;
-  border: 1px solid #ebeef5;
-  border-radius: 8px;
+  box-shadow: var(--shadow);
+  border-radius: 17px;
   overflow: hidden;
-  background: #fff;
+  background: var(--paper);
 }
 .shot-stage {
   width: 100%;
   display: flex;
   align-items: center;
   justify-content: center;
-  background: #f5f7fa;
+  background: var(--soft);
   min-height: 120px;
   overflow: hidden;
 }
@@ -177,7 +194,7 @@ defineExpose({ reload: load })
   height: 100%;
   object-fit: contain;
   cursor: zoom-in;
-  background: #f5f7fa;
+  background: var(--soft);
 }
 .shot-placeholder {
   display: flex;
@@ -208,7 +225,7 @@ defineExpose({ reload: load })
 .shot-title {
   font-size: 13px;
   font-weight: 600;
-  color: #303133;
+  color: var(--ink);
 }
 .shot-size {
   font-size: 12px;
@@ -231,5 +248,67 @@ defineExpose({ reload: load })
 }
 .shot-download:hover {
   text-decoration: underline;
+}
+
+.shot-bar,
+.shot-bar > span:first-child,
+.shot-controls,
+.shot-controls > * {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.shot-bar {
+  background: var(--soft);
+  color: var(--muted);
+  padding: 8px 12px;
+  min-height: 45px;
+  border-bottom: 1px solid var(--line);
+  justify-content: space-between;
+  font-size: 12px;
+}
+.shot-bar .el-icon {
+  font-size: 15px;
+}
+.shot-bar .address {
+  display: block;
+  max-width: 51%;
+  flex: 1;
+  background: var(--paper);
+  border-radius: 18px;
+  padding: 3px 13px;
+  box-shadow: 0 0 0 0.6px var(--line);
+  color: var(--el-text-color-regular);
+  text-align: center;
+  text-overflow: ellipsis;
+  overflow: hidden;
+  white-space: nowrap;
+}
+.shot-controls {
+  gap: 2px;
+}
+.shot-controls > * {
+  background: none;
+  color: inherit;
+  border: none;
+  padding: 6px;
+  cursor: pointer;
+  border-radius: 7px;
+}
+.shot-controls > *:hover {
+  background: var(--hover);
+  color: var(--el-color-primary);
+}
+.shot-bar + .shot-stage {
+  max-height: 42dvh;
+}
+@media (max-height: 790px) {
+  .shot-bar {
+    padding-block: 5px;
+    min-height: 39px;
+  }
+  .shot-bar + .shot-stage {
+    max-height: 38dvh;
+  }
 }
 </style>

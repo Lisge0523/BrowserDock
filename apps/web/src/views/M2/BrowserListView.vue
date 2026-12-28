@@ -2,7 +2,7 @@
   <div class="m2-list">
     <div class="page-header">
       <div>
-        <h2>浏览器会话</h2>
+        <h1>浏览器会话</h1>
         <div class="subline">
           <span class="stamp">每 {{ POLL_INTERVAL_MS / 1000 }} 秒自动刷新</span>
           <span v-if="lastLoadedAt" class="stamp">最近刷新 {{ lastLoadedClock }}</span>
@@ -132,7 +132,10 @@
       <el-table-column label="操作" :width="compact ? undefined : 150">
         <template #default="{ row }">
           <div v-if="compact" class="row-summary">
-            <strong>{{ shortId(row.sessionId) }} · {{ statusMeta(row.status).label }}</strong>
+            <strong>
+              {{ shortId(row.sessionId) }}　
+              <el-tag size="small" :type="statusMeta(row.status).tag">{{ statusMeta(row.status).label }}</el-tag>
+            </strong>
             <span>{{ row.currentUrl || '等待打开页面' }}</span>
             <span>
               控制方 {{ row.control?.holder ?? '—' }} · 空闲
@@ -172,7 +175,7 @@
     <!-- 验收项「Profile、Session、Run 的定义在产品内清晰可查」。
          默认收起：老手不该被一段术语表挡在第一屏；但必须是**能点开的**，
          而不是只写在交付文档里——用户第一次看到「关联 ID」的时候就在这一页。 -->
-    <el-collapse v-model="helpOpen" class="m2-help">
+    <el-collapse v-model="helpOpen" class="m2-help surface">
       <el-collapse-item name="glossary" title="登录档案、浏览器会话和任务运行有什么关系？">
         <dl class="glossary">
           <dt>登录档案</dt>
@@ -438,7 +441,7 @@ onBeforeUnmount(() => {
   }
   document.removeEventListener('visibilitychange', onVisibilityChange)
 })
-const compact = useCompactTable(1050)
+const compact = useCompactTable(1340)
 </script>
 
 <style scoped>
@@ -451,13 +454,7 @@ const compact = useCompactTable(1050)
   align-items: flex-start;
   justify-content: space-between;
   gap: 16px;
-  margin-bottom: 12px;
-}
-
-.page-header h2 {
-  margin: 0;
-  font-size: 18px;
-  font-weight: 600;
+  margin-bottom: 22px;
 }
 
 .subline {
@@ -491,7 +488,7 @@ const compact = useCompactTable(1050)
 .mono {
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
   font-size: 12px;
-  color: #303133;
+  color: var(--ink);
 }
 
 .corr {
@@ -502,7 +499,7 @@ const compact = useCompactTable(1050)
 
 .dim {
   margin-left: 6px;
-  color: #a8abb2;
+  color: var(--muted);
   font-size: 12px;
 }
 
@@ -512,7 +509,7 @@ const compact = useCompactTable(1050)
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  color: #a8abb2;
+  color: var(--muted);
   font-size: 12px;
   vertical-align: bottom;
 }
@@ -533,6 +530,10 @@ const compact = useCompactTable(1050)
 }
 
 .m2-help {
+  margin-top: 14px;
+  padding: 0 18px;
+  overflow: hidden;
+  --el-collapse-border-color: transparent;
   margin-bottom: 10px;
   border-top: none;
 }
@@ -542,13 +543,13 @@ const compact = useCompactTable(1050)
   padding: 0 4px;
   font-size: 12px;
   line-height: 1.8;
-  color: #606266;
+  color: var(--muted);
 }
 
 .glossary dt {
   margin-top: 8px;
   font-weight: 600;
-  color: #303133;
+  color: var(--ink);
 }
 
 .glossary dt:first-child {
@@ -583,10 +584,7 @@ const compact = useCompactTable(1050)
   flex-wrap: wrap;
   align-items: center;
 }
-.page-header h2 {
-  font-size: 23px;
-  font-weight: 600;
-}
+
 .header-actions {
   flex-wrap: wrap;
   gap: 8px;

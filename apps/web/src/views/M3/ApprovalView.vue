@@ -143,7 +143,7 @@
             </div>
           </div>
         </div>
-        <aside class="panel confirm-side">
+        <aside class="panel confirm-side surface">
           <h2>等待你的确认</h2>
           <p class="question-text">{{ confirmQuestion }}</p>
           <ul v-if="confirmOptions.length">
@@ -914,19 +914,16 @@ onBeforeUnmount(() => {
 .confirm-grid {
   display: grid;
   grid-template-columns: minmax(0, 1fr) clamp(335px, 28vw, 450px);
-  min-height: calc(100dvh - var(--nav-height) - 76px);
 }
 .confirm-main {
-  background: #f1f3f6;
   min-width: 0;
-  padding: 24px;
 }
 .shot-block {
   max-width: max(620px, calc(177.78dvh - 515px));
   margin: auto;
 }
 .shot-block :deep(.shot-meta) {
-  background: white;
+  background: var(--paper);
 }
 .block-label {
   color: var(--muted);
@@ -935,12 +932,11 @@ onBeforeUnmount(() => {
 }
 .shot-empty {
   padding: 40px 25px;
-  border: 1px dashed #c7ced8;
+  border: 1px dashed var(--line);
   text-align: center;
   color: var(--muted);
 }
 .confirm-side {
-  border-left: 1px solid var(--line);
   padding: 24px;
   overflow-wrap: anywhere;
 }
@@ -950,6 +946,9 @@ h2 {
   margin: 0;
 }
 .question-text {
+  background: var(--el-color-warning-light-9);
+  border-radius: 14px;
+  padding: 13px 16px;
   font-size: 15px;
   line-height: 1.8;
   white-space: pre-wrap;
@@ -988,20 +987,19 @@ h2 {
   font-size: 18px;
   font-weight: 600;
 }
-@media (max-width: 1000px) {
+.shot-empty {
+  border-radius: 17px;
+  background: var(--paper);
+}
+@media (max-width: 1020px) {
   .confirm-grid {
-    display: flex;
-    flex-direction: column;
-    justify-content: flex-end;
-    min-height: auto;
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .confirm-grid > * {
+    width: 100%;
   }
   .confirm-side {
-    order: -1;
-    padding: 18px var(--gutter);
-    border: 0;
-  }
-  .confirm-main {
-    padding: 12px;
+    padding: 18px;
   }
   .decisions .decision-btn {
     height: 44px;

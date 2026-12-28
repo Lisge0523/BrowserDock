@@ -47,7 +47,7 @@
         show-icon
       />
 
-      <div class="summary-strip">
+      <div class="summary-strip surface">
         <div class="metric">
           <span>任务状态</span>
           <strong>{{ statusLabel[summary.run.status] || summary.run.status }}</strong>
@@ -503,17 +503,17 @@ onBeforeUnmount(() => poller.stop())
   margin: 0;
 }
 .console-actions {
-  gap: 18px;
+  gap: 12px;
 }
 .summary-strip {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 14px;
   padding: 14px;
-  background: var(--soft);
-  border-block: 1px solid var(--line);
 }
 .metric {
+  flex-wrap: wrap;
+  overflow-wrap: anywhere;
   display: flex;
   align-items: baseline;
   gap: 10px;
@@ -554,7 +554,7 @@ onBeforeUnmount(() => poller.stop())
 .replay-layout :deep(.el-card__body) {
   padding: 14px;
 }
-@media (max-width: 920px) {
+@media (max-width: 1110px) {
   .replay-layout {
     grid-template-columns: minmax(0, 1fr);
   }

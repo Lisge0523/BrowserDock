@@ -1,5 +1,16 @@
 <template>
   <div class="login-page">
+    <div class="splash" aria-hidden="true">
+      <div class="window">
+        <div class="window-tools">
+          <i />
+          <i />
+          <i />
+          <span />
+        </div>
+        <div class="window-view"><BrandMark /></div>
+      </div>
+    </div>
     <section class="login-card">
       <div class="brand">
         <BrandMark />
@@ -40,11 +51,13 @@
           {{ isRegister ? '已有账号？去登录' : '没有账号？去注册' }}
         </el-link>
       </div>
+      <AppearancePicker />
     </section>
   </div>
 </template>
 
 <script setup lang="ts">
+import AppearancePicker from '@/components/AppearancePicker.vue'
 import BrandMark from '@/components/BrandMark.vue'
 
 /**
@@ -189,10 +202,81 @@ async function submit() {
 .login-page {
   min-height: 100dvh;
   display: grid;
+  grid-template-columns: 1.15fr 1fr;
+  align-items: center;
   justify-items: center;
-  align-items: start;
-  padding: clamp(60px, 14vh, 150px) 24px;
+  background: var(--paper);
 }
+.splash {
+  width: 100%;
+  height: 100%;
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+  background:
+    radial-gradient(ellipse at 75% 29%, var(--side-d), transparent 62%),
+    linear-gradient(155deg, var(--side-a), var(--side-b) 42%, var(--side-c));
+}
+.window {
+  width: 74%;
+  max-width: 590px;
+  aspect-ratio: 1.48;
+  background: var(--glass);
+  border-radius: 25px;
+  box-shadow:
+    0 26px 65px #1b32612b,
+    inset 0 1px 2px #fff9;
+  display: flex;
+  flex-direction: column;
+  transform: perspective(1400px) rotateY(12deg) rotateZ(-5deg);
+}
+.window-tools {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  border-bottom: 1px solid var(--line);
+  padding: 4%;
+}
+.window-tools i {
+  background: var(--line);
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+}
+.window-tools span {
+  margin-left: 10%;
+  width: 48%;
+  height: 20px;
+  border-radius: 10px;
+  background: var(--glass);
+}
+.window-view {
+  flex: 1;
+  display: grid;
+  place-items: center;
+}
+.window-view svg {
+  width: 25%;
+  height: auto;
+  filter: drop-shadow(0 10px 15px #346def34);
+}
+.login-card {
+  padding: 40px 0;
+}
+.login-card .appearance {
+  max-width: 222px;
+  margin: 44px auto 0;
+}
+@media (max-width: 940px) {
+  .login-page {
+    grid-template-columns: 1fr;
+    padding: 22px;
+  }
+  .splash {
+    display: none;
+  }
+}
+
 .login-card {
   width: min(100%, 370px);
   min-width: 0;
@@ -205,7 +289,7 @@ async function submit() {
   font-weight: 650;
   letter-spacing: -0.6px;
 }
-h1 {
+.login-card h1 {
   margin: 38px 0 27px;
   font-size: 25px;
 }

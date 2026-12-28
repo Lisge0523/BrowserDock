@@ -6,7 +6,7 @@
     </header>
     <el-form :model="form" label-position="top">
       <div class="editor">
-        <section>
+        <section class="surface">
           <el-form-item label="名称" required>
             <el-input v-model="form.name" maxlength="128" show-word-limit placeholder="例如，整理图书价格" />
           </el-form-item>
@@ -50,7 +50,8 @@
             </div>
           </el-form-item>
         </section>
-        <aside>
+        <aside class="surface">
+          <WorkflowPreview :goal="form.goalTemplate" :url="form.startUrlTemplate" :params="form.inputParams" />
           <el-form-item label="登录档案">
             <el-select
               v-model="profileKey"
@@ -91,6 +92,7 @@
 </template>
 
 <script setup lang="ts">
+import WorkflowPreview from './WorkflowPreview.vue'
 import { computed, onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
@@ -251,18 +253,14 @@ onMounted(() => {
 }
 .editor {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 352px;
-  gap: 40px;
-  border-top: 1px solid var(--line);
-  padding-top: 24px;
+  grid-template-columns: minmax(0, 1fr) 366px;
+  gap: 22px;
+  align-items: start;
 }
 .editor > * {
   min-width: 0;
 }
-.editor aside {
-  padding-left: 28px;
-  border-left: 1px solid var(--line);
-}
+
 .editor :deep(.el-select),
 .editor :deep(.el-input),
 .params {
@@ -291,14 +289,11 @@ onMounted(() => {
 .limits :deep(.el-input-number) {
   width: 100%;
 }
-@media (max-width: 930px) {
+@media (max-width: 1070px) {
   .editor {
-    display: block;
+    grid-template-columns: minmax(0, 1fr);
   }
-  .editor aside {
-    border: 0;
-    padding: 0;
-  }
+
   .param-row :deep(.el-input),
   .param-row :deep(.el-select) {
     flex: 1 1 110px;

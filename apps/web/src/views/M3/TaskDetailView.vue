@@ -102,7 +102,7 @@
       />
 
       <div class="run-layout">
-        <section v-if="(runStatus && isTerminalStatus(runStatus)) || needsProfile" class="result-wrap">
+        <section v-if="(runStatus && isTerminalStatus(runStatus)) || needsProfile" class="result-wrap surface">
           <ResultPanel
             :task="task"
             :run="run"
@@ -148,7 +148,7 @@
             </div>
           </div>
         </section>
-        <aside class="inspect">
+        <aside class="inspect surface">
           <el-tabs v-model="activeTab">
             <el-tab-pane label="步骤" name="steps">
               <p v-if="eventsErrorText" role="alert">{{ eventsErrorText }}</p>
@@ -817,20 +817,17 @@ onBeforeUnmount(() => {
 .run-layout {
   display: grid;
   grid-template-columns: minmax(0, 1fr) clamp(330px, 27vw, 430px);
-  min-height: calc(100dvh - var(--nav-height) - 76px);
 }
 .frame-panel {
-  background: #f1f3f6;
-  padding: clamp(15px, 2vw, 32px);
   min-width: 0;
 }
 .frame-container {
   margin: auto;
   max-width: max(600px, calc(177.78dvh - 510px));
-  background: white;
-  border: 1px solid #cbd1da;
+  background: var(--paper);
+  box-shadow: var(--shadow);
   overflow: hidden;
-  border-radius: 6px;
+  border-radius: 17px;
 }
 .address {
   overflow: hidden;
@@ -838,22 +835,23 @@ onBeforeUnmount(() => {
   white-space: nowrap;
   padding: 9px 14px;
   font-size: 13px;
-  color: #495468;
-  background: #f6f7fa;
+  color: var(--ink);
+  background: var(--soft);
   border-bottom: 1px solid var(--line);
 }
 .human-hint {
   color: var(--el-color-warning);
   padding: 10px 14px;
+  background: var(--el-color-warning-light-9);
 }
 .inspect {
   min-width: 0;
   padding: 10px 23px 28px;
-  border-left: 1px solid var(--line);
+
   overflow-wrap: anywhere;
 }
 .inspect p {
-  color: #535d6c;
+  color: var(--muted);
   white-space: pre-wrap;
   line-height: 1.75;
 }
@@ -886,7 +884,7 @@ onBeforeUnmount(() => {
 .result-wrap {
   min-width: 0;
   overflow-wrap: anywhere;
-  padding: 24px var(--gutter);
+  padding: 22px;
 }
 .frame-container :deep(.stage-canvas) {
   max-height: max(220px, calc(100dvh - 300px));
@@ -894,16 +892,46 @@ onBeforeUnmount(() => {
 .frame-container :deep(.el-card__body) {
   padding: 9px;
 }
-@media (max-width: 1000px) {
+
+.inspect :deep(.el-tabs__nav-wrap::after),
+.inspect :deep(.el-tabs__active-bar) {
+  display: none;
+}
+.inspect :deep(.el-tabs__nav) {
+  display: flex;
+  float: none;
+  width: 100%;
+  gap: 3px;
+  padding: 3px;
+  background: var(--soft);
+  border-radius: 12px;
+}
+.inspect :deep(.el-tabs__item) {
+  flex: 1;
+  min-width: 0;
+  padding: 0 !important;
+  color: var(--muted);
+  height: 32px;
+}
+.inspect :deep(.el-tabs__item.is-active) {
+  background: var(--paper);
+  border-radius: 9px;
+  color: var(--ink);
+  font-weight: 600;
+  box-shadow: var(--rim);
+}
+.inspect.surface {
+  padding-top: 20px;
+}
+@media (max-width: 1050px) {
   .run-layout {
-    display: block;
+    grid-template-columns: minmax(0, 1fr);
   }
-  .frame-panel {
-    padding: 12px;
+  .run-layout > * {
+    width: 100%;
   }
-  .inspect {
-    padding: 5px var(--gutter) 24px;
-    border: 0;
+  .inspect.surface {
+    padding: 16px;
   }
 }
 </style>

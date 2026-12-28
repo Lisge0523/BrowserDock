@@ -277,7 +277,7 @@ function onManualVersionInput(raw: unknown): void {
 }
 .profile-manual-label {
   font-size: 13px;
-  color: #303133;
+  color: var(--ink);
 }
 .profile-hint {
   font-size: 12px;
@@ -297,7 +297,7 @@ function onManualVersionInput(raw: unknown): void {
 .profile-note {
   font-size: 12px;
   line-height: 1.6;
-  color: #a8abb2;
+  color: var(--muted);
 }
 .profile-alert-tip {
   margin-left: 8px;

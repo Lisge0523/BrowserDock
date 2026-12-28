@@ -272,7 +272,7 @@ function shotLabel(shot: RunArtifact): string {
 .result-title {
   font-size: 15px;
   font-weight: 600;
-  color: #303133;
+  color: var(--ink);
 }
 .result-sub {
   font-size: 12px;
@@ -284,8 +284,8 @@ function shotLabel(shot: RunArtifact): string {
   text-align: center;
   font-size: 13px;
   color: var(--muted);
-  background: #fafafa;
-  border: 1px dashed #e4e7ed;
+  background: var(--alt);
+  border: 1px dashed var(--line);
   border-radius: 8px;
 }
 .result-running {
@@ -304,23 +304,23 @@ function shotLabel(shot: RunArtifact): string {
 .result-block-title {
   font-size: 14px;
   font-weight: 600;
-  color: #303133;
+  color: var(--ink);
 }
 .result-summary {
   margin: 0;
   padding: 10px 12px;
   font-size: 14px;
   line-height: 1.65;
-  color: #303133;
+  color: var(--ink);
   white-space: pre-wrap;
   word-break: break-word;
-  background: #f5faff;
-  border: 1px solid #d9ecff;
+  background: var(--picked);
+  border: 1px solid var(--picked);
   border-radius: 8px;
 }
 .result-json {
   font-size: 12px;
-  color: #606266;
+  color: var(--muted);
 }
 .result-json summary {
   cursor: pointer;
@@ -334,9 +334,9 @@ function shotLabel(shot: RunArtifact): string {
   overflow: auto;
   font-size: 12px;
   line-height: 1.55;
-  color: #303133;
-  background: #fafafa;
-  border: 1px solid #ebeef5;
+  color: var(--ink);
+  background: var(--alt);
+  border: 1px solid var(--line);
   border-radius: 6px;
   white-space: pre-wrap;
   word-break: break-word;
@@ -346,8 +346,8 @@ function shotLabel(shot: RunArtifact): string {
   grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
   gap: 10px 16px;
   padding: 12px 14px;
-  background: #fafbfc;
-  border: 1px solid #eef0f3;
+  background: var(--alt);
+  border: 1px solid var(--line);
   border-radius: 8px;
 }
 .metric {
@@ -371,7 +371,7 @@ function shotLabel(shot: RunArtifact): string {
 .metric-value {
   font-size: 13px;
   line-height: 1.55;
-  color: #303133;
+  color: var(--ink);
   word-break: break-word;
 }
 .metric-code {
@@ -389,8 +389,8 @@ function shotLabel(shot: RunArtifact): string {
   padding: 1px 8px;
   font-size: 12px;
   font-weight: 400;
-  color: #606266;
-  background: #f0f2f5;
+  color: var(--muted);
+  background: var(--soft);
   border-radius: 10px;
 }
 .evidence-grid {

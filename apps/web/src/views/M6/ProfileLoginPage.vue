@@ -19,7 +19,7 @@
     <template v-else>
       <el-alert v-if="errorText" :title="errorText" type="error" :closable="false" show-icon class="notice" />
 
-      <el-descriptions v-if="profile" :column="compact ? 1 : 4" border size="small" class="summary">
+      <el-descriptions v-if="profile" :column="compact ? 1 : 4" border size="small" class="summary surface">
         <el-descriptions-item label="名称">{{ profile.name }}</el-descriptions-item>
         <el-descriptions-item label="站点">{{ profile.site || '-' }}</el-descriptions-item>
         <el-descriptions-item label="状态">
@@ -47,7 +47,7 @@
         class="notice"
       />
 
-      <el-form label-width="120px" class="login-form" @submit.prevent>
+      <el-form label-width="120px" class="login-form surface" @submit.prevent>
         <el-form-item label="1. 目标站点">
           <el-input
             v-model="loginUrl"
@@ -82,7 +82,7 @@
         class="notice"
       />
 
-      <div class="login-session">
+      <div class="login-session surface">
         <h2>2. 接管浏览器并完成登录</h2>
         <p v-if="!hasSession" class="form-hint">创建会话后，浏览器画面会出现在这里。</p>
         <div v-if="hasSession && !stageReady" v-loading="true" class="waiting">正在启动浏览器会话…</div>
@@ -93,9 +93,8 @@
           :auto-connect="true"
         />
       </div>
-      <el-divider />
 
-      <el-form label-width="120px" class="login-form" @submit.prevent>
+      <el-form label-width="120px" class="login-form surface" @submit.prevent>
         <el-form-item label="3. 登录态">
           <el-button type="success" :loading="exporting" :disabled="!canExport" @click="exportLoginState">
             {{ exported ? '已导出' : '导出登录态' }}
@@ -642,7 +641,7 @@ onBeforeUnmount(() => {
   if (id) void stopSessionQuietly(id).catch(() => {})
   exportedState.value = null
 })
-const compact = useCompactTable(850)
+const compact = useCompactTable(1070)
 </script>
 
 <style scoped>
@@ -673,11 +672,14 @@ const compact = useCompactTable(850)
 }
 
 .summary {
+  padding: 12px;
+  overflow-wrap: anywhere;
   margin-bottom: 12px;
 }
 
 .login-form {
-  margin-top: 4px;
+  margin: 16px 0;
+  padding-bottom: 5px;
 }
 
 .form-hint {
@@ -699,7 +701,7 @@ const compact = useCompactTable(850)
   margin: 0 0 10px;
 }
 .login-session {
-  border-top: 1px solid var(--line);
+  margin-bottom: 16px;
   padding-top: 16px;
 }
 .login-session .form-hint {

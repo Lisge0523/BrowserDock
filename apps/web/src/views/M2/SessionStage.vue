@@ -234,7 +234,7 @@ onMounted(() => {
 .stage {
   position: relative;
   background: #1f1f1f;
-  border-radius: 6px;
+  border-radius: 13px;
   overflow: hidden;
   min-height: 200px;
   display: flex;
@@ -249,7 +249,7 @@ onMounted(() => {
      把下面的状态栏（帧率 / 帧延迟 / frameId）整个挤到视口外——而那几个数字
      正是挂着看的时候唯一要盯的东西。留 360px 给顶部卡片和状态栏。 */
   max-width: 100%;
-  max-height: calc(100vh - 360px);
+  max-height: max(140px, calc(100dvh - 360px));
   width: auto;
   height: auto;
   /* 拖拽时会顺带选中页面文字，选中高亮会盖在画面上，看着像画面出了问题 */
@@ -301,7 +301,7 @@ onMounted(() => {
   display: flex;
   align-items: center;
   justify-content: center;
-  color: #a8abb2;
+  color: #c3c6d1;
   font-size: 13px;
   pointer-events: none;
 }
@@ -311,12 +311,12 @@ onMounted(() => {
   flex-wrap: wrap;
   gap: 6px 20px;
   margin-top: 12px;
-  color: #606266;
+  color: var(--muted);
   font-size: 12px;
 }
 
 .meta b {
-  color: #303133;
+  color: var(--ink);
   font-variant-numeric: tabular-nums;
 }
 
@@ -328,7 +328,7 @@ onMounted(() => {
 }
 
 .tip code {
-  background: #f4f4f5;
+  background: var(--soft);
   padding: 1px 4px;
   border-radius: 3px;
 }

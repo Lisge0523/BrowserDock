@@ -48,13 +48,16 @@
         <template #default="{ row }">
           <div v-if="compact" class="row-summary">
             <strong>{{ row.name }} · v{{ row.currentVersion }}</strong>
-            <span>{{ row.site }}　{{ statusInfo(row.status).label }}</span>
+            <span>
+              {{ row.site }}　
+              <el-tag :type="statusInfo(row.status).type" size="small">{{ statusInfo(row.status).label }}</el-tag>
+            </span>
             <span>更新于 {{ formatTime(row.updatedAt) }}</span>
           </div>
           <div class="row-actions">
-            <el-button link type="primary" @click="openDetail(row)">详情</el-button>
+            <el-button link @click="openDetail(row)">详情</el-button>
             <el-tooltip content="通过临时浏览器会话检查登录状态，约需 5–15 秒" placement="top">
-              <el-button link type="success" :loading="verifyingId === row.profileId" @click="verifyRow(row)">
+              <el-button link type="primary" :loading="verifyingId === row.profileId" @click="verifyRow(row)">
                 {{ row.status === 'VALID' ? '重新验证' : '验证' }}
               </el-button>
             </el-tooltip>
@@ -64,11 +67,11 @@
               placement="top"
             >
               <span class="action-tooltip-wrap">
-                <el-button link type="warning" :disabled="!canLoad(row)" @click="openLoad(row)">加载</el-button>
+                <el-button link :disabled="!canLoad(row)" @click="openLoad(row)">加载</el-button>
               </span>
             </el-tooltip>
-            <el-button link type="primary" @click="openLogin(row)">页面登录</el-button>
-            <el-button link type="primary" @click="openStorage(row)">手工更新</el-button>
+            <el-button size="small" type="primary" plain @click="openLogin(row)">页面登录</el-button>
+            <el-button link @click="openStorage(row)">手工更新</el-button>
             <el-button link type="danger" :loading="deletingId === row.profileId" @click="removeProfile(row)">
               删除
             </el-button>
@@ -724,7 +727,7 @@ onMounted(() => {
   projectId.value = (getProjectId() ?? '').trim()
   if (projectId.value) void load()
 })
-const compact = useCompactTable(1140)
+const compact = useCompactTable(1340)
 </script>
 
 <style scoped>
@@ -748,9 +751,10 @@ const compact = useCompactTable(1140)
 }
 
 .row-actions {
+  align-items: center;
   display: flex;
   flex-wrap: wrap;
-  gap: 2px 4px;
+  gap: 5px 8px;
 }
 
 .row-actions .el-button {
@@ -805,7 +809,7 @@ const compact = useCompactTable(1140)
     padding: 0 9px;
   }
   .row-actions {
-    gap: 4px 12px;
+    gap: 4px 7px;
   }
   .row-actions .el-button {
     min-height: 35px;
@@ -813,6 +817,20 @@ const compact = useCompactTable(1140)
   }
   .report-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+@media (max-width: 540px) {
+  .row-actions {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    padding-top: 6px;
+    gap: 6px;
+  }
+  .row-actions .action-tooltip-wrap {
+    justify-content: center;
+  }
+  .row-actions .el-button {
+    font-size: 13px;
   }
 }
 </style>
