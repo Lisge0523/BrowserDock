@@ -234,15 +234,15 @@ const ordered = computed(() => {
 .timeline-title {
   font-size: 15px;
   font-weight: 600;
-  color: #303133;
+  color: var(--ink);
 }
 .timeline-count {
   margin-left: 6px;
   padding: 1px 8px;
   font-size: 12px;
   font-weight: 400;
-  color: #606266;
-  background: #f0f2f5;
+  color: var(--muted);
+  background: var(--soft);
   border-radius: 10px;
 }
 .timeline-tip {
@@ -254,8 +254,8 @@ const ordered = computed(() => {
   text-align: center;
   font-size: 13px;
   color: var(--muted);
-  background: #fafafa;
-  border: 1px dashed #e4e7ed;
+  background: var(--alt);
+  border: 1px dashed var(--line);
   border-radius: 8px;
 }
 .timeline-list {
@@ -269,9 +269,9 @@ const ordered = computed(() => {
   display: flex;
   gap: 10px;
   padding: 8px 10px 8px 8px;
-  background: #fafbfc;
-  border: 1px solid #eef0f3;
-  border-left: 3px solid #c0c4cc;
+  background: var(--alt);
+  border: 1px solid var(--line);
+  border-left: 3px solid var(--line);
   border-radius: 6px;
 }
 .timeline-item.is-success {
@@ -292,7 +292,7 @@ const ordered = computed(() => {
   height: 7px;
   margin-top: 6px;
   border-radius: 50%;
-  background: #c0c4cc;
+  background: var(--line);
 }
 .timeline-item.is-success .timeline-dot {
   background: var(--el-color-success);
@@ -320,16 +320,16 @@ const ordered = computed(() => {
 }
 .timeline-seq {
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-  color: #606266;
+  color: var(--muted);
 }
 .timeline-type {
-  color: #606266;
+  color: var(--muted);
   font-weight: 500;
 }
 .timeline-chip {
   padding: 0 6px;
   line-height: 18px;
-  background: #f0f2f5;
+  background: var(--soft);
   border-radius: 4px;
 }
 .timeline-time {
@@ -340,20 +340,20 @@ const ordered = computed(() => {
   margin-top: 4px;
   font-size: 13px;
   line-height: 1.55;
-  color: #303133;
+  color: var(--ink);
   word-break: break-word;
 }
 .timeline-sub {
   margin-top: 3px;
   font-size: 12px;
   line-height: 1.55;
-  color: #606266;
+  color: var(--muted);
   word-break: break-word;
 }
 .timeline-details {
   margin-top: 6px;
   font-size: 12px;
-  color: #606266;
+  color: var(--muted);
 }
 .timeline-details summary {
   cursor: pointer;
@@ -367,9 +367,9 @@ const ordered = computed(() => {
   overflow: auto;
   font-size: 12px;
   line-height: 1.5;
-  color: #303133;
-  background: #fff;
-  border: 1px solid #ebeef5;
+  color: var(--ink);
+  background: var(--paper);
+  border: 1px solid var(--line);
   border-radius: 6px;
   white-space: pre-wrap;
   word-break: break-word;

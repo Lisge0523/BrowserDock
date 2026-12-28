@@ -1,20 +1,61 @@
 <template>
   <div class="desk" :class="{ divided: !compact && !collapsed && selected }">
     <section class="task-list-page">
-      <header class="console-heading">
-        <h1>任务列表</h1>
-        <div class="console-actions">
-          <el-button v-if="!isFirstVisit" :icon="Notebook" @click="showCases = true">案例库</el-button>
-          <el-button type="primary" :icon="Plus" @click="goCreate">新建任务</el-button>
-        </div>
-      </header>
-      <div v-if="isFirstVisit" class="first">
-        <h2>新建你的第一个任务</h2>
-        <CaseLibrary />
-      </div>
-      <template v-else>
-        <div class="tools">
-          <div class="tabs">
+      <div class="queue-head">
+        <header class="console-heading">
+          <div class="console-actions">
+            <SidebarToggle />
+            <h1>任务</h1>
+          </div>
+          <div class="console-actions">
+            <el-button v-if="!isFirstVisit" link type="primary" :icon="Notebook" @click="showCases = true">
+              案例库
+            </el-button>
+            <el-button
+              type="primary"
+              circle
+              :icon="Plus"
+              title="新建任务"
+              aria-label="新建任务"
+              @click="goCreate"
+            />
+          </div>
+        </header>
+        <div v-if="!isFirstVisit" class="tools">
+          <div class="search">
+            <el-input
+              v-model="keywordInput"
+              clearable
+              aria-label="搜索标题或目标"
+              placeholder="搜索标题或目标"
+              @keyup.enter="applyFilters"
+              @clear="onKeywordClear"
+              @focus="filterPopover?.hide()"
+            >
+              <template #prefix>
+                <button aria-label="搜索" @click="applyFilters">
+                  <el-icon><Search /></el-icon>
+                </button>
+              </template>
+
+              <template #suffix>
+                <el-popover ref="filterPopover" trigger="click" width="225" placement="bottom-end">
+                  <template #reference>
+                    <el-button :icon="Filter" title="筛选状态" aria-label="筛选状态">
+                      <span v-if="statusFilter.length">{{ statusFilter.length }}</span>
+                    </el-button>
+                  </template>
+                  <el-checkbox-group v-model="statusFilter" class="status-checks" @change="applyFilters">
+                    <el-checkbox v-for="opt in RUN_STATUS_OPTIONS" :key="opt.value" :value="opt.value">
+                      {{ opt.label }}
+                    </el-checkbox>
+                  </el-checkbox-group>
+                  <el-button text type="primary" @click="resetFilters">重置筛选</el-button>
+                </el-popover>
+              </template>
+            </el-input>
+          </div>
+          <div class="tabs segmented">
             <button
               v-for="f in filters"
               :key="f.label"
@@ -27,34 +68,69 @@
               </span>
             </button>
           </div>
-          <div class="search console-actions">
-            <el-input
-              v-model="keywordInput"
-              clearable
-              aria-label="搜索标题或目标"
-              placeholder="搜索标题或目标"
-              @keyup.enter="applyFilters"
-              @clear="onKeywordClear"
-            >
-              <template #suffix>
-                <button aria-label="搜索" @click="applyFilters">
-                  <el-icon><Search /></el-icon>
-                </button>
-              </template>
-            </el-input>
-            <el-popover trigger="click" width="225" placement="bottom-end">
-              <template #reference>
-                <el-button :icon="Filter" title="筛选状态" aria-label="筛选状态">
-                  <span v-if="statusFilter.length">{{ statusFilter.length }}</span>
-                </el-button>
-              </template>
-              <el-checkbox-group v-model="statusFilter" class="status-checks" @change="applyFilters">
-                <el-checkbox v-for="opt in RUN_STATUS_OPTIONS" :key="opt.value" :value="opt.value">
-                  {{ opt.label }}
-                </el-checkbox>
-              </el-checkbox-group>
-              <el-button text type="primary" @click="resetFilters">重置筛选</el-button>
-            </el-popover>
+        </div>
+      </div>
+      <div v-if="isFirstVisit" class="first">
+        <h2>新建你的第一个任务</h2>
+        <CaseLibrary />
+      </div>
+      <template v-else>
+        <el-alert v-if="loadError" type="error" :title="loadError" :closable="false">
+          <el-button text @click="reload">重试</el-button>
+        </el-alert>
+        <div v-else v-loading="loading" class="records">
+          <div
+            v-for="row in tasks"
+            :key="row.taskId"
+            class="record"
+            :class="{ active: !collapsed && selected?.taskId === row.taskId }"
+            @click="onRowClick(row)"
+          >
+            <span class="origin" :class="row.source">
+              <el-icon>
+                <component
+                  :is="row.source === 'WORKFLOW' ? Files : row.source === 'EVAL' ? DataAnalysis : EditPen"
+                />
+              </el-icon>
+            </span>
+            <div class="info">
+              <button
+                class="row-title"
+                :aria-pressed="!compact && !collapsed ? selected?.taskId === row.taskId : undefined"
+                :title="row.title"
+                @click.stop="onRowClick(row)"
+              >
+                {{ row.title }}
+              </button>
+              <span class="details" :title="formatSteps(row.stepsUsed, row.maxSteps) + ' 步'">
+                {{ taskSourceLabel(row.source) }} · {{ row.stepsUsed ?? '—' }} 步 ·
+                {{ formatDuration(row.durationMs) }}
+              </span>
+            </div>
+            <span v-if="collapsed && !compact" class="summary" :title="row.resultSummary || ''">
+              {{ truncateText(row.resultSummary || '—', 120) }}
+            </span>
+            <div class="meta">
+              <button
+                class="open-detail"
+                :aria-label="'打开详情 ' + row.title"
+                :title="'打开详情 · ' + formatDateTime(row.createdAt)"
+                @click.stop="goDetail(row)"
+              >
+                <time>{{ createdTime(row.createdAt) }}</time>
+              </button>
+              <RunStatusTag :status="row.status" />
+            </div>
+          </div>
+          <div v-if="!loading && !tasks.length" class="empty">
+            没有符合条件的任务
+            <el-button text type="primary" @click="resetFilters">重置筛选</el-button>
+          </div>
+        </div>
+
+        <div class="pager">
+          <span>共 {{ total }} 项任务</span>
+          <div class="console-actions">
             <el-button :icon="Refresh" :loading="loading" aria-label="刷新列表" title="刷新列表" @click="reload" />
             <el-button
               v-if="collapsed && !compact"
@@ -64,54 +140,9 @@
               @click="collapsed = false"
             />
           </div>
-        </div>
-        <el-alert v-if="loadError" type="error" :title="loadError" :closable="false">
-          <el-button text @click="reload">重试</el-button>
-        </el-alert>
-        <div v-else v-loading="loading" class="records">
-          <div class="line labels" aria-hidden="true">
-            <span>任务名称</span>
-            <span>状态</span>
-            <span class="source">来源</span>
-            <span class="steps">步数</span>
-            <span class="elapsed">耗时</span>
-            <span class="summary">结果摘要</span>
-            <span>创建时间</span>
-            <span />
-          </div>
-          <div
-            v-for="row in tasks"
-            :key="row.taskId"
-            class="line record"
-            :class="{ active: selected?.taskId === row.taskId }"
-            @click="onRowClick(row)"
-          >
-            <button class="row-title" :title="row.title" @click.stop="onRowClick(row)">{{ row.title }}</button>
-            <RunStatusTag :status="row.status" />
-            <span class="source">{{ taskSourceLabel(row.source) }}</span>
-            <span class="steps">{{ formatSteps(row.stepsUsed, row.maxSteps) }}</span>
-            <span class="elapsed">{{ formatDuration(row.durationMs) }}</span>
-            <span class="summary" :title="row.resultSummary || ''">
-              {{ truncateText(row.resultSummary || '—', 120) }}
-            </span>
-            <time :title="formatDateTime(row.createdAt)">{{ formatDateTime(row.createdAt).slice(5, 16) }}</time>
-            <button
-              class="open-detail"
-              :aria-label="'打开详情 ' + row.title"
-              title="打开详情"
-              @click.stop="goDetail(row)"
-            >
-              <el-icon><ArrowRight /></el-icon>
-            </button>
-          </div>
-          <div v-if="!loading && !tasks.length" class="empty">
-            没有符合条件的任务
-            <el-button text type="primary" @click="resetFilters">重置筛选</el-button>
-          </div>
-        </div>
-        <div v-if="total" class="pager">
-          <span>共 {{ total }} 条</span>
           <el-pagination
+            v-if="total > 10 || size > 10"
+            size="small"
             :current-page="page + 1"
             :page-size="size"
             :total="total"
@@ -143,7 +174,19 @@ import { useRouter } from 'vue-router'
 import type { RunStatus, TaskSummary } from '@contracts/types'
 import { isAbortError } from '@/api/m3/http'
 import { listTasks } from '@/api/m3/tasks'
-import { ArrowRight, Expand, Filter, Notebook, Plus, Refresh, Search } from '@element-plus/icons-vue'
+import {
+  DataAnalysis,
+  EditPen,
+  Files,
+  Expand,
+  Filter,
+  Notebook,
+  Plus,
+  Refresh,
+  Search,
+} from '@element-plus/icons-vue'
+import SidebarToggle from '@/components/SidebarToggle.vue'
+import { taskCount } from '@/composables/workspace'
 import CaseLibrary from './components/CaseLibrary.vue'
 import TaskPreview from './components/TaskPreview.vue'
 import RunStatusTag from './components/RunStatusTag.vue'
@@ -172,9 +215,13 @@ const loadError = ref('')
 let controller: AbortController | null = null
 let loadSeq = 0
 
+const filterPopover = ref<{ hide: () => void }>()
+function dismissFilter(event: KeyboardEvent) {
+  if (event.key === 'Escape') filterPopover.value?.hide()
+}
 const showCases = ref(false)
 const collapsed = ref(false)
-const narrow = window.matchMedia('(max-width: 1000px)')
+const narrow = window.matchMedia('(max-width: 980px)')
 const compact = ref(narrow.matches)
 const selectedId = ref('')
 const selected = computed(() => tasks.value.find((t) => t.taskId === selectedId.value) ?? tasks.value[0])
@@ -193,6 +240,11 @@ const isFirstVisit = computed(
     !statusFilter.value.length &&
     page.value === 0,
 )
+function createdTime(ts?: number | null) {
+  const date = formatDateTime(ts)
+  if (date === '—') return date
+  return date.slice(date.slice(0, 10) === formatDateTime(Date.now()).slice(0, 10) ? 11 : 5, 16)
+}
 function setFilter(values: RunStatus[]) {
   statusFilter.value = [...values]
   applyFilters()
@@ -232,6 +284,7 @@ async function fetchTasks(): Promise<void> {
     tasks.value = items
     const resTotal = typeof res?.total === 'number' && Number.isFinite(res.total) ? res.total : items.length
     total.value = Math.max(0, resTotal)
+    if (!appliedKeyword.value && !statusFilter.value.length) taskCount.value = total.value
   } catch (err) {
     if (isAbortError(err) || mySeq !== loadSeq) return
     loadError.value = apiErrorMessage(err, '任务列表加载失败，请稍后重试')
@@ -257,6 +310,7 @@ function onKeywordClear(): void {
 }
 
 function resetFilters(): void {
+  filterPopover.value?.hide()
   keywordInput.value = ''
   statusFilter.value = []
   page.value = 0
@@ -297,223 +351,308 @@ function goCreate(): void {
 }
 
 onBeforeUnmount(() => {
+  document.removeEventListener('keydown', dismissFilter)
+  taskCount.value = null
   narrow.removeEventListener('change', resize)
   loadSeq++
   controller?.abort()
 })
 onMounted(() => {
+  document.addEventListener('keydown', dismissFilter)
   narrow.addEventListener('change', resize)
   void fetchTasks()
 })
 </script>
 
 <style scoped>
-.divided {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) clamp(340px, 30vw, 490px);
+.desk {
+  background: var(--alt);
   min-height: calc(100dvh - var(--nav-height));
 }
+.divided {
+  display: grid;
+  grid-template-columns: clamp(357px, 30vw, 495px) minmax(0, 1fr);
+  height: 100dvh;
+}
 .task-list-page {
-  padding: 0 var(--gutter) 20px;
+  --gap: 20px;
+  max-width: 970px;
+  margin: 0 auto;
   min-width: 0;
+}
+.divided .task-list-page {
+  margin: 0;
+  overflow-y: auto;
+  border-right: 1px solid var(--line);
+  scrollbar-width: thin;
+}
+.queue-head {
+  position: sticky;
+  z-index: 9;
+  top: var(--nav-height);
+  background: var(--alt);
+  padding: 21px var(--gap) 10px;
 }
 .console-heading {
-  min-height: 94px;
-  margin: 0;
+  margin: 0 0 16px;
 }
-.first {
-  max-width: 640px;
-  margin: 3vh auto;
+.console-heading .el-button.is-circle {
+  min-height: 34px;
+  width: 34px;
+  height: 34px;
+  font-size: 18px;
 }
-.first h2 {
-  font-size: 21px;
-}
-.tools,
-.tabs,
-.pager {
-  display: flex;
-  align-items: center;
-  gap: 18px;
-  justify-content: space-between;
+.console-heading .el-button.is-link {
+  margin-right: 4px;
 }
 .tools {
-  border-bottom: 1px solid var(--line);
+  display: grid;
+  gap: 11px;
 }
-button:not(.el-button) {
+.search :deep(.el-input__wrapper) {
+  box-shadow: none;
+  background: var(--hover);
+  padding-inline: 9px 3px;
+}
+.search :deep(.is-focus) {
+  box-shadow: 0 0 0 2px var(--el-color-primary);
+}
+.search :deep(.el-input__prefix-inner button) {
+  display: flex;
+  border: none;
+  background: none;
+  color: var(--dim);
+  font-size: 17px;
   cursor: pointer;
-  border: 0;
+  padding: 4px 0;
+}
+.search :deep(.el-input__suffix-inner .el-button),
+.pager .el-button {
   background: transparent;
-  color: inherit;
-  font-size: 14px;
-  text-align: left;
-  padding: 0;
-}
-.count {
-  background: #fcf0da;
-  color: #884604;
-  font-size: 12px;
-  padding: 1px 5px;
-  border-radius: 3px;
-}
-.tabs button {
+  border: none;
+  min-height: 32px;
+  padding: 0 8px;
+  margin: 0;
+  font-size: 16px;
   color: var(--muted);
-  height: 50px;
-  white-space: nowrap;
 }
-.tabs button[aria-pressed='true'] {
-  color: var(--el-color-primary);
-  font-weight: 600;
-  box-shadow: inset 0 -2px currentColor;
-}
-.search {
-  gap: 7px;
-  flex-wrap: nowrap;
-  padding-bottom: 9px;
-  min-width: 0;
-}
-.search .el-input {
-  width: clamp(150px, 15vw, 230px);
-}
-.search .el-button {
-  padding: 0 9px;
-}
-.search :deep(.el-input__suffix-inner) {
-  pointer-events: auto;
+.search :deep(.el-input__suffix-inner .el-button span) {
+  font-size: 12px;
 }
 .status-checks {
   display: grid;
 }
-.line {
-  display: grid;
-  padding: 0 8px 0 14px;
-  gap: 8px;
-  align-items: center;
-  grid-template-columns: minmax(0, 1fr) 14% 11% 10% 12% 20% 96px 24px;
-  border-bottom: 1px solid #e9ecf1;
-  font-size: 13px;
-  color: #485363;
+.count {
+  background: var(--el-color-warning-light-9);
+  color: var(--el-color-warning);
+  min-width: 17px;
+  border-radius: 99px;
+  font-size: 11px;
 }
-.divided .line {
-  grid-template-columns: minmax(0, 1fr) 15% 12% 11% 12% 96px 24px;
-}
-.labels {
-  background: #f7f8fa;
-  min-height: 39px;
-  font-size: 12px;
+.records {
+  padding: 3px calc(var(--gap) - 9px) 0;
+  min-height: 100px;
 }
 .record {
-  min-height: clamp(46px, 6.1vh, 60px);
+  position: relative;
+  display: flex;
+  align-items: center;
+  min-height: 84px;
+  gap: 11px;
+  padding: 12px;
   cursor: pointer;
+  border-radius: 14px;
 }
-.record:hover {
-  background: var(--soft);
+.record:not(:last-child)::after {
+  content: '';
+  height: 1px;
+  position: absolute;
+  bottom: 0;
+  left: 60px;
+  right: 13px;
+  background: var(--line);
 }
-.divided .active {
-  background: var(--picked);
-  box-shadow: inset 3px 0 var(--el-color-primary);
-}
-.line .row-title,
-.summary {
-  white-space: nowrap;
-  text-overflow: ellipsis;
-  overflow: hidden;
-}
-.line button.row-title {
-  color: var(--ink);
-  min-height: 32px;
-}
-.divided .active .row-title {
-  color: #163f9b;
-  font-weight: 600;
-}
-.open-detail {
-  height: 34px;
-}
-.record .steps,
-.record time {
-  font-family: var(--mono);
-}
-.divided .summary {
+.record.active::after,
+.record:has(+ .active)::after {
   display: none;
 }
-.pager {
-  padding: 14px 0 0;
-  font-size: 13px;
-  color: var(--muted);
-  flex-wrap: wrap;
+.record:hover {
+  background: var(--hover);
 }
+.record.active {
+  background: var(--picked);
+  box-shadow: inset 0 0 0 1px var(--el-color-primary-light-8);
+}
+.origin {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  color: var(--el-color-primary);
+  font-size: 18px;
+  background: color-mix(in srgb, currentColor 8%, transparent);
+}
+.origin.WORKFLOW {
+  color: #8056df;
+}
+.origin.EVAL {
+  color: var(--el-color-warning);
+}
+:global(.dark .origin.WORKFLOW) {
+  color: #bb9eff;
+}
+.active .origin {
+  background: var(--paper);
+  box-shadow: 0 1px 4px #182c4610;
+}
+.info,
+.meta {
+  display: grid;
+  gap: 5px;
+  min-width: 0;
+}
+.info {
+  flex: 1;
+}
+.meta {
+  text-align: right;
+  justify-items: end;
+  flex: none;
+  font-size: 12px;
+  color: var(--muted);
+}
+.row-title,
+.open-detail {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+.row-title {
+  text-align: left;
+  font-size: 15px;
+  font-weight: 600;
+}
+.row-title,
+.details,
+.summary {
+  text-overflow: ellipsis;
+  overflow: hidden;
+  white-space: nowrap;
+}
+.summary {
+  flex: 1;
+}
+.open-detail:hover {
+  color: var(--el-color-primary);
+  text-decoration: underline;
+}
+.details,
+.summary,
+.pager {
+  color: var(--muted);
+  font-size: 13px;
+}
+.meta :deep(.status-tag) {
+  background: none;
+  padding: 0;
+  font-size: 12px;
+}
+.meta :deep(.el-icon) {
+  font-size: 13px;
+}
+.pager {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  padding: 10px var(--gap) 24px;
+  gap: 6px;
+}
+.pager .el-pagination {
+  width: 100%;
+  justify-content: center;
+}
+.first,
 .empty {
-  padding: 60px 0;
+  padding: 20px var(--gap);
   text-align: center;
 }
-@media (max-height: 815px) {
-  .console-heading {
-    min-height: 76px;
-  }
-  .labels {
-    min-height: 35px;
-  }
+.first {
+  max-width: 650px;
+  text-align: left;
+  margin: auto;
+}
+@media (max-height: 810px) {
   .record {
-    min-height: 43px;
+    min-height: 75px;
+  }
+  .queue-head {
+    padding-top: 15px;
+  }
+  .console-heading {
+    margin-bottom: 11px;
+  }
+}
+@media (min-width: 981px) and (max-height: 754px) {
+  .record {
+    min-height: 69px;
+    padding-block: 9px;
   }
   .pager {
-    padding-top: 9px;
+    padding-block: 6px 13px;
   }
 }
-@media (max-width: 1180px) {
-  .divided .line,
-  .line {
-    grid-template-columns: minmax(0, 1fr) 18% 14% 14% 96px 24px;
+@media (max-width: 700px) {
+  .desk,
+  .queue-head {
+    background: var(--paper);
   }
-  .summary,
-  .source {
-    display: none;
+  .task-list-page {
+    --gap: 17px;
   }
-}
-@media (max-width: 720px) {
+  .queue-head {
+    padding-block: 15px 7px;
+  }
+  .console-heading h1 {
+    font-size: 25px;
+  }
   .console-heading {
-    min-height: 80px;
-  }
-  .console-heading .el-button {
-    padding-inline: 10px;
-  }
-  .tools {
-    flex-direction: column-reverse;
-    align-items: stretch;
-    gap: 0;
-  }
-  .search .el-input {
-    flex: 1;
-    width: auto;
-  }
-  .tabs {
-    justify-content: flex-start;
-    gap: 22px;
-  }
-  .labels,
-  .elapsed,
-  .steps {
-    display: none;
+    margin-bottom: 12px;
   }
   .record {
-    grid-template-columns: minmax(0, 1fr) auto 20px;
-    gap: 2px 10px;
-    padding: 8px 0;
+    min-height: 73px;
+    gap: 10px;
+    padding: 9px 10px;
   }
-  .record .source {
-    display: block;
+  .details {
     font-size: 12px;
   }
-  .record .status-tag,
-  time {
-    justify-self: end;
-  }
-  .open-detail {
-    grid-column: 3;
-    grid-row: 1/3;
+  .origin {
+    width: 34px;
+    height: 34px;
   }
   .pager {
-    gap: 4px;
+    padding-bottom: 6px;
+  }
+}
+@media (max-width: 370px) {
+  .task-list-page {
+    --gap: 13px;
+  }
+  .origin {
+    display: none;
+  }
+  .record::after {
+    left: 11px;
+  }
+  .tabs button {
+    font-size: 12px;
+    gap: 2px;
   }
 }
 </style>

@@ -198,7 +198,7 @@ async function submit(): Promise<void> {
 }
 
 .times {
-  color: #909399;
+  color: var(--muted);
 }
 
 .w-120 {
@@ -216,7 +216,7 @@ async function submit(): Promise<void> {
 
 .unit {
   margin-left: 8px;
-  color: #606266;
+  color: var(--muted);
   font-size: 13px;
 }
 

@@ -55,13 +55,13 @@ function backToList(): void {
 }
 
 .back-sub {
-  color: #909399;
+  color: var(--muted);
   font-size: 12px;
 }
 
 .mono {
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-  color: #606266;
+  color: var(--muted);
 }
 .m2-sessions {
   min-width: 0;

@@ -38,7 +38,15 @@
           <template #default="{ row }">{{ row.modelVersion }} / {{ row.promptVersion }}</template>
         </el-table-column>
         <el-table-column label="进度" width="110">
-          <template #default="{ row }">{{ row.finishedTasks }} / {{ row.totalTasks }}</template>
+          <template #default="{ row }">
+            {{ row.finishedTasks }} / {{ row.totalTasks }}
+            <progress
+              v-if="row.totalTasks > 0"
+              :value="row.finishedTasks"
+              :max="row.totalTasks"
+              aria-label="评测任务完成进度"
+            />
+          </template>
         </el-table-column>
         <el-table-column label="登录档案" min-width="112" show-overflow-tooltip>
           <template #default="{ row }">
@@ -56,13 +64,18 @@
               {{ row.tasksetVersion }} / {{ row.subsetId }} · {{ row.mode === 'formal' ? '正式' : '开发' }}
             </strong>
             <span>
-              {{ statusInfo(row.status).label }}　{{ row.finishedTasks }} / {{ row.totalTasks }}　{{
-                row.modelVersion
-              }}
-              / {{ row.promptVersion }}
+              <el-tag :type="statusInfo(row.status).type" size="small">{{ statusInfo(row.status).label }}</el-tag>
+              　{{ row.finishedTasks }} / {{ row.totalTasks }} 项完成　{{ row.modelVersion }} /
+              {{ row.promptVersion }}
             </span>
             <span>{{ formatTime(row.createdAt) }} · {{ profileLabel(row) }}</span>
             <span>{{ row.runId }}</span>
+            <progress
+              v-if="row.totalTasks > 0"
+              :value="row.finishedTasks"
+              :max="row.totalTasks"
+              aria-label="评测任务完成进度"
+            />
           </div>
           <el-button link type="primary" @click="openDetail(row.runId)">详情</el-button>
           <el-button
@@ -656,7 +669,7 @@ onMounted(() => {
 onBeforeUnmount(() => {
   if (pollTimer != null) window.clearTimeout(pollTimer)
 })
-const compact = useCompactTable(1279)
+const compact = useCompactTable(1480)
 </script>
 
 <style scoped>
@@ -715,11 +728,30 @@ const compact = useCompactTable(1279)
   margin: 8px 0 10px;
 }
 
+progress {
+  display: block;
+  width: min(100%, 380px);
+  height: 7px;
+  appearance: none;
+  accent-color: var(--action);
+  border: none;
+  background: var(--soft);
+  border-radius: 8px;
+  overflow: hidden;
+  margin: 6px 0;
+}
+progress::-webkit-progress-bar {
+  background: var(--soft);
+}
+progress::-webkit-progress-value {
+  background: var(--action);
+  border-radius: 8px;
+}
 .stat {
-  border: 1px solid #ebeef5;
-  border-radius: 6px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
   padding: 10px 12px;
-  background: #fafafa;
+  background: var(--alt);
 }
 
 .stat-label {
@@ -735,7 +767,7 @@ const compact = useCompactTable(1279)
 
 .report-rule {
   margin: 0 0 10px;
-  color: #606266;
+  color: var(--muted);
   font-size: 12px;
 }
 

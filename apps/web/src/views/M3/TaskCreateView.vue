@@ -39,7 +39,7 @@
     />
 
     <div class="edit-layout">
-      <section>
+      <section class="surface">
         <div class="form-item">
           <label class="form-label" for="m3-create-title">
             任务名称
@@ -107,7 +107,7 @@
           <div v-if="goalError" class="field-error">{{ goalError }}</div>
         </div>
       </section>
-      <aside>
+      <aside class="surface">
         <h2>运行设置</h2>
         <div class="form-label">登录档案</div>
         <el-alert
@@ -716,21 +716,19 @@ onBeforeUnmount(() => {
 }
 .console-heading {
   min-height: 76px;
-  border-bottom: 1px solid var(--line);
+  margin-bottom: 10px;
 }
 .edit-layout {
   display: grid;
   grid-template-columns: minmax(0, 1fr) 365px;
-  gap: 46px;
+  gap: 24px;
+  align-items: start;
   padding: 4px 0 32px;
 }
 .edit-layout > * {
   min-width: 0;
 }
-aside {
-  border-left: 1px solid var(--line);
-  padding-left: 28px;
-}
+
 h2 {
   margin: 0 0 18px;
   font-size: 17px;
@@ -770,7 +768,7 @@ h2 {
 .submit-bar {
   position: sticky;
   bottom: 0;
-  background: white;
+  background: var(--paper);
   padding-block: 10px;
   z-index: 3;
 }
@@ -798,22 +796,16 @@ h2 {
 .task-create-page :deep(.el-input-number) {
   max-width: 100%;
 }
-@media (max-width: 860px) {
+@media (max-width: 1030px) {
   .edit-layout {
-    display: block;
-    padding-bottom: 100px;
-  }
-  aside {
-    padding: 18px 0 0;
-    border: 0;
-    border-top: 1px solid var(--line);
+    grid-template-columns: minmax(0, 1fr);
+    gap: 16px;
+    padding-bottom: 8px;
   }
   .submit-bar {
-    position: fixed;
-    inset: auto 0 0;
-    border-top: 1px solid var(--line);
-    padding: 12px var(--gutter) calc(12px + env(safe-area-inset-bottom));
-    margin: 0;
+    position: static;
+    margin-bottom: 0;
+    padding-bottom: 0;
   }
   .task-create-page :deep(input),
   .task-create-page :deep(textarea) {

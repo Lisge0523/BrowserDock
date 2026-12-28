@@ -1,6 +1,6 @@
 <template>
   <div class="m2-live">
-    <details class="connection">
+    <details class="connection surface">
       <summary>连接设置</summary>
       <el-form :inline="true" class="conn-form" @submit.prevent>
         <el-form-item label="项目">
@@ -124,7 +124,7 @@ function commitSessionId(): void {
 }
 
 .card-sub {
-  color: #909399;
+  color: var(--muted);
   font-size: 12px;
 }
 
@@ -146,13 +146,15 @@ function commitSessionId(): void {
 
 .form-hint {
   margin: 0;
-  color: #909399;
+  color: var(--muted);
   font-size: 12px;
   line-height: 1.7;
 }
+.connection[open] {
+  padding-bottom: 14px;
+}
 .connection {
-  border-block: 1px solid var(--line);
-  margin-bottom: 16px;
+  padding: 4px 18px;
 }
 summary {
   padding: 12px 0;

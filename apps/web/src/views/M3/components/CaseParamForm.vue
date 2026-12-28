@@ -104,14 +104,14 @@ function hintFor(param: CaseParam): string {
   align-items: center;
   gap: 6px;
   font-size: 13px;
-  color: #303133;
+  color: var(--ink);
 }
 .param-key {
   padding: 0 5px;
   font-size: 11px;
   line-height: 18px;
   color: var(--muted);
-  background: #f4f4f5;
+  background: var(--soft);
   border-radius: 4px;
 }
 .param-required {

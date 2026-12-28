@@ -91,7 +91,7 @@ function onSubmit(): void {
   align-items: center;
   gap: 4px 8px;
   font-size: 13px;
-  color: #606266;
+  color: var(--muted);
 }
 .goal-examples-label {
   color: var(--muted);

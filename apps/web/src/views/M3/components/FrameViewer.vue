@@ -152,6 +152,7 @@ const emptyText = computed(() => {
   gap: 10px;
 }
 .frame-head {
+  padding: 12px 15px 2px;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -167,32 +168,32 @@ const emptyText = computed(() => {
 .frame-title {
   font-size: 15px;
   font-weight: 600;
-  color: #303133;
+  color: var(--ink);
 }
 .frame-state {
   padding: 1px 8px;
   font-size: 12px;
   line-height: 18px;
-  color: #909399;
-  background: #f4f4f5;
+  color: var(--muted);
+  background: var(--soft);
   border-radius: 10px;
 }
 .frame-state.is-live {
-  color: #67c23a;
-  background: #f0f9eb;
+  color: var(--el-color-success);
+  background: var(--el-color-success-light-9);
 }
 .frame-state.is-connecting,
 .frame-state.is-reconnecting {
-  color: #e6a23c;
-  background: #fdf6ec;
+  color: var(--el-color-warning);
+  background: var(--el-color-warning-light-9);
 }
 .frame-state.is-closed {
-  color: #f56c6c;
-  background: #fef0f0;
+  color: var(--el-color-danger);
+  background: var(--el-color-danger-light-9);
 }
 .frame-meta {
   font-size: 12px;
-  color: #909399;
+  color: var(--muted);
 }
 .frame-alert {
   margin-bottom: 2px;
@@ -202,7 +203,7 @@ const emptyText = computed(() => {
   width: 100%;
   overflow: hidden;
   background: #1f2329;
-  border-radius: 8px;
+  border-radius: 0;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -245,7 +246,7 @@ const emptyText = computed(() => {
 }
 .frame-empty-sub {
   font-size: 12px;
-  color: #909399;
+  color: #b9bfc8;
 }
 .frame-overlay {
   position: absolute;
@@ -285,7 +286,7 @@ const emptyText = computed(() => {
 .frame-hint {
   font-size: 12px;
   line-height: 1.6;
-  color: #909399;
+  color: var(--muted);
 }
 .frame-viewer {
   gap: 0;

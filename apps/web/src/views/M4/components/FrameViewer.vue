@@ -91,7 +91,7 @@ defineEmits<{
 .frame-skeleton {
   width: min(520px, 88%);
   padding: 14px;
-  background: #fff;
+  background: var(--paper);
   border-radius: 8px;
 }
 

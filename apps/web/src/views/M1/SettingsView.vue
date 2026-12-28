@@ -9,7 +9,7 @@
     </header>
     <el-alert v-if="errorText" :title="errorText" type="error" :closable="false" show-icon class="notice" />
 
-    <el-form :inline="true" class="toolbar" @submit.prevent="create">
+    <el-form :inline="true" class="toolbar surface" @submit.prevent="create">
       <el-form-item label="新建项目">
         <el-input
           v-model="newName"
@@ -63,6 +63,7 @@
 </template>
 
 <script setup lang="ts">
+import { accountLabel, projectLabel } from '@/composables/workspace'
 import { useCompactTable } from '@/composables/useCompactTable'
 
 /**
@@ -71,7 +72,7 @@ import { useCompactTable } from '@/composables/useCompactTable'
  * 只负责三件事：展示当前账号与所属项目、创建项目、切换当前项目。
  * token / projectId 的读写统一走 @/api/session，不直接操作 localStorage。
  */
-import { onMounted, ref } from 'vue'
+import { onMounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { ApiError, request } from '@/api/client'
@@ -103,6 +104,11 @@ const loading = ref(false)
 const creating = ref(false)
 const newName = ref('')
 const errorText = ref('')
+
+watch([user, items, currentId], () => {
+  accountLabel.value = user.value?.displayName?.trim() || user.value?.email || ''
+  projectLabel.value = items.value.find((p) => p.id === currentId.value)?.name || ''
+})
 
 function isUnauthorized(err: unknown): boolean {
   // client.ts 现在抛 ApiError(status, code, detail)，message 里不再有 "HTTP 401" 前缀，
@@ -202,7 +208,7 @@ async function logout() {
 }
 
 onMounted(load)
-const compact = useCompactTable(820)
+const compact = useCompactTable(900)
 </script>
 
 <style scoped>
@@ -212,7 +218,20 @@ const compact = useCompactTable(820)
   overflow-wrap: anywhere;
 }
 .toolbar {
-  margin: 24px 0 0;
+  margin: 0 0 22px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  align-items: center;
+}
+.toolbar :deep(.el-form-item) {
+  margin: 0;
+}
+.toolbar :deep(.el-form-item:first-child) {
+  flex: 1 1 260px;
+}
+.toolbar :deep(.el-form-item__content) {
+  min-width: 0;
 }
 .hint,
 .muted {
@@ -222,7 +241,7 @@ const compact = useCompactTable(820)
 .notice {
   margin-bottom: 16px;
 }
-@media (max-width: 820px) {
+@media (max-width: 900px) {
   .toolbar :deep(.el-form-item) {
     display: flex;
   }
