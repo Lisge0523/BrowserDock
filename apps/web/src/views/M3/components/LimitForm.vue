@@ -2,9 +2,8 @@
   <div class="limit-form">
     <div class="limit-grid">
       <div v-for="rule in LIMIT_RULES" :key="rule.field" class="limit-field">
-        <label class="limit-label" :for="inputId(rule.field)">
+        <label class="limit-label" :title="rule.hint" :for="inputId(rule.field)">
           {{ rule.label }}
-          <span class="limit-range">{{ rule.min }}–{{ rule.max }} {{ rule.unit }}</span>
         </label>
         <el-input
           :id="inputId(rule.field)"
@@ -22,11 +21,10 @@
           </template>
         </el-input>
         <div v-if="errors[rule.field]" class="limit-error">{{ errors[rule.field] }}</div>
-        <div v-else class="limit-hint">{{ rule.hint }}</div>
       </div>
     </div>
     <div class="limit-footer">
-      <span class="limit-footer-tip">超过任一上限，任务会以对应失败码结束；默认值：{{ defaultSummary }}</span>
+      <span :title="defaultSummary">达到任一上限时任务结束</span>
       <el-button size="small" text :disabled="disabled" @click="restoreDefaults">恢复默认</el-button>
     </div>
   </div>
@@ -86,59 +84,30 @@ function restoreDefaults(): void {
 </script>
 
 <style scoped>
-.limit-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
-  gap: 14px 18px;
+.limit-form {
+  margin-top: 18px;
+  border-top: 1px solid var(--line);
+  padding-top: 18px;
 }
 .limit-field {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(150px, 52%);
+  align-items: center;
+  margin-bottom: 12px;
 }
-.limit-label {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 8px;
-  font-size: 13px;
-  font-weight: 500;
-  color: #303133;
-}
-.limit-range {
+.limit-unit,
+.limit-footer {
   font-size: 12px;
-  font-weight: 400;
-  color: #909399;
-}
-.limit-unit {
-  font-size: 12px;
-  color: #909399;
-}
-.limit-field :deep(.is-invalid .el-input__wrapper) {
-  box-shadow: 0 0 0 1px #f56c6c inset;
-}
-.limit-error {
-  font-size: 12px;
-  line-height: 1.5;
-  color: #f56c6c;
-}
-.limit-hint {
-  font-size: 12px;
-  line-height: 1.5;
-  color: #909399;
+  color: var(--muted);
 }
 .limit-footer {
   display: flex;
-  align-items: center;
   justify-content: space-between;
-  flex-wrap: wrap;
-  gap: 6px 12px;
-  margin-top: 12px;
-  font-size: 12px;
-  color: #909399;
+  align-items: center;
 }
-.limit-footer-tip {
-  flex: 1 1 260px;
-  line-height: 1.5;
+.limit-error {
+  grid-column: 1/-1;
+  color: var(--el-color-danger);
+  font-size: 12px;
 }
 </style>

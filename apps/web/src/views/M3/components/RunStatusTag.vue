@@ -1,46 +1,65 @@
 <template>
-  <el-tag :type="meta.type" :size="size" effect="light" disable-transitions class="status-tag">
-    <span class="status-dot" :class="`is-${meta.type}`" />
+  <span class="status-tag" :class="status" :title="meta.hint">
+    <el-icon><component :is="(status && icons[status]) || Clock" /></el-icon>
     {{ meta.label }}
-  </el-tag>
+  </span>
 </template>
 
 <script setup lang="ts">
 import { computed } from 'vue'
+import {
+  CircleCheck,
+  CircleClose,
+  Clock,
+  Loading,
+  Plus,
+  SwitchButton,
+  VideoPause,
+  Warning,
+  Pointer,
+} from '@element-plus/icons-vue'
 import type { RunStatus } from '@contracts/types'
 import { statusMeta } from '../presentation'
-
-const props = withDefaults(defineProps<{ status?: RunStatus | null; size?: 'large' | 'default' | 'small' }>(), {
-  status: null,
-  size: 'default',
-})
-
+const props = defineProps<{ status?: RunStatus | null; size?: 'large' | 'default' | 'small' }>()
 const meta = computed(() => statusMeta(props.status))
+const icons = {
+  CREATED: Plus,
+  QUEUED: Clock,
+  RUNNING: Loading,
+  WAITING_HUMAN: Pointer,
+  WAITING_CONFIRM: VideoPause,
+  WAITING_CONFIG: Warning,
+  FAILED: CircleClose,
+  SUCCEEDED: CircleCheck,
+  STOPPED: SwitchButton,
+}
 </script>
 
 <style scoped>
 .status-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
   font-weight: 500;
+  font-size: 13px;
+  color: var(--el-color-info);
+  white-space: nowrap;
 }
-.status-dot {
-  display: inline-block;
-  width: 6px;
-  height: 6px;
-  margin-right: 6px;
-  border-radius: 50%;
-  vertical-align: middle;
-  background: #909399;
+.status-tag .el-icon {
+  font-size: 15px;
 }
-.status-dot.is-primary {
-  background: #409eff;
+.RUNNING {
+  color: var(--el-color-primary);
 }
-.status-dot.is-success {
-  background: #67c23a;
+.SUCCEEDED {
+  color: var(--el-color-success);
 }
-.status-dot.is-warning {
-  background: #e6a23c;
+.WAITING_HUMAN,
+.WAITING_CONFIRM {
+  color: var(--el-color-warning);
 }
-.status-dot.is-danger {
-  background: #f56c6c;
+.FAILED,
+.WAITING_CONFIG {
+  color: var(--el-color-danger);
 }
 </style>

@@ -106,15 +106,15 @@ export function replayStatusMeta(status: ReplayStatus): ReplayStatusMeta {
     case 'READY':
       return { label: '可回放', tag: 'success', description: '关键帧和事件时间轴已经就绪' }
     case 'RECORDING':
-      return { label: '录制中', tag: 'primary', description: 'Run 尚未结束，关键帧仍在生成' }
+      return { label: '录制中', tag: 'primary', description: '任务仍在运行，正在生成关键帧' }
     case 'NO_SESSION':
-      return { label: '无浏览器会话', tag: 'info', description: 'Run 尚未创建或未保留浏览器会话' }
+      return { label: '无浏览器会话', tag: 'info', description: '本次任务尚未创建或未保留浏览器会话' }
     case 'DISABLED':
-      return { label: '未启用录像', tag: 'info', description: '该 Run 没有可用的 Recording' }
+      return { label: '未启用录像', tag: 'info', description: '本次运行没有可用录像' }
     case 'FAILED':
-      return { label: '录制失败', tag: 'danger', description: 'Recording 生成失败，不能进入回放' }
+      return { label: '录制失败', tag: 'danger', description: '录像生成失败' }
     case 'EXPIRED':
-      return { label: '录像已过期', tag: 'warning', description: 'Recording 已超过 retentionUntil' }
+      return { label: '录像已过期', tag: 'warning', description: '录像已超过保留期限' }
   }
 }
 

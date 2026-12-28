@@ -1,16 +1,11 @@
 <template>
   <div class="result-panel">
-    <div class="result-head">
-      <span class="result-title">运行结果与证据</span>
-      <span v-if="run" class="result-sub">run {{ run.runId }}</span>
-    </div>
-
     <div v-if="!run" class="result-empty">暂无运行记录，运行开始后会展示结果与证据。</div>
 
     <template v-else>
       <!-- 终态 / 失败 / 停止原因 -->
       <el-alert
-        v-if="outcome"
+        v-if="outcome && run.status !== 'SUCCEEDED'"
         :type="outcome.type"
         :title="outcome.title"
         :description="outcome.description"
@@ -26,9 +21,24 @@
 
       <!-- 成功或有结果 -->
       <div v-if="hasResult" class="result-block">
-        <div class="result-block-title">结果</div>
+        <h2>任务结果</h2>
         <p v-if="summary" class="result-summary">{{ summary }}</p>
-        <details class="result-json" :open="!summary">
+        <div v-if="records.length" class="data-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th v-for="key in columns" :key="key">{{ key }}</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr v-for="(row, index) in records.slice(0, 100)" :key="index">
+                <td v-for="key in columns" :key="key">{{ row[key] ?? '—' }}</td>
+              </tr>
+            </tbody>
+          </table>
+          <small v-if="records.length > 100">展示前 100 条，完整数据见下方。</small>
+        </div>
+        <details class="result-json" :open="!summary && !records.length">
           <summary>查看完整结果数据</summary>
           <pre class="result-pre">{{ prettyJson(run.result) }}</pre>
         </details>
@@ -39,57 +49,50 @@
       </div>
 
       <!-- 指标 -->
-      <div class="result-metrics">
-        <div class="metric">
-          <span class="metric-label">最终状态</span>
-          <span class="metric-value"><RunStatusTag :status="run.status" size="small" /></span>
+      <details class="run-data">
+        <summary>运行用量与时间</summary>
+        <div class="result-metrics">
+          <div class="metric">
+            <span class="metric-label">Token 消耗</span>
+            <span>{{ formatTokens(run.tokensUsed) }}</span>
+          </div>
+          <div class="metric">
+            <span class="metric-label">开始时间</span>
+            <span>{{ formatDateTime(run.startedAt) }}</span>
+          </div>
+          <div class="metric">
+            <span class="metric-label">结束时间</span>
+            <span>{{ formatDateTime(run.finishedAt) }}</span>
+          </div>
+          <div v-if="tokenDetail" class="metric metric-wide">
+            <span class="metric-label">Token 明细</span>
+            <span class="metric-value">{{ tokenDetail }}</span>
+          </div>
+          <div v-if="run.errorCode" class="metric metric-wide">
+            <span class="metric-label">错误码</span>
+            <span class="metric-value metric-code">{{ run.errorCode }}</span>
+          </div>
+          <div v-if="run.failureSeq" class="metric">
+            <span class="metric-label">失败事件</span>
+            <span class="metric-value">#{{ run.failureSeq }}</span>
+          </div>
+          <div v-if="run.errorMessage" class="metric metric-wide">
+            <span class="metric-label">原始错误信息</span>
+            <span class="metric-value">{{ run.errorMessage }}</span>
+          </div>
+          <div v-if="run.evidenceRetentionUntil" class="metric metric-wide">
+            <span class="metric-label">证据保留至</span>
+            <span class="metric-value">{{ formatDateTime(run.evidenceRetentionUntil) }}</span>
+          </div>
         </div>
-        <div class="metric">
-          <span class="metric-label">步数</span>
-          <span class="metric-value">{{ formatSteps(run.stepsUsed, run.maxSteps) }}</span>
-        </div>
-        <div class="metric">
-          <span class="metric-label">Token 消耗</span>
-          <span class="metric-value">{{ formatTokens(run.tokensUsed) }}</span>
-        </div>
-        <div class="metric">
-          <span class="metric-label">耗时</span>
-          <span class="metric-value">{{ formatDuration(run.durationMs) }}</span>
-        </div>
-        <div class="metric">
-          <span class="metric-label">开始时间</span>
-          <span class="metric-value">{{ run.startedAt ? formatDateTime(run.startedAt) : '尚未开始' }}</span>
-        </div>
-        <div class="metric">
-          <span class="metric-label">结束时间</span>
-          <span class="metric-value">{{ run.finishedAt ? formatDateTime(run.finishedAt) : '未结束' }}</span>
-        </div>
-        <div v-if="tokenDetail" class="metric metric-wide">
-          <span class="metric-label">Token 明细</span>
-          <span class="metric-value">{{ tokenDetail }}</span>
-        </div>
-        <div v-if="run.errorCode" class="metric metric-wide">
-          <span class="metric-label">错误码</span>
-          <span class="metric-value metric-code">{{ run.errorCode }}</span>
-        </div>
-        <div v-if="run.failureSeq" class="metric">
-          <span class="metric-label">失败事件</span>
-          <span class="metric-value">#{{ run.failureSeq }}</span>
-        </div>
-        <div v-if="run.errorMessage" class="metric metric-wide">
-          <span class="metric-label">原始错误信息</span>
-          <span class="metric-value">{{ run.errorMessage }}</span>
-        </div>
-        <div v-if="run.evidenceRetentionUntil" class="metric metric-wide">
-          <span class="metric-label">证据保留至</span>
-          <span class="metric-value">{{ formatDateTime(run.evidenceRetentionUntil) }}</span>
-        </div>
-      </div>
-
+      </details>
       <!-- 证据截图 -->
       <div class="result-block">
         <div class="evidence-head">
-          <div class="result-block-title">证据截图<span class="evidence-count">{{ screenshots.length }}</span></div>
+          <div class="result-block-title">
+            证据截图
+            <span class="evidence-count">{{ screenshots.length }}</span>
+          </div>
           <el-button size="small" text type="primary" :loading="artifactsLoading" @click="emit('retry-artifacts')">
             刷新证据
           </el-button>
@@ -119,9 +122,20 @@
         </div>
         <div v-else-if="artifactsLoading" class="result-empty">正在加载证据列表…</div>
         <div v-else class="result-empty">
-          暂无证据截图。{{ run.evidenceScreenshots && run.evidenceScreenshots.length > 0 ? '运行详情中记录了证据帧，可点击「刷新证据」重试拉取。' : '' }}
+          暂无证据截图。{{
+            run.evidenceScreenshots && run.evidenceScreenshots.length > 0
+              ? '运行详情中记录了证据帧，可点击「刷新证据」重试拉取。'
+              : ''
+          }}
         </div>
-        <div v-if="screenshots.length > 0 && run.evidenceScreenshots && run.evidenceScreenshots.length > screenshots.length" class="evidence-tip">
+        <div
+          v-if="
+            screenshots.length > 0 &&
+            run.evidenceScreenshots &&
+            run.evidenceScreenshots.length > screenshots.length
+          "
+          class="evidence-tip"
+        >
           run 详情中另有 {{ run.evidenceScreenshots.length - screenshots.length }} 张证据帧未出现在产物列表中。
         </div>
       </div>
@@ -132,12 +146,9 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import type { RunArtifact, RunDetail, TaskDetail } from '@contracts/types'
-import RunStatusTag from './RunStatusTag.vue'
 import EvidenceScreenshot from './EvidenceScreenshot.vue'
 import {
   formatDateTime,
-  formatDuration,
-  formatSteps,
   formatTokens,
   isTerminalStatus,
   pickResultSummary,
@@ -164,7 +175,28 @@ const terminal = computed(() => isTerminalStatus(props.run?.status))
 
 const hasResult = computed(() => props.run !== null && props.run.result !== null && props.run.result !== undefined)
 
-const summary = computed(() => (props.run ? pickResultSummary(props.run.result) : ''))
+// 只将平坦记录表格化，保留原始返回值以便核对嵌套数据。
+const records = computed<Record<string, unknown>[]>(() => {
+  const data = props.run?.result
+  if (!data) return []
+  const flat = (row: unknown): row is Record<string, unknown> =>
+    typeof row === 'object' && row !== null && !Array.isArray(row) &&
+    Object.values(row).every(v => v == null || typeof v !== 'object')
+  const items = [data.items, data.data, data.list, data.extracted].find(Array.isArray)
+  if (items?.length && items.every(flat)) return items
+  return flat(data) && Object.keys(data).length > 1 ? [data] : []
+})
+const columns = computed(() => [...new Set(records.value.slice(0, 100).flatMap(row => Object.keys(row)))])
+const summary = computed(() => {
+  const result = props.run?.result
+  if (!result) return ''
+  if (!records.value.length) return pickResultSummary(result)
+  // 表格已展示数据本身，仅补充响应中独立的文字说明。
+  if (records.value[0] === result) return ''
+  const text = [result.summary, result.resultSummary, result.result, result.answer, result.output, result.text, result.message]
+    .find((v) => typeof v === 'string' && v.trim())
+  return typeof text === 'string' ? text : ''
+})
 
 const screenshots = computed(() => {
   const list = Array.isArray(props.artifacts) ? props.artifacts : []
@@ -244,14 +276,14 @@ function shotLabel(shot: RunArtifact): string {
 }
 .result-sub {
   font-size: 12px;
-  color: #909399;
+  color: var(--muted);
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
 }
 .result-empty {
   padding: 18px 12px;
   text-align: center;
   font-size: 13px;
-  color: #909399;
+  color: var(--muted);
   background: #fafafa;
   border: 1px dashed #e4e7ed;
   border-radius: 8px;
@@ -259,7 +291,7 @@ function shotLabel(shot: RunArtifact): string {
 .result-running {
   font-size: 13px;
   line-height: 1.6;
-  color: #909399;
+  color: var(--muted);
 }
 .result-alert {
   margin-bottom: 2px;
@@ -292,7 +324,7 @@ function shotLabel(shot: RunArtifact): string {
 }
 .result-json summary {
   cursor: pointer;
-  color: #409eff;
+  color: var(--el-color-primary);
   user-select: none;
 }
 .result-pre {
@@ -334,7 +366,7 @@ function shotLabel(shot: RunArtifact): string {
 }
 .metric-label {
   font-size: 12px;
-  color: #909399;
+  color: var(--muted);
 }
 .metric-value {
   font-size: 13px;
@@ -369,6 +401,42 @@ function shotLabel(shot: RunArtifact): string {
 .evidence-tip {
   font-size: 12px;
   line-height: 1.6;
-  color: #e6a23c;
+  color: var(--el-color-warning);
+}
+h2 {
+  margin: 0 0 10px;
+  font-size: 18px;
+}
+.data-wrap {
+  overflow-x: auto;
+}
+table {
+  width: 100%;
+  text-align: left;
+  border-collapse: collapse;
+}
+th,
+td {
+  min-width: 110px;
+  padding: 12px;
+  border-bottom: 1px solid var(--line);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+th {
+  background: var(--soft);
+  color: var(--muted);
+  font-weight: 500;
+}
+.run-data summary {
+  cursor: pointer;
+  color: var(--muted);
+  font-size: 13px;
+}
+.run-data[open] summary {
+  margin-bottom: 10px;
+}
+.result-metrics {
+  background: var(--soft);
 }
 </style>

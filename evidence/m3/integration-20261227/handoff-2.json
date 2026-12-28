@@ -1,0 +1,34 @@
+{
+  "startedAt": "2026-12-27T09:09:13.025Z",
+  "model": "local scripted decisions",
+  "cases": 5,
+  "ui": {
+    "handoffs": [
+      {
+        "mode": "running",
+        "runId": "ef416f1e-e670-40d7-82f9-baa7a9cf2f6e",
+        "status": "SUCCEEDED",
+        "inputReceived": true,
+        "reread": true,
+        "versions": [
+          1,
+          2
+        ],
+        "screenshots": 2
+      },
+      {
+        "mode": "confirmation",
+        "runId": "5073db58-bf3d-4a61-b4a6-d6133695713f",
+        "status": "SUCCEEDED",
+        "inputReceived": true,
+        "reread": true,
+        "versions": [
+          1,
+          2
+        ],
+        "screenshots": 3
+      }
+    ]
+  },
+  "finishedAt": "2026-12-27T09:09:53.800Z"
+}

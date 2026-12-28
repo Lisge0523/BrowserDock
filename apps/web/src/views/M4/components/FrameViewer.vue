@@ -3,9 +3,7 @@
     <template #header>
       <div class="card-header">
         <span>关键帧</span>
-        <el-tag v-if="frame" size="small" type="info">
-          {{ frameIndex + 1 }} / {{ frameCount }}
-        </el-tag>
+        <el-tag v-if="frame" size="small" type="info">{{ frameIndex + 1 }} / {{ frameCount }}</el-tag>
       </div>
     </template>
 
@@ -20,37 +18,19 @@
         @error="$emit('frame-error')"
       >
         <template #error>
-          <el-empty description="关键帧地址已失效，请刷新回放" />
+          <p class="no-frames">关键帧地址已失效，请刷新回放</p>
         </template>
       </el-image>
-      <el-skeleton
-        v-else-if="frame && loading"
-        animated
-        :rows="4"
-        class="frame-skeleton"
-      />
-      <el-empty
-        v-else
-        :description="emptyText"
-      />
+      <el-skeleton v-else-if="frame && loading" animated :rows="4" class="frame-skeleton" />
+      <p v-else class="no-frames">{{ emptyText }}</p>
     </div>
 
     <div class="frame-controls">
-      <el-button
-        :disabled="!canPrevious"
-        @click="$emit('previous')"
-      >
-        上一帧
-      </el-button>
+      <el-button :disabled="!canPrevious" @click="$emit('previous')">上一帧</el-button>
       <span class="offset">
         {{ frame ? formatOffset(frame.offsetMs) : '--:--.-' }}
       </span>
-      <el-button
-        :disabled="!canNext"
-        @click="$emit('next')"
-      >
-        下一帧
-      </el-button>
+      <el-button :disabled="!canNext" @click="$emit('next')">下一帧</el-button>
     </div>
   </el-card>
 </template>
@@ -95,7 +75,7 @@ defineEmits<{
 }
 
 .frame-stage {
-  min-height: 420px;
+  aspect-ratio: 16 / 9;
   display: grid;
   place-items: center;
   background: #111827;
@@ -105,23 +85,34 @@ defineEmits<{
 
 .frame-image {
   width: 100%;
-  height: 420px;
+  height: 100%;
 }
 
 .frame-skeleton {
-  width: min(520px, 80%);
-  padding: 24px;
+  width: min(520px, 88%);
+  padding: 14px;
   background: #fff;
   border-radius: 8px;
 }
 
 .frame-controls {
-  margin-top: 16px;
+  margin-top: 14px;
+  flex-wrap: wrap;
 }
 
 .offset {
   color: var(--el-text-color-secondary);
   font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
   font-size: 13px;
+}
+.no-frames {
+  padding: 14px;
+  color: #e3e9f3;
+  text-align: center;
+  font-size: 14px;
+}
+.frame-stage {
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
 }
 </style>

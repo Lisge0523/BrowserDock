@@ -2,6 +2,7 @@ import { getCurrentScope, onScopeDispose, ref, shallowRef, watch, type Ref } fro
 import { isAbortError } from '@/api/m3/http'
 import { listRunEvents } from '@/api/m3/runs'
 import type { TaskEvent, TaskEventPage } from '@contracts/types'
+import { pageContainsRunFinished, shouldStopPolling } from './runEventsLifecycle'
 
 export interface UseRunEventsOptions {
   /** 轮询间隔（毫秒），默认 1000。 */
@@ -10,8 +11,15 @@ export interface UseRunEventsOptions {
   limit?: number
   /** 出错后的重试间隔（毫秒），默认 2000。 */
   errorRetryMs?: number
-  /** 返回 true 表示已到终态：本轮拉取结束后停止轮询。 */
+  /**
+   * 返回 true 表示调用方已确认 run 终态。
+   * 注意：这不再是停表的充分条件——终态后仍会再做一次收尾拉取，直到收到 run.finished
+   * 或终态后已发起 maxTerminalPolls 次轮询（兜底）。服务端 hasMore=false 不代表 run.finished
+   * 已落库，不能据此停表（详见 runEventsLifecycle.ts）。
+   */
   isTerminal?: () => boolean
+  /** 终态确认后最多再拉多少次（兜底防止服务端异常时无限轮询），默认 6。 */
+  maxTerminalPolls?: number
   /** 收到新的（已去重、按 seq 升序）事件批次。 */
   onNewEvents?: (batch: TaskEvent[]) => void
   /** 轮询失败（AbortError 除外）时回调；401 由全局客户端处理登录跳转。 */
@@ -22,13 +30,19 @@ export interface UseRunEventsOptions {
  * 事件增量轮询：
  * - 每次 `GET /runs/{runId}/events?afterSeq=<cursor>&limit=`，1s 定时（setTimeout 链，不会重叠）；
  * - 按 seq 去重并升序保存；hasMore=true 时立即继续拉下一页，不等下一个 1s；
- * - 返回 run.finished 或调用方 isTerminal() 为 true 后停止；runId 置空/变化时自动重置；
+ * - 停表条件：仅当已应用的事件页里收到当前 run 的 run.finished（立即停）；
+ *   或调用方 isTerminal() 已确认为终态后，终态后发起的轮询次数达到 maxTerminalPolls（兜底停，
+ *   无论成功/失败）。后端先提交终态、另一个事务再写 run.finished，任务轮询先看到 STOPPED 时，
+ *   在途或随后拉取的事件响应可能只是空页/前置事件且 hasMore=false，此时继续轮询直到收到
+ *   run.finished 或用尽兜底次数；非终态始终不停表。hasMore=false 只结束单轮翻页，不停止轮询。
+ * - runId 置空/变化时自动重置；seq 去重、升序与 hasMore 续拉逻辑保持不变；
  * - 卸载（scope dispose）时清定时器并 abort 在途请求。
  */
 export function useRunEvents(runId: Ref<string | null>, options: UseRunEventsOptions = {}) {
   const intervalMs = options.intervalMs ?? 1000
   const limit = options.limit ?? 200
   const errorRetryMs = options.errorRetryMs ?? 2000
+  const maxTerminalPolls = Math.max(1, options.maxTerminalPolls ?? 6)
 
   const events = shallowRef<TaskEvent[]>([])
   const lastSeq = ref(0)
@@ -43,6 +57,10 @@ export function useRunEvents(runId: Ref<string | null>, options: UseRunEventsOpt
   let controller: AbortController | null = null
   let activeRunId: string | null = null
   let session = 0
+  /** 当前 run 是否已在成功应用的事件页里看到 run.finished。 */
+  let finishedSeen = false
+  /** 终态确认后已发起过的 poll 次数（含在途/已结束）。 */
+  let terminalPolls = 0
   const seen = new Set<number>()
 
   function clearTimer(): void {
@@ -88,6 +106,8 @@ export function useRunEvents(runId: Ref<string | null>, options: UseRunEventsOpt
     const run = activeRunId
     const mySession = session
     clearTimer()
+    const startedWithTerminal = options.isTerminal?.() === true
+    if (startedWithTerminal) terminalPolls += 1
     if (!controller) controller = new AbortController()
     const signal = controller.signal
     loading.value = true
@@ -100,6 +120,7 @@ export function useRunEvents(runId: Ref<string | null>, options: UseRunEventsOpt
         const batch = applyPage(run, page)
         deliveredOnce.value = true
         error.value = null
+        if (!finishedSeen && pageContainsRunFinished(batch)) finishedSeen = true
         if (batch.length > 0) options.onNewEvents?.(batch)
         if (!page.hasMore) break
       }
@@ -112,7 +133,13 @@ export function useRunEvents(runId: Ref<string | null>, options: UseRunEventsOpt
       if (mySession === session && run === activeRunId) {
         loading.value = false
         if (polling.value) {
-          if (options.isTerminal?.()) {
+          const stop = shouldStopPolling({
+            finishedSeen,
+            terminalConfirmed: options.isTerminal?.() === true,
+            terminalPolls,
+            maxTerminalPolls,
+          })
+          if (stop) {
             polling.value = false
           } else {
             const delay = failed ? Math.max(errorRetryMs, intervalMs) : intervalMs
@@ -143,6 +170,8 @@ export function useRunEvents(runId: Ref<string | null>, options: UseRunEventsOpt
     lastSeq.value = 0
     error.value = null
     deliveredOnce.value = false
+    finishedSeen = false
+    terminalPolls = 0
   }
 
   function begin(id: string): void {

@@ -1,7 +1,10 @@
 <template>
   <div class="event-timeline">
     <div class="timeline-head">
-      <span class="timeline-title">事件流<span class="timeline-count">{{ ordered.length }}</span></span>
+      <span class="timeline-title">
+        事件流
+        <span class="timeline-count">{{ ordered.length }}</span>
+      </span>
       <span class="timeline-tip">每秒增量拉取 · 按 seq 去重 · 最新在前</span>
     </div>
 
@@ -18,7 +21,9 @@
           <div class="timeline-row">
             <span class="timeline-seq">#{{ item.ev.seq }}</span>
             <span class="timeline-type">{{ eventTypeLabel(item.ev.type) }}</span>
-            <span v-if="item.ev.step !== null && item.ev.step !== undefined" class="timeline-chip">第 {{ item.ev.step }} 步</span>
+            <span v-if="item.ev.step !== null && item.ev.step !== undefined" class="timeline-chip">
+              第 {{ item.ev.step }} 步
+            </span>
             <span class="timeline-chip timeline-actor">{{ actorLabel(item.ev.actor) }}</span>
             <span class="timeline-time" :title="formatDateTime(item.ev.ts)">{{ formatClock(item.ev.ts) }}</span>
           </div>
@@ -242,13 +247,13 @@ const ordered = computed(() => {
 }
 .timeline-tip {
   font-size: 12px;
-  color: #909399;
+  color: var(--muted);
 }
 .timeline-empty {
   padding: 28px 12px;
   text-align: center;
   font-size: 13px;
-  color: #909399;
+  color: var(--muted);
   background: #fafafa;
   border: 1px dashed #e4e7ed;
   border-radius: 8px;
@@ -270,16 +275,16 @@ const ordered = computed(() => {
   border-radius: 6px;
 }
 .timeline-item.is-success {
-  border-left-color: #67c23a;
+  border-left-color: var(--el-color-success);
 }
 .timeline-item.is-warning {
-  border-left-color: #e6a23c;
+  border-left-color: var(--el-color-warning);
 }
 .timeline-item.is-danger {
-  border-left-color: #f56c6c;
+  border-left-color: var(--el-color-danger);
 }
 .timeline-item.is-info {
-  border-left-color: #409eff;
+  border-left-color: var(--el-color-primary);
 }
 .timeline-dot {
   flex-shrink: 0;
@@ -290,16 +295,16 @@ const ordered = computed(() => {
   background: #c0c4cc;
 }
 .timeline-item.is-success .timeline-dot {
-  background: #67c23a;
+  background: var(--el-color-success);
 }
 .timeline-item.is-warning .timeline-dot {
-  background: #e6a23c;
+  background: var(--el-color-warning);
 }
 .timeline-item.is-danger .timeline-dot {
-  background: #f56c6c;
+  background: var(--el-color-danger);
 }
 .timeline-item.is-info .timeline-dot {
-  background: #409eff;
+  background: var(--el-color-primary);
 }
 .timeline-body {
   flex: 1;
@@ -311,7 +316,7 @@ const ordered = computed(() => {
   flex-wrap: wrap;
   gap: 4px 8px;
   font-size: 12px;
-  color: #909399;
+  color: var(--muted);
 }
 .timeline-seq {
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
@@ -352,7 +357,7 @@ const ordered = computed(() => {
 }
 .timeline-details summary {
   cursor: pointer;
-  color: #409eff;
+  color: var(--el-color-primary);
   user-select: none;
 }
 .timeline-pre {

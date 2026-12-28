@@ -33,10 +33,7 @@
             class="w-160"
           />
           <span class="unit">秒</span>
-          <div class="hint">
-            只统计<strong>操作</strong>（执行动作 / 键鼠 / 转让控制权 / 存证），光看画面不算。
-            到期服务端直接转停止，之后所有接口返 404。
-          </div>
+          <div class="hint">超时后会话将自动停止。仅观看画面不会重置计时。</div>
         </el-form-item>
 
         <el-form-item label="录像">
@@ -46,9 +43,7 @@
             <el-select v-model="recordingFps" class="w-120">
               <el-option v-for="fps in [2, 5, 10]" :key="fps" :label="`${fps} fps`" :value="fps" />
             </el-select>
-            <div class="hint">
-              一期只有关键帧 + 事件时间轴。推流帧率与这个无关，是固定 15fps 的实时通道。
-            </div>
+            <div class="hint">仅影响回放的关键帧采样频率，实时画面不受影响。</div>
           </template>
         </el-form-item>
 
@@ -57,30 +52,24 @@
             <el-radio value="run">执行任务</el-radio>
             <el-radio value="verify">验证登录态</el-radio>
           </el-radio-group>
-          <div class="hint">
-            「验证登录态」是 M6 校验 Profile 的唯一通道；即使不填 Profile 也能选，
-            契约明确不许因为它为空而拒绝。
-          </div>
+          <div class="hint">验证登录态时也可以使用匿名会话。</div>
         </el-form-item>
 
-        <el-form-item label="Profile 引用">
+        <el-form-item label="登录档案引用">
           <el-input
             v-model="profileRef"
-            placeholder="可留空（匿名会话）。形如 prf_xxx@v1"
+            placeholder="例如 prf_xxx@v1（选填）"
             maxlength="96"
             clearable
             class="w-full"
           />
-          <div class="hint">
-            留空就是不带头像的全新浏览器。填了才会带着登录态起来——
-            这里只存引用，明文从来不经 M2 的手。
-          </div>
+          <div class="hint">留空将创建匿名会话。填写档案引用可加载已保存的登录态。</div>
         </el-form-item>
 
         <el-form-item label="业务标识">
           <el-input
             v-model="correlationId"
-            placeholder="可留空。M3 一般传自己的 runId，方便回头查"
+            placeholder="可填写任务运行 ID，便于查找关联会话"
             maxlength="64"
             clearable
             class="w-full"
@@ -88,14 +77,7 @@
         </el-form-item>
       </el-form>
 
-      <el-alert
-        v-if="error"
-        :title="error"
-        type="error"
-        :closable="false"
-        show-icon
-        class="m2-alert"
-      />
+      <el-alert v-if="error" :title="error" type="error" :closable="false" show-icon class="m2-alert" />
 
       <template #footer>
         <el-button @click="visible = false">取消</el-button>
@@ -164,7 +146,7 @@ async function submit(): Promise<void> {
 
   const ref = profileRef.value.trim()
   if (ref && !PROFILE_REF_PATTERN.test(ref)) {
-    error.value = 'Profile 引用的格式是 prf_<id>@v<版本号>，例如 prf_abc123@v1。'
+    error.value = '登录档案引用的格式是 prf_<id>@v<版本号>，例如 prf_abc123@v1。'
     return
   }
 
@@ -204,9 +186,15 @@ async function submit(): Promise<void> {
 
 .custom-viewport {
   display: flex;
+  width: min(100%, 380px);
   align-items: center;
   gap: 8px;
   margin-top: 8px;
+}
+
+.custom-viewport :deep(.el-input-number) {
+  flex: 1;
+  min-width: 0;
 }
 
 .times {
@@ -235,7 +223,7 @@ async function submit(): Promise<void> {
 .hint {
   width: 100%;
   margin-top: 4px;
-  color: #a8abb2;
+  color: var(--muted);
   font-size: 12px;
   line-height: 1.6;
 }

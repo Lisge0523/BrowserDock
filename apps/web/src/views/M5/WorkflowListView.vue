@@ -1,29 +1,31 @@
 <template>
-  <el-card shadow="never">
-    <template #header>
-      <div class="card-header">
-        <span>工作流模板</span>
-        <el-button type="primary" @click="router.push('/workflows/new')">新建模板</el-button>
-      </div>
-    </template>
-
-    <el-table v-loading="loading" :data="items">
-      <el-table-column prop="name" label="名称" min-width="160" />
-      <el-table-column prop="description" label="描述" min-width="220" show-overflow-tooltip>
-        <template #default="{ row }">{{ row.description || '—' }}</template>
-      </el-table-column>
-      <el-table-column label="创建时间" width="180">
-        <template #default="{ row }">{{ formatTime(row.createdAt) }}</template>
-      </el-table-column>
-      <el-table-column label="操作" width="180">
+  <section class="workflow-list">
+    <header class="console-heading">
+      <h1>工作流</h1>
+      <el-button type="primary" @click="router.push('/workflows/new')">新建模板</el-button>
+    </header>
+    <el-table :show-header="!compact" v-loading="loading" :data="items" empty-text="暂无工作流，点击新建模板开始">
+      <template v-if="!compact">
+        <el-table-column prop="name" label="名称" min-width="160" />
+        <el-table-column prop="description" label="描述" min-width="220" show-overflow-tooltip>
+          <template #default="{ row }">{{ row.description || '—' }}</template>
+        </el-table-column>
+        <el-table-column label="创建时间" width="180">
+          <template #default="{ row }">{{ formatTime(row.createdAt) }}</template>
+        </el-table-column>
+      </template>
+      <el-table-column label="操作" :width="compact ? undefined : 180">
         <template #default="{ row }">
-          <el-button link type="primary" @click="router.push(`/workflows/${row.id}`)">运行 / 历史</el-button>
+          <div v-if="compact" class="row-summary">
+            <strong>{{ row.name }}</strong>
+            <span>{{ row.description || '暂无描述' }}</span>
+            <span>{{ formatTime(row.createdAt) }}</span>
+          </div>
+          <el-button link type="primary" @click="router.push(`/workflows/${row.id}`)">运行与历史</el-button>
           <el-button link @click="router.push(`/workflows/${row.id}/edit`)">编辑</el-button>
         </template>
       </el-table-column>
     </el-table>
-
-    <el-empty v-if="!loading && items.length === 0" description="还没有模板，先建一个可跑的" />
 
     <div class="pager">
       <el-pagination
@@ -34,10 +36,12 @@
         @current-change="onPageChange"
       />
     </div>
-  </el-card>
+  </section>
 </template>
 
 <script setup lang="ts">
+import { useCompactTable } from '@/composables/useCompactTable'
+
 import { onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
@@ -72,9 +76,18 @@ function onPageChange(next: number) {
 }
 
 onMounted(load)
+const compact = useCompactTable(820)
 </script>
 
 <style scoped>
-.card-header { display: flex; justify-content: space-between; align-items: center; }
-.pager { display: flex; justify-content: flex-end; margin-top: 12px; }
+.card-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+.pager {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: 12px;
+}
 </style>

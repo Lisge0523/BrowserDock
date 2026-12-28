@@ -1,28 +1,30 @@
 <template>
   <div class="m2-live">
-    <el-card shadow="never" class="m2-card">
-      <template #header>
-        <div class="card-head">
-          <span class="card-title">云浏览器 · 实时画面</span>
-          <span class="spacer" />
-          <span class="card-sub">M2 · C2 实时画面通道</span>
-        </div>
-      </template>
-
+    <details class="connection">
+      <summary>连接设置</summary>
       <el-form :inline="true" class="conn-form" @submit.prevent>
         <el-form-item label="项目">
-          <el-input v-model="projectIdDraft" placeholder="X-Project-Id" clearable class="w-220" @change="commitProjectId" />
+          <el-input
+            v-model="projectIdDraft"
+            placeholder="X-Project-Id"
+            clearable
+            class="w-220"
+            @change="commitProjectId"
+          />
         </el-form-item>
         <el-form-item label="会话">
-          <el-input v-model="sessionIdDraft" placeholder="sessionId" clearable class="w-260" @change="commitSessionId" />
+          <el-input
+            v-model="sessionIdDraft"
+            placeholder="sessionId"
+            clearable
+            class="w-260"
+            @change="commitSessionId"
+          />
         </el-form-item>
       </el-form>
 
-      <p class="form-hint">
-        改完按回车或点空白处生效。「连接 / 断开 / 接管控制」都在下方画面右上角，
-        它们必须和 socket 待在一起，否则断开时会漏掉「作废在途换票」这一步。
-      </p>
-    </el-card>
+      <p class="form-hint">修改项目或会话后按回车应用。连接状态和控制权显示在画面上方。</p>
+    </details>
 
     <SessionStage :session-id="sessionId" :project-id="projectId" />
   </div>
@@ -147,5 +149,16 @@ function commitSessionId(): void {
   color: #909399;
   font-size: 12px;
   line-height: 1.7;
+}
+.connection {
+  border-block: 1px solid var(--line);
+  margin-bottom: 16px;
+}
+summary {
+  padding: 12px 0;
+  cursor: pointer;
+}
+.conn-form :deep(.el-input) {
+  max-width: 100%;
 }
 </style>

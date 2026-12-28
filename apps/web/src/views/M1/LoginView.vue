@@ -1,44 +1,18 @@
 <template>
   <div class="login-page">
-    <el-card class="login-card" shadow="never">
-      <template #header>
-        <div class="page-head">
-          <span class="page-title">{{ isRegister ? '注册账号' : '登录' }}</span>
-          <el-tag size="small" type="info">M1 · C1</el-tag>
-        </div>
-      </template>
+    <section class="login-card">
+      <div class="brand">
+        <BrandMark />
+        Mini Browser
+      </div>
+      <h1>{{ isRegister ? '注册账号' : '登录工作空间' }}</h1>
 
-      <el-alert
-        v-if="errorText"
-        :title="errorText"
-        type="error"
-        :closable="false"
-        show-icon
-        class="notice"
-      />
-      <el-alert
-        v-if="okText"
-        :title="okText"
-        type="success"
-        :closable="false"
-        show-icon
-        class="notice"
-      />
+      <el-alert v-if="errorText" :title="errorText" type="error" :closable="false" show-icon class="notice" />
+      <el-alert v-if="okText" :title="okText" type="success" :closable="false" show-icon class="notice" />
 
-      <el-form
-        ref="formRef"
-        :model="form"
-        :rules="rules"
-        label-position="top"
-        @submit.prevent="submit"
-      >
+      <el-form ref="formRef" :model="form" :rules="rules" label-position="top" @submit.prevent="submit">
         <el-form-item label="邮箱" prop="email">
-          <el-input
-            v-model="form.email"
-            placeholder="you@example.com"
-            autocomplete="username"
-            clearable
-          />
+          <el-input v-model="form.email" placeholder="you@example.com" autocomplete="username" clearable />
         </el-form-item>
 
         <el-form-item label="密码" prop="password">
@@ -66,11 +40,13 @@
           {{ isRegister ? '已有账号？去登录' : '没有账号？去注册' }}
         </el-link>
       </div>
-    </el-card>
+    </section>
   </div>
 </template>
 
 <script setup lang="ts">
+import BrandMark from '@/components/BrandMark.vue'
+
 /**
  * 登录 / 注册页（M1 · 契约 C1）。
  *
@@ -211,38 +187,41 @@ async function submit() {
 
 <style scoped>
 .login-page {
-  display: flex;
-  justify-content: center;
-  align-items: flex-start;
-  padding: 48px 16px;
+  min-height: 100dvh;
+  display: grid;
+  justify-items: center;
+  align-items: start;
+  padding: clamp(60px, 14vh, 150px) 24px;
 }
-
 .login-card {
-  width: 100%;
-  max-width: 420px;
+  width: min(100%, 370px);
+  min-width: 0;
 }
-
-.page-head {
+.brand {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 9px;
+  font-size: 18px;
+  font-weight: 650;
+  letter-spacing: -0.6px;
 }
-
-.page-title {
-  font-size: 16px;
-  font-weight: 600;
+h1 {
+  margin: 38px 0 27px;
+  font-size: 25px;
 }
-
 .notice {
-  margin-bottom: 16px;
+  margin-bottom: 18px;
 }
-
+.login-card :deep(.el-input__wrapper) {
+  min-height: 42px;
+}
 .submit {
   width: 100%;
+  height: 42px;
+  margin-top: 4px;
 }
-
 .switch {
-  margin-top: 16px;
+  margin-top: 20px;
   text-align: center;
 }
 </style>

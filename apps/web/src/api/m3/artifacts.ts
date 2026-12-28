@@ -1,4 +1,5 @@
 import { getProjectId, getToken } from '@/api/session'
+import { handleUnauthorized } from '@/api/authRecovery'
 import { API_BASE, ApiError, isAbortError, parseProblem, request } from './http'
 import type { RunArtifactPage } from '@contracts/types'
 
@@ -63,6 +64,10 @@ export async function fetchArtifactBlob(contentPath: string, signal?: AbortSigna
       rawBody = await res.text()
     } catch (err) {
       if (isAbortError(err)) throw err
+    }
+    // 证据帧/产物取图同样携带登录 JWT，401 走统一恢复（避免只报错不引导重新登录）。
+    if (res.status === 401) {
+      await handleUnauthorized(token ?? null)
     }
     throw new ApiError(res.status, rawBody, parseProblem(rawBody, res.status))
   }

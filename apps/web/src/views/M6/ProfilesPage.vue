@@ -1,51 +1,31 @@
 <template>
   <div class="profiles-page">
-    <el-card shadow="never">
-      <template #header>
-        <div class="page-head">
-          <span class="page-title">Profile 管理</span>
-          <el-tag size="small" type="info">M6 · C5</el-tag>
-          <span class="page-sub">按项目隔离 · 登录态数据</span>
-        </div>
-      </template>
+    <header class="console-heading">
+      <h1>登录档案</h1>
+      <div class="console-actions">
+        <el-button v-if="!hasProject" @click="goSettings">选择项目</el-button>
+        <el-button :disabled="!hasProject" :loading="loading" @click="load">刷新</el-button>
+        <el-button type="primary" :disabled="!hasProject" @click="openCreate">新建档案</el-button>
+      </div>
+    </header>
+    <el-alert
+      v-if="!hasProject"
+      title="请先选择项目再管理登录档案。"
+      type="info"
+      :closable="false"
+      show-icon
+      class="notice"
+    />
+    <el-alert v-if="errorText" :title="errorText" type="error" :closable="false" show-icon class="notice" />
 
-      <el-form :inline="true" class="toolbar" @submit.prevent>
-        <el-form-item label="当前项目">
-          <span v-if="hasProject" class="project-value" :title="projectId">{{ projectId }}</span>
-          <span v-else class="project-value muted">未选择</span>
-        </el-form-item>
-        <el-form-item>
-          <el-button @click="goSettings">项目设置</el-button>
-          <el-button :disabled="!hasProject" :loading="loading" @click="load">刷新</el-button>
-          <el-button type="primary" :disabled="!hasProject" @click="openCreate">
-            新建 Profile
-          </el-button>
-        </el-form-item>
-      </el-form>
-
-      <el-alert
-        v-if="!hasProject"
-        title="请先在项目设置中选择当前项目，再查看和管理 Profile。"
-        type="info"
-        :closable="false"
-        show-icon
-        class="notice"
-      />
-      <el-alert
-        v-if="errorText"
-        :title="errorText"
-        type="error"
-        :closable="false"
-        show-icon
-        class="notice"
-      />
-
-      <el-table
-        v-loading="loading"
-        :data="items"
-        row-key="profileId"
-        :empty-text="emptyText"
-      >
+    <el-table
+      :show-header="!compact"
+      v-loading="loading"
+      :data="items"
+      row-key="profileId"
+      :empty-text="emptyText"
+    >
+      <template v-if="!compact">
         <el-table-column prop="name" label="名称" min-width="160" show-overflow-tooltip />
         <el-table-column label="站点" min-width="140" show-overflow-tooltip>
           <template #default="{ row }">{{ row.site || '-' }}</template>
@@ -60,60 +40,44 @@
         <el-table-column label="版本" width="80">
           <template #default="{ row }">v{{ row.currentVersion }}</template>
         </el-table-column>
-        <el-table-column prop="profileRef" label="profileRef" min-width="260" show-overflow-tooltip />
         <el-table-column label="更新时间" width="180">
           <template #default="{ row }">{{ formatTime(row.updatedAt) }}</template>
         </el-table-column>
-        <el-table-column label="操作" width="380" fixed="right">
-          <template #default="{ row }">
-            <div class="row-actions">
-              <el-button link type="primary" @click="openDetail(row)">详情</el-button>
-              <el-tooltip
-                content="创建临时 M2 会话并真实访问站点探测登录态，约 5-15 秒"
-                placement="top"
-              >
-                <el-button
-                  link
-                  type="success"
-                  :loading="verifyingId === row.profileId"
-                  @click="verifyRow(row)"
-                >
-                  {{ row.status === 'VALID' ? '重新验证' : '验证' }}
-                </el-button>
-              </el-tooltip>
-              <el-tooltip
-                :content="canLoad(row) ? '' : '登录态已失效，请先点击「页面登录」或「手工更新」'"
-                :disabled="canLoad(row)"
-                placement="top"
-              >
-                <span class="action-tooltip-wrap">
-                  <el-button link type="warning" :disabled="!canLoad(row)" @click="openLoad(row)">
-                    加载
-                  </el-button>
-                </span>
-              </el-tooltip>
-              <el-button link type="primary" @click="openLogin(row)">页面登录</el-button>
-              <el-button link type="primary" @click="openStorage(row)">手工更新</el-button>
-              <el-button
-                link
-                type="danger"
-                :loading="deletingId === row.profileId"
-                @click="removeProfile(row)"
-              >
-                删除
+      </template>
+      <el-table-column label="操作" :width="compact ? undefined : 380" :fixed="compact ? false : 'right'">
+        <template #default="{ row }">
+          <div v-if="compact" class="row-summary">
+            <strong>{{ row.name }} · v{{ row.currentVersion }}</strong>
+            <span>{{ row.site }}　{{ statusInfo(row.status).label }}</span>
+            <span>更新于 {{ formatTime(row.updatedAt) }}</span>
+          </div>
+          <div class="row-actions">
+            <el-button link type="primary" @click="openDetail(row)">详情</el-button>
+            <el-tooltip content="通过临时浏览器会话检查登录状态，约需 5–15 秒" placement="top">
+              <el-button link type="success" :loading="verifyingId === row.profileId" @click="verifyRow(row)">
+                {{ row.status === 'VALID' ? '重新验证' : '验证' }}
               </el-button>
-            </div>
-          </template>
-        </el-table-column>
-      </el-table>
-    </el-card>
+            </el-tooltip>
+            <el-tooltip
+              :content="canLoad(row) ? '' : '登录态已失效，请先点击「页面登录」或「手工更新」'"
+              :disabled="canLoad(row)"
+              placement="top"
+            >
+              <span class="action-tooltip-wrap">
+                <el-button link type="warning" :disabled="!canLoad(row)" @click="openLoad(row)">加载</el-button>
+              </span>
+            </el-tooltip>
+            <el-button link type="primary" @click="openLogin(row)">页面登录</el-button>
+            <el-button link type="primary" @click="openStorage(row)">手工更新</el-button>
+            <el-button link type="danger" :loading="deletingId === row.profileId" @click="removeProfile(row)">
+              删除
+            </el-button>
+          </div>
+        </template>
+      </el-table-column>
+    </el-table>
 
-    <el-dialog
-      v-model="createVisible"
-      title="新建 Profile"
-      width="480px"
-      :close-on-click-modal="false"
-    >
+    <el-dialog v-model="createVisible" title="新建登录档案" width="480px" :close-on-click-modal="false">
       <el-form :model="createForm" label-width="64px" @submit.prevent="submitCreate">
         <el-form-item label="名称" required>
           <el-input
@@ -125,12 +89,7 @@
           />
         </el-form-item>
         <el-form-item label="站点">
-          <el-input
-            v-model="createForm.site"
-            maxlength="255"
-            clearable
-            placeholder="例如 taobao.com（选填）"
-          />
+          <el-input v-model="createForm.site" maxlength="255" clearable placeholder="例如 taobao.com（选填）" />
         </el-form-item>
       </el-form>
       <p class="dialog-tip">创建后状态为“未验证”，版本从 v1 开始。</p>
@@ -140,12 +99,7 @@
       </template>
     </el-dialog>
 
-    <el-dialog
-      v-model="detailVisible"
-      title="Profile 详情"
-      width="680px"
-      :close-on-click-modal="false"
-    >
+    <el-dialog v-model="detailVisible" title="Profile 详情" width="680px" :close-on-click-modal="false">
       <div v-loading="detailLoading" class="dialog-body">
         <el-alert
           v-if="detailError"
@@ -155,7 +109,7 @@
           show-icon
           class="notice"
         />
-        <el-descriptions v-else-if="detailProfile" :column="2" border size="small">
+        <el-descriptions v-else-if="detailProfile" :column="compact ? 1 : 2" border size="small">
           <el-descriptions-item label="名称">{{ detailProfile.name }}</el-descriptions-item>
           <el-descriptions-item label="状态">
             <el-tag :type="statusInfo(detailProfile.status).type" size="small">
@@ -202,7 +156,7 @@
       :close-on-click-modal="false"
     >
       <el-form :model="storageForm" label-width="140px" @submit.prevent="submitStorage">
-        <el-form-item label="Profile">
+        <el-form-item label="登录档案">
           <span v-if="storageTarget">
             {{ storageTarget.name }}
             <span class="muted">/ 当前 v{{ storageTarget.currentVersion }}</span>
@@ -225,11 +179,7 @@
         </el-form-item>
         <el-form-item label="sha256">
           <div class="sha-field">
-            <el-input
-              :model-value="storageSha"
-              readonly
-              placeholder="输入有效 base64 后自动计算（小写 hex）"
-            />
+            <el-input :model-value="storageSha" readonly placeholder="输入有效 base64 后自动计算（小写 hex）" />
             <span v-if="storageShaError" class="form-hint error-text">
               {{ storageShaError }}
             </span>
@@ -252,7 +202,7 @@
       :close-on-click-modal="false"
     >
       <el-form :model="loadForm" label-width="100px" @submit.prevent="submitLoad">
-        <el-form-item label="Profile">
+        <el-form-item label="登录档案">
           <span v-if="loadTarget">
             {{ loadTarget.name }}
             <span class="muted">/ {{ loadTarget.profileRef }}</span>
@@ -272,11 +222,9 @@
           </div>
         </el-form-item>
       </el-form>
-      <el-descriptions v-if="loadResult" :column="2" border size="small" class="load-result">
+      <el-descriptions v-if="loadResult" :column="compact ? 1 : 2" border size="small" class="load-result">
         <el-descriptions-item label="profileId">{{ loadResult.profileId }}</el-descriptions-item>
-        <el-descriptions-item label="profileVersion">
-          v{{ loadResult.profileVersion }}
-        </el-descriptions-item>
+        <el-descriptions-item label="profileVersion">v{{ loadResult.profileVersion }}</el-descriptions-item>
         <el-descriptions-item label="status">
           <el-tag :type="statusInfo(loadResult.status).type" size="small">
             {{ statusInfo(loadResult.status).label }}
@@ -290,19 +238,20 @@
         </el-descriptions-item>
       </el-descriptions>
       <p class="dialog-tip">
-        按 C5 契约 §5.2/R3，storageRef 只用于 worker 兑换，不进 URL、日志、事件或前端存储；本入口只验证 load 调用及状态、有效期。
+        按 C5 契约 §5.2/R3，storageRef 只用于 worker 兑换，不进 URL、日志、事件或前端存储；本入口只验证 load
+        调用及状态、有效期。
       </p>
       <template #footer>
         <el-button @click="loadVisible = false">关闭</el-button>
-        <el-button type="primary" :loading="loadSubmitting" @click="submitLoad">
-          加载（签发）
-        </el-button>
+        <el-button type="primary" :loading="loadSubmitting" @click="submitLoad">加载（签发）</el-button>
       </template>
     </el-dialog>
   </div>
 </template>
 
 <script setup lang="ts">
+import { useCompactTable } from '@/composables/useCompactTable'
+
 import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
@@ -775,46 +724,17 @@ onMounted(() => {
   projectId.value = (getProjectId() ?? '').trim()
   if (projectId.value) void load()
 })
+const compact = useCompactTable(1140)
 </script>
 
 <style scoped>
 .profiles-page {
-  max-width: 1200px;
+  max-width: none;
   margin: 0 auto;
 }
 
-.page-head {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-}
-
-.page-title {
-  font-size: 16px;
-  font-weight: 600;
-}
-
-.page-sub {
-  margin-left: auto;
-  color: #909399;
-  font-size: 12px;
-}
-
-.toolbar {
-  margin-bottom: 4px;
-}
-
-.project-value {
-  display: inline-block;
-  max-width: 320px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  vertical-align: middle;
-}
-
 .muted {
-  color: #909399;
+  color: var(--muted);
 }
 
 .notice {
@@ -823,7 +743,7 @@ onMounted(() => {
 
 .dialog-tip {
   margin: 0;
-  color: #909399;
+  color: var(--muted);
   font-size: 12px;
 }
 
@@ -847,13 +767,13 @@ onMounted(() => {
 
 .form-hint {
   margin-left: 8px;
-  color: #909399;
+  color: var(--muted);
   font-size: 12px;
   line-height: 1.5;
 }
 
 .error-text {
-  color: #f56c6c;
+  color: var(--el-color-danger);
 }
 
 .sha-field {
@@ -873,5 +793,26 @@ onMounted(() => {
 
 .load-result {
   margin-top: 12px;
+}
+@media (max-width: 760px) {
+  .console-heading {
+    gap: 12px;
+  }
+  .console-actions {
+    gap: 6px;
+  }
+  .console-actions .el-button {
+    padding: 0 9px;
+  }
+  .row-actions {
+    gap: 4px 12px;
+  }
+  .row-actions .el-button {
+    min-height: 35px;
+    margin-left: 0;
+  }
+  .report-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
 }
 </style>

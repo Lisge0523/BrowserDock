@@ -1,33 +1,17 @@
 <template>
   <div class="replay-page">
-    <div class="page-header">
-      <div>
-        <h2>任务回放</h2>
-        <div class="subline">
-          <span v-if="activeRunId">Run {{ activeRunId }}</span>
-          <span v-else>等待解析 Run</span>
-          <span v-if="taskId">Task {{ taskId }}</span>
-        </div>
+    <header class="console-heading">
+      <div class="console-actions">
+        <router-link :to="{ name: 'task-detail', params: { id: taskId } }" aria-label="返回任务详情">
+          ← 任务详情
+        </router-link>
+        <h1>任务回放</h1>
+        <el-tag v-if="summary" :type="statusMeta.tag">{{ statusMeta.label }}</el-tag>
       </div>
-      <div class="header-actions">
-        <el-tag
-          v-if="summary"
-          :type="statusMeta.tag"
-          effect="dark"
-        >
-          {{ statusMeta.label }}
-        </el-tag>
-        <el-button :loading="loading" @click="load">刷新</el-button>
-      </div>
-    </div>
+      <el-button :loading="loading" @click="load">刷新</el-button>
+    </header>
 
-    <el-alert
-      v-if="error"
-      :title="error"
-      type="error"
-      :closable="false"
-      show-icon
-    />
+    <el-alert v-if="error" :title="error" type="error" :closable="false" show-icon />
 
     <template v-if="!loading && !error && !summary">
       <el-empty :description="emptyText">
@@ -45,14 +29,12 @@
       >
         <template #default>
           <span v-if="summary.replayStatus === 'FAILED'">
-            {{ summary.recording?.errorMessage ?? 'Recording 生成失败' }}
+            {{ summary.recording?.errorMessage ?? '录像生成失败' }}
           </span>
           <span v-else-if="summary.replayStatus === 'RECORDING'">
             当前可查看事件，页面每 1 秒自动刷新；录制完成后将自动接上关键帧。
           </span>
-          <span v-else>
-            回放区不可用，但仍保留 Run 与事件审计信息。
-          </span>
+          <span v-else>暂时无法播放录像，仍可查看运行记录与事件。</span>
         </template>
       </el-alert>
 
@@ -67,8 +49,8 @@
 
       <div class="summary-strip">
         <div class="metric">
-          <span>Run 状态</span>
-          <strong>{{ summary.run.status }}</strong>
+          <span>任务状态</span>
+          <strong>{{ statusLabel[summary.run.status] || summary.run.status }}</strong>
         </div>
         <div class="metric">
           <span>步骤</span>
@@ -84,8 +66,8 @@
         </div>
       </div>
 
-      <el-row :gutter="16">
-        <el-col :xs="24" :xl="10">
+      <div class="replay-layout">
+        <div class="replay-frame">
           <FrameViewer
             :frame="currentFrame"
             :frame-index="selectedFrameIndex"
@@ -98,8 +80,8 @@
             @next="selectNextFrame"
             @frame-error="retryCurrentFrame"
           />
-        </el-col>
-        <el-col :xs="24" :xl="9">
+        </div>
+        <div class="replay-events">
           <EventTimeline
             :events="events"
             :selected-seq="selectedEvent?.seq ?? null"
@@ -108,15 +90,16 @@
             :duration-ms="timelineDurationMs"
             @select="selectEvent"
           />
-        </el-col>
-        <el-col :xs="24" :xl="5">
-          <EventDetail
-            :event="selectedEvent"
-            :artifact="selectedArtifact"
-            :frame-offset="selectedFrameOffset"
-          />
-        </el-col>
-      </el-row>
+        </div>
+        <div class="replay-detail">
+          <EventDetail :event="selectedEvent" :artifact="selectedArtifact" :frame-offset="selectedFrameOffset" />
+        </div>
+      </div>
+      <details class="ids">
+        <summary>任务与运行编号</summary>
+        <p>任务　{{ taskId }}</p>
+        <p>运行　{{ activeRunId }}</p>
+      </details>
     </template>
   </div>
 </template>
@@ -153,6 +136,11 @@ import EventDetail from './components/EventDetail.vue'
 import EventTimeline from './components/EventTimeline.vue'
 import FrameViewer from './components/FrameViewer.vue'
 
+const statusLabel: Record<string, string> = {
+  CREATED: '已创建', QUEUED: '排队中', RUNNING: '运行中', WAITING_CONFIRM: '待确认',
+  WAITING_HUMAN: '人工接管中', WAITING_CONFIG: '需重新配置', FAILED: '已失败',
+  SUCCEEDED: '已完成', STOPPED: '已停止',
+}
 const route = useRoute()
 const taskId = computed(() => {
   const value = route.params.id
@@ -166,7 +154,7 @@ const explicitRunId = computed(() => {
 const loading = ref(false)
 const error = ref('')
 const warnings = ref<string[]>([])
-const emptyText = ref('没有可显示的 Run')
+const emptyText = ref('没有可显示的运行记录')
 const activeRunId = ref('')
 const summary = ref<ReplaySummary | null>(null)
 const manifest = ref<RecordingManifest | null>(null)
@@ -238,11 +226,11 @@ const frameEmptyText = computed(() => {
     case 'RECORDING':
       return '关键帧仍在生成'
     case 'NO_SESSION':
-      return '该 Run 没有浏览器会话'
+      return '本次运行没有浏览器会话'
     case 'DISABLED':
-      return '该 Run 未启用录像'
+      return '本次运行未启用录像'
     case 'FAILED':
-      return 'Recording 生成失败'
+      return '录像生成失败'
     case 'EXPIRED':
       return '录像已超过保留期'
     default:
@@ -277,7 +265,7 @@ async function load(): Promise<void> {
       const task = await getTask(taskId.value)
       runId = task.currentRun?.runId ?? ''
       if (!runId) {
-        emptyText.value = '该任务还没有 Run'
+        emptyText.value = '该任务还没有运行记录'
         return
       }
     }
@@ -507,71 +495,81 @@ onBeforeUnmount(() => poller.stop())
 
 <style scoped>
 .replay-page {
-  display: flex;
-  flex-direction: column;
-  gap: 16px;
+  display: grid;
+  gap: 15px;
+  grid-template-columns: minmax(0, 1fr);
 }
-
-.page-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 16px;
-}
-
-.page-header h2 {
+.console-heading {
   margin: 0;
-  font-size: 22px;
 }
-
-.subline {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 12px;
-  margin-top: 6px;
-  color: var(--el-text-color-secondary);
-  font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
-  font-size: 12px;
+.console-actions {
+  gap: 18px;
 }
-
-.header-actions {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-}
-
 .summary-strip {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 12px;
+  gap: 14px;
+  padding: 14px;
+  background: var(--soft);
+  border-block: 1px solid var(--line);
 }
-
 .metric {
   display: flex;
-  flex-direction: column;
-  gap: 6px;
-  padding: 14px 16px;
-  border: 1px solid var(--el-border-color-lighter);
-  border-radius: 8px;
-  background: var(--el-bg-color);
+  align-items: baseline;
+  gap: 10px;
 }
-
-.metric span {
-  color: var(--el-text-color-secondary);
-  font-size: 12px;
+.metric span,
+.ids {
+  color: var(--muted);
+  font-size: 13px;
 }
-
-.metric strong {
-  overflow: hidden;
-  color: var(--el-text-color-primary);
-  font-size: 16px;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+.ids {
+  overflow-wrap: anywhere;
 }
-
-@media (max-width: 900px) {
+.ids summary {
+  cursor: pointer;
+}
+.replay-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) clamp(320px, 29vw, 440px);
+  gap: 16px;
+  align-items: start;
+}
+.replay-layout > * {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.replay-events {
+  grid-area: 1 / 2 / 3;
+}
+.replay-events :deep(.el-card__body) {
+  max-height: 68vh;
+  overflow-y: auto;
+}
+.replay-layout :deep(.el-card__header) {
+  padding: 12px 16px;
+  font-weight: 600;
+  background: var(--soft);
+}
+.replay-layout :deep(.el-card__body) {
+  padding: 14px;
+}
+@media (max-width: 920px) {
+  .replay-layout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .replay-events {
+    grid-area: auto;
+  }
+  .replay-events :deep(.el-card__body) {
+    max-height: 40vh;
+  }
   .summary-strip {
     grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .metric {
+    flex-wrap: wrap;
+    gap: 5px;
   }
 }
 </style>

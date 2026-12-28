@@ -2,6 +2,7 @@ import { createRouter, createWebHistory, type RouteRecordRaw } from 'vue-router'
 import M3HomeView from '@/views/M3/HomeView.vue'
 import M3TaskListView from '@/views/M3/TaskListView.vue'
 import M3TaskCreateView from '@/views/M3/TaskCreateView.vue'
+import { forwardTaskGoal } from '@/views/M3/createFlow'
 import M3TaskDetailView from '@/views/M3/TaskDetailView.vue'
 import M3ApprovalView from '@/views/M3/ApprovalView.vue'
 import M2SessionsPage from '@/views/M2/SessionsPage.vue'
@@ -15,6 +16,7 @@ import WorkflowListView from '@/views/M5/WorkflowListView.vue'
 import WorkflowEditView from '@/views/M5/WorkflowEditView.vue'
 import WorkflowDetailView from '@/views/M5/WorkflowDetailView.vue'
 import { getToken } from '@/api/session'
+import { installUnauthorizedRecovery } from '@/api/authRecovery'
 
 /**
  * 12 个页面路由一次建齐，与产品方案第 4 章模块边界一一对应。
@@ -49,6 +51,16 @@ const routes: RouteRecordRaw[] = [
 const router = createRouter({
   history: createWebHistory(),
   routes,
+})
+
+router.beforeEach(forwardTaskGoal)
+
+// 接口层（apps/web/src/api/m3/http.ts）收到 401 时通过这里回到登录页并带上原地址回跳。
+// 反向注册而不是在 api 层 import router，避免 router → views → api → router 的循环依赖。
+installUnauthorizedRecovery({
+  getCurrentPath: () => router.currentRoute.value.fullPath,
+  navigateToLogin: (redirect) =>
+    router.replace(redirect ? { path: '/login', query: { redirect } } : { path: '/login' }),
 })
 
 /**

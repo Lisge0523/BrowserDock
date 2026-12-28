@@ -1,22 +1,37 @@
 <template>
-  <div class="m3-page task-detail-page">
-    <div class="top-nav">
-      <router-link :to="{ name: 'tasks' }" class="back-link">← 返回任务列表</router-link>
-      <div class="top-actions">
-        <el-button
-          v-if="runId"
-          size="small"
-          type="primary"
-          plain
-          :loading="checkingReplay"
-          @click="goReplay"
-        >
-          {{ checkingReplay ? '正在准备回放' : '查看回放' }}
-        </el-button>
-        <el-button size="small" :loading="refreshing" :disabled="loading" @click="manualRefresh">刷新</el-button>
+  <div class="task-detail-page">
+    <header class="run-header">
+      <div class="run-title">
+        <router-link :to="{ name: 'tasks' }" aria-label="返回任务列表">
+          <el-icon><ArrowLeft /></el-icon>
+        </router-link>
+        <h1 :title="task?.title">{{ task?.title || '任务详情' }}</h1>
+        <RunStatusTag v-if="run" :status="run.status" />
       </div>
-    </div>
-
+      <div class="console-actions">
+        <el-button
+          :icon="Refresh"
+          text
+          aria-label="刷新"
+          title="刷新"
+          :loading="refreshing"
+          :disabled="loading"
+          @click="manualRefresh"
+        />
+        <el-button v-if="runId" :icon="VideoPlay" :loading="checkingReplay" @click="goReplay">查看回放</el-button>
+        <ControlBar
+          v-if="run"
+          :status="run.status"
+          :pending="pending"
+          :show-rerun="!needsProfile"
+          @stop="onStop"
+          @takeover="onTakeover"
+          @return-control="onReturnControl"
+          @go-confirm="goConfirm"
+          @rerun="onRerun"
+        />
+      </div>
+    </header>
     <!-- 首次加载 -->
     <div v-if="loading && !task" class="skeleton-panel">
       <el-skeleton :rows="6" animated />
@@ -47,41 +62,6 @@
     </el-alert>
 
     <template v-else-if="task">
-      <!-- 任务头部 -->
-      <section class="detail-head">
-        <div class="title-row">
-          <h1 class="page-title">{{ task.title || '任务详情' }}</h1>
-          <RunStatusTag v-if="run" :status="run.status" size="default" />
-          <el-tag v-else size="small" type="info" effect="plain">尚无运行记录</el-tag>
-        </div>
-        <div class="meta-grid">
-          <div class="meta-item">
-            <span class="meta-label">Task ID</span>
-            <span class="meta-value mono">{{ task.taskId }}</span>
-          </div>
-          <div class="meta-item">
-            <span class="meta-label">Run ID</span>
-            <span class="meta-value mono">{{ run ? run.runId : '尚未创建' }}</span>
-          </div>
-          <div class="meta-item">
-            <span class="meta-label">创建时间</span>
-            <span class="meta-value">{{ formatDateTime(task.createdAt) }}</span>
-          </div>
-          <div class="meta-item">
-            <span class="meta-label">创建时 Profile 快照</span>
-            <span class="meta-value">{{ profileSnapshotText }}</span>
-          </div>
-          <div class="meta-item meta-wide">
-            <span class="meta-label">任务目标</span>
-            <span class="meta-value">{{ task.goal }}</span>
-          </div>
-          <div class="meta-item meta-wide">
-            <span class="meta-label">开始地址</span>
-            <span class="meta-value mono">{{ task.startUrl }}</span>
-          </div>
-        </div>
-      </section>
-
       <!-- 后台静默刷新失败 -->
       <el-alert
         v-if="loadError"
@@ -94,52 +74,23 @@
 
       <!-- 状态横幅 -->
       <el-alert
-        v-if="runStatus === 'WAITING_CONFIG'"
+        v-if="needsProfile"
         type="warning"
         :closable="false"
         show-icon
-        title="登录态 / Profile 配置不可用，本次运行无法继续"
+        title="登录档案不可用，本次运行无法继续"
         class="detail-alert"
       >
         <template #default>
           <div class="banner-body">
-            <p class="banner-text">
-              当前 run 不会自动恢复，也不会改用新的 Profile 继续执行。请到 Profile 页处理登录态（重新登录验证或选择可用的 Profile），然后「重选后重新发起 run」——会创建一个新任务。
-            </p>
+            <p class="banner-text">请先验证登录档案，再选择可用档案新建任务。原运行记录仍会保留。</p>
             <div class="banner-actions">
-              <el-button size="small" type="primary" @click="goProfiles">去 Profile 页处理</el-button>
-              <el-button size="small" :disabled="pending.stop" @click="onRerun">重选后重新发起 run</el-button>
+              <el-button size="small" type="primary" @click="goProfiles">查看登录档案</el-button>
+              <el-button size="small" :disabled="pending.stop" @click="onRerun">重选并新建任务</el-button>
             </div>
           </div>
         </template>
       </el-alert>
-      <el-alert
-        v-else-if="runStatus === 'WAITING_HUMAN'"
-        type="info"
-        :closable="false"
-        show-icon
-        title="你已接管浏览器，Agent 正在等待控制权归还"
-        description="完成后点击下方「归还控制」让 Agent 继续执行；归还前 Agent 不会操作页面。"
-        class="detail-alert"
-      />
-      <el-alert
-        v-else-if="runStatus === 'WAITING_CONFIRM'"
-        type="warning"
-        :closable="false"
-        show-icon
-        title="Agent 正在等待你确认关键操作"
-        class="detail-alert"
-      >
-        <template #default>
-          <div class="banner-body">
-            <p class="banner-text">Agent 已暂停等待人工确认，自动画面刷新已暂停。请前往确认页批准或驳回本次操作。</p>
-            <div class="banner-actions">
-              <el-button size="small" type="primary" @click="goConfirm">去确认</el-button>
-            </div>
-          </div>
-        </template>
-      </el-alert>
-
       <!-- 操作错误（含 409 刷新提示） -->
       <el-alert
         v-if="actionError"
@@ -150,84 +101,139 @@
         @close="actionError = ''"
       />
 
-      <!-- 主体：左画面+控制，右时间线 -->
-      <div class="detail-body">
-        <section class="panel frame-panel">
-          <div class="panel-head">
-            <h2 class="panel-title">实时画面</h2>
-            <span class="panel-sub">{{ frameSubtitle }}</span>
-          </div>
-          <FrameViewer
-            :frame-url="frameUrl"
-            :viewport="viewport"
-            :state="frameState"
-            :notice="frameNotice"
-            :overlay-text="frameOverlay.text"
-            :overlay-tone="frameOverlay.tone"
-            :protocol-warning="frameProtocolWarning"
-            :fps="fps"
-            :last-frame-id="lastFrameId"
-            :show-refresh="canRefreshFrame"
-            :busy="frameBusy"
-            :hint="frameHint"
-            @rendered="frameStream.markRendered()"
-            @failed="frameStream.markFailed()"
-            @refresh="onRefreshFrame"
+      <div class="run-layout">
+        <section v-if="(runStatus && isTerminalStatus(runStatus)) || needsProfile" class="result-wrap">
+          <ResultPanel
+            :task="task"
+            :run="run"
+            :artifacts="artifacts"
+            :artifacts-loading="artifactsLoading"
+            :artifacts-error="artifactsError"
+            @retry-artifacts="loadArtifacts"
           />
-          <div class="control-wrap">
-            <ControlBar
-              v-if="run"
-              :status="run.status"
-              :pending="pending"
-              :show-rerun="true"
-              @stop="onStop"
-              @takeover="onTakeover"
-              @return-control="onReturnControl"
-              @go-confirm="goConfirm"
-              @rerun="onRerun"
+        </section>
+        <section v-else class="frame-panel">
+          <div class="frame-container">
+            <div class="address" :title="task.startUrl">起始网址　{{ task.startUrl }}</div>
+            <SessionStage
+              v-if="runStatus === 'WAITING_HUMAN' && sessionId"
+              :key="sessionId"
+              :session-id="sessionId"
+              :show-control="false"
+              :show-connect="false"
+              :show-meta="false"
+              :show-tip="false"
+              :inert="pending.return || pending.stop"
             />
-            <div v-else class="control-empty">尚无运行记录，等待 run 创建后可使用控制按钮。</div>
+            <FrameViewer
+              v-else
+              :frame-url="frameUrl"
+              :viewport="viewport"
+              :state="frameState"
+              :notice="frameNotice"
+              :overlay-text="frameOverlay.text"
+              :overlay-tone="frameOverlay.tone"
+              :protocol-warning="frameProtocolWarning"
+              :fps="fps"
+              :last-frame-id="lastFrameId"
+              :show-refresh="canRefreshFrame"
+              :busy="frameBusy"
+              :hint="frameHint"
+              @rendered="frameStream.markRendered()"
+              @failed="frameStream.markFailed()"
+              @refresh="onRefreshFrame"
+            />
+            <div v-if="runStatus === 'WAITING_HUMAN'" class="human-hint">
+              你在操作 · 点击画面输入，完成后归还控制
+            </div>
           </div>
         </section>
-
-        <section class="panel timeline-panel">
-          <div class="panel-head">
-            <h2 class="panel-title">步骤时间线</h2>
-            <span class="panel-sub timeline-sub">
-              <template v-if="runId">
-                <span>每 1 秒增量拉取 · 已加载 {{ events.length }} 条</span>
-                <span v-if="eventsPolling" class="poll-flag poll-flag--on">轮询中</span>
-                <span v-else-if="runStatus && isTerminalStatus(runStatus)" class="poll-flag">已停止轮询</span>
+        <aside class="inspect">
+          <el-tabs v-model="activeTab">
+            <el-tab-pane label="步骤" name="steps">
+              <p v-if="eventsErrorText" role="alert">{{ eventsErrorText }}</p>
+              <p v-if="!run || !events.length">{{ frameSubtitle }}</p>
+              <StepList v-else :events="events" />
+              <dl v-if="run">
+                <dt>已执行</dt>
+                <dd>{{ formatSteps(run.stepsUsed, run.maxSteps) }}</dd>
+                <dt>耗时</dt>
+                <dd>{{ formatDuration(run.durationMs) }}</dd>
+                <dt>来源</dt>
+                <dd>{{ taskSourceLabel(task.source) }}</dd>
+              </dl>
+              <strong>任务目标</strong>
+              <p>{{ task.goal }}</p>
+            </el-tab-pane>
+            <el-tab-pane label="截图" name="shots">
+              <template v-if="activeTab === 'shots' && run">
+                <el-button text type="primary" :loading="artifactsLoading" @click="loadArtifacts">
+                  刷新截图
+                </el-button>
+                <p v-if="artifactsError">{{ artifactsError }}</p>
+                <p v-else-if="!artifacts.length && !artifactsLoading">暂时没有证据截图</p>
+                <EvidenceScreenshot
+                  v-for="shot in artifacts"
+                  :key="run.runId + ':' + shot.seq"
+                  :run-id="run.runId"
+                  :seq="shot.seq"
+                  :content-path="shot.contentPath"
+                  :label="shot.step == null ? '证据截图' : '第 ' + shot.step + ' 步'"
+                  :file-name="shot.fileName"
+                  :width="shot.width"
+                  :height="shot.height"
+                  :ts="shot.ts"
+                />
               </template>
-              <template v-else>等待运行开始…</template>
-            </span>
-          </div>
-          <EventTimeline
-            :events="events"
-            :loading="eventsLoading && events.length === 0"
-            :error="eventsErrorText"
-            height="480px"
-          />
-        </section>
+            </el-tab-pane>
+            <el-tab-pane label="诊断" name="diagnostics">
+              <div class="meta-grid">
+                <div class="meta-item">
+                  <span class="meta-label">Task ID</span>
+                  <span class="meta-value mono">{{ task.taskId }}</span>
+                </div>
+                <div class="meta-item">
+                  <span class="meta-label">Run ID</span>
+                  <span class="meta-value mono">{{ run ? run.runId : '尚未创建' }}</span>
+                </div>
+                <div class="meta-item">
+                  <span class="meta-label">创建时间</span>
+                  <span class="meta-value">{{ formatDateTime(task.createdAt) }}</span>
+                </div>
+                <div class="meta-item">
+                  <span class="meta-label">登录档案快照</span>
+                  <span class="meta-value">{{ profileSnapshotText }}</span>
+                </div>
+                <div class="meta-item meta-wide">
+                  <span class="meta-label">任务目标</span>
+                  <span class="meta-value">{{ task.goal }}</span>
+                </div>
+                <div class="meta-item meta-wide">
+                  <span class="meta-label">开始地址</span>
+                  <span class="meta-value mono">{{ task.startUrl }}</span>
+                </div>
+              </div>
+              <p>{{ eventsPolling ? '正在同步事件' : '事件同步已暂停' }}</p>
+              <EventTimeline
+                v-if="activeTab === 'diagnostics'"
+                :events="events"
+                :loading="eventsLoading && !events.length"
+                :error="eventsErrorText"
+                height="430px"
+              />
+            </el-tab-pane>
+          </el-tabs>
+        </aside>
       </div>
-
-      <!-- 结果与证据 -->
-      <section class="panel result-wrap">
-        <ResultPanel
-          :task="task"
-          :run="run"
-          :artifacts="artifacts"
-          :artifacts-loading="artifactsLoading"
-          :artifacts-error="artifactsError"
-          @retry-artifacts="loadArtifacts"
-        />
-      </section>
     </template>
   </div>
 </template>
 
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { ArrowLeft, Refresh, VideoPlay } from '@element-plus/icons-vue'
+import EvidenceScreenshot from './components/EvidenceScreenshot.vue'
+import StepList from './components/StepList.vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import type { RunArtifact, RunDetail, RunStatus, TaskDetail, TaskEvent } from '@contracts/types'
@@ -240,11 +246,13 @@ import { useFrameStream } from '@/composables/m3/useFrameStream'
 import { useRunActions } from '@/composables/m3/useRunActions'
 import RunStatusTag from './components/RunStatusTag.vue'
 import FrameViewer from './components/FrameViewer.vue'
+import SessionStage from '@/views/M2/SessionStage.vue'
 import ControlBar from './components/ControlBar.vue'
 import EventTimeline from './components/EventTimeline.vue'
 import ResultPanel from './components/ResultPanel.vue'
-import { formatDateTime, isTerminalStatus } from './presentation'
+import { formatDateTime, isTerminalStatus, formatSteps, formatDuration, taskSourceLabel } from './presentation'
 import { actionErrorFeedback, apiErrorMessage } from './errorMessages'
+import { buildRerunQuery, buildTaskCreateLocation } from './createFlow'
 
 const route = useRoute()
 const router = useRouter()
@@ -272,6 +280,8 @@ let unloading = false
 
 const run = computed<RunDetail | null>(() => task.value?.currentRun ?? null)
 const runId = computed<string | null>(() => run.value?.runId ?? null)
+const activeTab = ref('steps')
+watch(taskId, () => { activeTab.value = 'steps' })
 const runStatus = computed<RunStatus | null>(() => run.value?.status ?? null)
 const sessionId = computed<string | null>(() => run.value?.sessionId ?? null)
 
@@ -377,7 +387,8 @@ async function fetchTask(silent: boolean): Promise<boolean> {
 function scheduleTaskPoll(): void {
   clearTaskTimer()
   if (unloading || notFound.value) return
-  // run 已终态：停止任务详情轮询（事件轮询由 useRunEvents 按同一终态判定自行停止）
+  // run 已终态：停止任务详情轮询（事件轮询由 useRunEvents 继续收尾：收到 run.finished 立即停，
+  // 未见 run.finished 时最多再做 maxTerminalPolls 次终态轮询兜底停）
   if (task.value && isTerminalStatus(run.value?.status)) return
   taskTimer = window.setTimeout(() => {
     taskTimer = null
@@ -392,7 +403,8 @@ async function manualRefresh(): Promise<void> {
 }
 
 // ---------------------------------------------------------------------------
-// 事件流：1s 增量轮询 + 去重由 useRunEvents 负责；hasMore 立即续拉也在内部
+// 事件流：1s 增量轮询 + 去重由 useRunEvents 负责；hasMore=true 立即续拉下一页也在内部；
+// hasMore=false 只结束单轮翻页，不等于停表（须见到 run.finished 或达到终态兜底次数）
 // ---------------------------------------------------------------------------
 function handleNewEvents(batch: TaskEvent[]): void {
   let needRefresh = false
@@ -422,6 +434,13 @@ const runEvents = useRunEvents(runId, {
   onNewEvents: handleNewEvents,
 })
 const { events, polling: eventsPolling, loading: eventsLoading, error: eventsError } = runEvents
+
+// 配置异常会很快从 WAITING_CONFIG 收口为 STOPPED。刷新后也能恢复重选入口。
+const needsProfile = computed(() =>
+  runStatus.value === 'WAITING_CONFIG' ||
+  run.value?.errorCode === 'LOGIN_REQUIRED' ||
+  (runStatus.value === 'STOPPED' && events.value.some(e => e.type === 'run.waiting_config')),
+)
 
 const eventsErrorText = computed<string>(() =>
   eventsError.value ? apiErrorMessage(eventsError.value, '事件流拉取失败，正在自动重试') : '',
@@ -528,7 +547,7 @@ const {
 const frameBusy = computed<boolean>(() => pending.stop || pending.takeover || pending.return)
 
 function isLiveFrameStatus(status: RunStatus | null): boolean {
-  return status === 'RUNNING' || status === 'WAITING_HUMAN'
+  return status === 'RUNNING'
 }
 
 function syncFrameMode(): void {
@@ -542,7 +561,7 @@ function syncFrameMode(): void {
     return
   }
   // 非实时状态：断开自动订阅但保留最后一帧（由叠层给出原因文案）
-  if (frameState.value !== 'idle') frameStream.pause()
+  frameStream.pause()
 }
 
 watch([sessionId, runStatus], () => {
@@ -574,8 +593,6 @@ function onRefreshFrame(): void {
 const frameOverlay = computed<{ text: string; tone: 'info' | 'success' | 'warning' | 'danger' }>(() => {
   const status = runStatus.value
   switch (status) {
-    case 'WAITING_HUMAN':
-      return { text: '你已接管浏览器，当前为人工操作画面；完成后请点击「归还控制」', tone: 'info' }
     case 'WAITING_CONFIRM':
       return { text: '等待人工确认，自动刷新已暂停；可点击「刷新画面」获取当前画面', tone: 'warning' }
     case 'WAITING_CONFIG':
@@ -620,11 +637,10 @@ const frameSubtitle = computed<string>(() => {
 
 const frameHint = computed<string>(() => {
   const status = runStatus.value
-  if (status === 'WAITING_HUMAN') return '你正在接管浏览器：Agent 暂停操作，画面持续显示人工操作结果。'
   if (status === 'WAITING_CONFIRM') return '确认期间不自动刷新画面，可点击「刷新画面」手动取一帧；处理完成后请到确认页批准或驳回。'
   if (status === 'WAITING_CONFIG') return '本次运行不会自动恢复；请到 Profile 页处理后，重选后重新发起 run。'
   if (status && isTerminalStatus(status)) return '运行已结束，实时画面不再订阅；完整过程可查看下方证据截图或前往回放页。'
-  if (sessionId.value) return '画面为浏览器实时帧，自动跟随 Agent 运行状态。'
+  if (sessionId.value) return '自动执行 · 只读画面，接管后可操作浏览器'
   return '浏览器会话建立后会自动显示实时画面。'
 })
 
@@ -645,7 +661,7 @@ async function onStop(): Promise<void> {
   if (!r || pending.stop || isTerminalStatus(r.status)) return
   try {
     await ElMessageBox.confirm(
-      '停止后当前 run 会尽快结束（进行中的步骤以最终 run.finished 事件为准），此操作不可恢复。确认停止？',
+      '停止后无法恢复本次运行，已产生的记录会保留。确认停止？',
       '确认停止任务',
       {
         confirmButtonText: '确认停止',
@@ -658,6 +674,7 @@ async function onStop(): Promise<void> {
   }
   actionError.value = ''
   try {
+    if (r.runId !== runId.value || pending.stop) return
     const res = await actions.stop(r.runId)
     if (res && res.status === 'STOPPED') {
       ElMessage.success('任务已停止')
@@ -680,14 +697,18 @@ async function onTakeover(): Promise<void> {
     return
   }
   actionError.value = ''
+  // 在发起接管前释放只读帧流，避免旧订阅的关闭与人工画布的首帧订阅重叠。
+  frameStream.pause()
   try {
     await actions.takeover(r.runId)
-    ElMessage.success('已接管浏览器，Agent 已暂停操作，画面可继续查看')
+    ElMessage.success('已接管浏览器，点击画面即可操作')
   } catch (err) {
+    syncFrameMode()
     handleActionError(err, '接管失败')
     return
   }
   await fetchTask(true)
+  syncFrameMode()
 }
 
 async function onReturnControl(): Promise<void> {
@@ -727,14 +748,9 @@ function goConfirm(): void {
 function onRerun(): void {
   const t = task.value
   if (!t) return
-  // 重新发起 = 新建 task + run：进入创建页并预填目标、开始地址与标题；Profile 需在创建页重新选择（不复用旧版本快照）
-  const query: Record<string, string> = {
-    goal: t.goal,
-    startUrl: t.startUrl,
-  }
-  if (t.title) query.title = t.title.slice(0, 100)
-  if (t.caseId) query.caseId = t.caseId
-  void router.push({ name: 'task-create', query })
+  // 重新发起 = 新建 task + run：保留 goal/startUrl/title/caseId，并带上原任务使用的 Profile 供创建页预填
+  // （Profile 已失效/版本变化时创建页会回退匿名并提示；匿名任务不带 Profile 参数）。
+  void router.push(buildTaskCreateLocation(buildRerunQuery(t)))
 }
 
 // ---------------------------------------------------------------------------
@@ -798,196 +814,96 @@ onBeforeUnmount(() => {
 </script>
 
 <style scoped>
-.task-detail-page {
-  display: flex;
-  flex-direction: column;
-  gap: 14px;
-}
-.top-nav {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-}
-.back-link {
-  font-size: 13px;
-  color: #606266;
-  text-decoration: none;
-}
-.back-link:hover {
-  color: #409eff;
-}
-.skeleton-panel {
-  padding: 20px;
-  background: #fff;
-  border: 1px solid #ebeef5;
-  border-radius: 10px;
-}
-.empty-panel {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 8px;
-  padding: 40px 20px;
-  text-align: center;
-  background: #fafafa;
-  border: 1px dashed #dcdfe6;
-  border-radius: 10px;
-}
-.empty-title {
-  font-size: 15px;
-  font-weight: 600;
-  color: #303133;
-}
-.empty-desc {
-  max-width: 460px;
-  font-size: 13px;
-  line-height: 1.7;
-  color: #909399;
-  margin-bottom: 6px;
-}
-.detail-alert {
-  margin: 0;
-}
-.alert-actions {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  margin-top: 6px;
-}
-.banner-body {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  margin-top: 4px;
-}
-.banner-text {
-  margin: 0;
-  font-size: 13px;
-  line-height: 1.7;
-}
-.banner-actions {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  flex-wrap: wrap;
-}
-.detail-head {
-  padding: 16px 18px;
-  background: #fff;
-  border: 1px solid #ebeef5;
-  border-radius: 10px;
-}
-.title-row {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  flex-wrap: wrap;
-  margin-bottom: 12px;
-}
-.page-title {
-  margin: 0;
-  font-size: 19px;
-  font-weight: 700;
-  line-height: 1.4;
-  color: #1f2d3d;
-  word-break: break-word;
-}
-.meta-grid {
+.run-layout {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
-  gap: 8px 18px;
+  grid-template-columns: minmax(0, 1fr) clamp(330px, 27vw, 430px);
+  min-height: calc(100dvh - var(--nav-height) - 76px);
 }
-.meta-item {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
+.frame-panel {
+  background: #f1f3f6;
+  padding: clamp(15px, 2vw, 32px);
   min-width: 0;
 }
-.meta-wide {
-  grid-column: 1 / -1;
+.frame-container {
+  margin: auto;
+  max-width: max(600px, calc(177.78dvh - 510px));
+  background: white;
+  border: 1px solid #cbd1da;
+  overflow: hidden;
+  border-radius: 6px;
+}
+.address {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  padding: 9px 14px;
+  font-size: 13px;
+  color: #495468;
+  background: #f6f7fa;
+  border-bottom: 1px solid var(--line);
+}
+.human-hint {
+  color: var(--el-color-warning);
+  padding: 10px 14px;
+}
+.inspect {
+  min-width: 0;
+  padding: 10px 23px 28px;
+  border-left: 1px solid var(--line);
+  overflow-wrap: anywhere;
+}
+.inspect p {
+  color: #535d6c;
+  white-space: pre-wrap;
+  line-height: 1.75;
+}
+.inspect dl {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  margin: 22px 0;
+  border-block: 1px solid var(--line);
+  padding: 14px 0;
+  line-height: 2.3;
+  font-size: 13px;
+}
+.inspect dt,
+.meta-label {
+  color: var(--muted);
+}
+.inspect dd {
+  text-align: right;
+  margin: 0;
+  font-weight: 500;
 }
 .meta-label {
+  display: block;
   font-size: 12px;
-  color: #909399;
 }
-.meta-value {
-  font-size: 13px;
-  line-height: 1.6;
-  color: #303133;
-  word-break: break-word;
-  white-space: pre-wrap;
-}
-.mono {
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-}
-.detail-body {
-  display: grid;
-  grid-template-columns: minmax(0, 1.15fr) minmax(0, 0.85fr);
-  gap: 14px;
-  align-items: start;
-}
-.panel {
-  min-width: 0;
-  padding: 14px 16px 16px;
-  background: #fff;
-  border: 1px solid #ebeef5;
-  border-radius: 10px;
-}
-.panel-head {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 10px;
-  flex-wrap: wrap;
-  margin-bottom: 10px;
-}
-.panel-title {
-  margin: 0;
-  font-size: 15px;
-  font-weight: 600;
-  color: #303133;
-}
-.panel-sub {
-  font-size: 12px;
-  color: #909399;
-}
-.timeline-sub {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  flex-wrap: wrap;
-}
-.poll-flag {
-  display: inline-flex;
-  align-items: center;
-  padding: 1px 8px;
-  font-size: 12px;
-  line-height: 18px;
-  color: #909399;
-  background: #f4f4f5;
-  border-radius: 9px;
-}
-.poll-flag--on {
-  color: #67c23a;
-  background: #f0f9eb;
-}
-.control-wrap {
-  margin-top: 12px;
-}
-.control-empty {
-  padding: 10px 12px;
-  font-size: 12px;
-  color: #909399;
-  background: #fafafa;
-  border-radius: 8px;
+.meta-item,
+.evidence-shot {
+  margin-bottom: 13px;
 }
 .result-wrap {
-  padding: 4px 16px 16px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  padding: 24px var(--gutter);
 }
-@media (max-width: 1024px) {
-  .detail-body {
-    grid-template-columns: minmax(0, 1fr);
+.frame-container :deep(.stage-canvas) {
+  max-height: max(220px, calc(100dvh - 300px));
+}
+.frame-container :deep(.el-card__body) {
+  padding: 9px;
+}
+@media (max-width: 1000px) {
+  .run-layout {
+    display: block;
+  }
+  .frame-panel {
+    padding: 12px;
+  }
+  .inspect {
+    padding: 5px var(--gutter) 24px;
+    border: 0;
   }
 }
 </style>
