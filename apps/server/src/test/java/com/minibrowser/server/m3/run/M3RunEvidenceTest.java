@@ -124,7 +124,8 @@ class M3RunEvidenceTest {
         when(model.chat(anyList())).thenReturn(EXTRACT, FINISH);
         long capturedAt = System.currentTimeMillis();
         when(sessions.createSnapshot(eq(SESSION), eq(PROJECT), eq(TOKEN), any(), eq(1)))
-                .thenReturn(new SnapshotRefInfo("snap-step.jpg", "/short-lived", capturedAt));
+                .thenReturn(new SnapshotRefInfo("snap-step.jpg", "/short-lived", capturedAt,
+                        66960L, 1280, 720));
         String id = submit(new RunTaskRequest("读取标题", URL, null, null, profile, 3,
                 null, null, null, TaskSource.WORKFLOW));
         verify(sessions).createSession(eq(PROJECT), eq(TOKEN), argThat(cmd ->
@@ -146,6 +147,9 @@ class M3RunEvidenceTest {
         assertThat(frame.seq()).isEqualTo(event.seq());
         assertThat(frame.artifactKey()).isEqualTo(event.screenshotKey());
         assertThat(frame.ts()).isEqualTo(capturedAt);
+        assertThat(frame.sizeBytes()).isEqualTo(66960L);
+        assertThat(frame.width()).isEqualTo(1280);
+        assertThat(frame.height()).isEqualTo(720);
         assertThat(frame.retentionUntil()).isNull();
         assertThat(frame.contentPath()).isEqualTo("/api/runs/" + id + "/artifacts/content?seq=" + event.seq());
         when(media.reSign(PROJECT, TOKEN, "snap-step.jpg")).thenReturn("/fresh");
