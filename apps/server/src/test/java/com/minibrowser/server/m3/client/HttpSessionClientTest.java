@@ -361,6 +361,29 @@ class HttpSessionClientTest {
         assertThat(ref.key()).isEqualTo("snapshots/sess-1/step-2.png");
         assertThat(ref.url()).isEqualTo("https://minio.test/snapshot?sig=xyz");
         assertThat(ref.capturedAt()).isEqualTo(1800000003000L);
+        assertThat(ref.sizeBytes()).isNull();
+        assertThat(ref.width()).isNull();
+        assertThat(ref.height()).isNull();
+        server.verify();
+    }
+
+    @Test
+    void createSnapshotPassesThroughOptionalSizeAndDimensions() {
+        server.expect(requestTo(BASE + "/sessions/" + SESSION + "/snapshots"))
+                .andExpect(method(HttpMethod.POST))
+                .andRespond(withStatus(HttpStatus.CREATED)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .body("{\"key\":\"snap-step.jpg\","
+                                + "\"url\":\"https://minio.test/snapshot?sig=xyz\","
+                                + "\"capturedAt\":1800000003000,\"sizeBytes\":66960,"
+                                + "\"width\":1280,\"height\":720}"));
+
+        SnapshotRefInfo ref = client.createSnapshot(SESSION, PID, TOKEN, "after-login", 2);
+
+        assertThat(ref.key()).isEqualTo("snap-step.jpg");
+        assertThat(ref.sizeBytes()).isEqualTo(66960L);
+        assertThat(ref.width()).isEqualTo(1280);
+        assertThat(ref.height()).isEqualTo(720);
         server.verify();
     }
 
