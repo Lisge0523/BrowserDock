@@ -1,0 +1,42 @@
+{
+  "schemaVersion": 1,
+  "kind": "m3-live-model-smoke",
+  "runId": "c0931e34-a9b6-42f4-a73a-9a504849a7c9",
+  "status": "SUCCEEDED",
+  "ok": true,
+  "error": null,
+  "errorStage": null,
+  "httpStatus": null,
+  "errorCode": null,
+  "expectSteps": null,
+  "stepsMatch": null,
+  "stepsUsed": 1,
+  "maxSteps": 4,
+  "tokens": {
+    "used": 2348,
+    "input": 2132,
+    "cached": 1280,
+    "output": 216
+  },
+  "durationMs": 7769,
+  "resultSummary": {
+    "主标题": "Example Domain",
+    "页面标题": "Example Domain",
+    "URL": "https://example.com/"
+  },
+  "screenshots": {
+    "count": 1,
+    "steps": [
+      1
+    ]
+  },
+  "eventTypes": {
+    "run.created": 1,
+    "run.step.start": 2,
+    "agent.action": 1,
+    "agent.observe": 1,
+    "artifact.screenshot": 1,
+    "run.finished": 1
+  },
+  "eventsAvailable": true
+}

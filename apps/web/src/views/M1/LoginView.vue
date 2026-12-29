@@ -1,22 +1,26 @@
 <template>
   <div class="login-page">
     <div class="splash" aria-hidden="true">
-      <div class="window">
-        <div class="window-tools">
-          <i />
-          <i />
-          <i />
-          <span />
-        </div>
-        <div class="window-view"><BrandMark /></div>
+      <div class="splash-copy">
+        <span class="splash-eyebrow"><i class="splash-dot" />Mini Browser · 浏览器自动化</span>
+        <h2 class="splash-title">把网页操作，<br />交给看得见的助手。</h2>
+        <p class="splash-lead">实时观看浏览器里的每一步，必要时随时接管；任务结束后，完整过程仍可回看。</p>
+      </div>
+      <div class="splash-art">
+        <WindowSketch mode="login" />
       </div>
     </div>
     <section class="login-card">
       <div class="brand">
         <BrandMark />
-        Mini Browser
+        <span>Mini Browser</span>
       </div>
-      <h1>{{ isRegister ? '注册账号' : '登录工作空间' }}</h1>
+      <div class="card-head">
+        <h1>{{ isRegister ? '注册账号' : '登录工作空间' }}</h1>
+        <p class="card-sub">
+          {{ isRegister ? '创建一个账号，开始管理你的项目与浏览器会话。' : '使用邮箱和密码登录，继续你的浏览器会话。' }}
+        </p>
+      </div>
 
       <el-alert v-if="errorText" :title="errorText" type="error" :closable="false" show-icon class="notice" />
       <el-alert v-if="okText" :title="okText" type="success" :closable="false" show-icon class="notice" />
@@ -58,6 +62,7 @@
 
 <script setup lang="ts">
 import AppearancePicker from '@/components/AppearancePicker.vue'
+import WindowSketch from '@/components/WindowSketch.vue'
 import BrandMark from '@/components/BrandMark.vue'
 
 /**
@@ -202,110 +207,227 @@ async function submit() {
 .login-page {
   min-height: 100dvh;
   display: grid;
-  grid-template-columns: 1.15fr 1fr;
+  /* V7-L1：桌面等宽双栏，左侧品牌与插画、右侧登录卡；窄屏再切单列。 */
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
   align-items: center;
-  justify-items: center;
-  background: var(--paper);
+  justify-content: center;
+  gap: clamp(32px, 5vw, 96px);
+  width: 100%;
+  max-width: 1360px;
+  margin-inline: auto;
+  padding: clamp(32px, 4.5vw, 64px) clamp(24px, 5vw, 88px);
+  background: var(--canvas);
 }
 .splash {
-  width: 100%;
-  height: 100%;
-  display: grid;
-  place-items: center;
-  overflow: hidden;
-  background:
-    radial-gradient(ellipse at 75% 29%, var(--side-d), transparent 62%),
-    linear-gradient(155deg, var(--side-a), var(--side-b) 42%, var(--side-c));
-}
-.window {
-  width: 74%;
-  max-width: 590px;
-  aspect-ratio: 1.48;
-  background: var(--glass);
-  border-radius: 25px;
-  box-shadow:
-    0 26px 65px #1b32612b,
-    inset 0 1px 2px #fff9;
   display: flex;
   flex-direction: column;
-  transform: perspective(1400px) rotateY(12deg) rotateZ(-5deg);
-}
-.window-tools {
-  display: flex;
-  gap: 6px;
-  align-items: center;
-  border-bottom: 1px solid var(--line);
-  padding: 4%;
-}
-.window-tools i {
-  background: var(--line);
-  width: 10px;
-  height: 10px;
-  border-radius: 50%;
-}
-.window-tools span {
-  margin-left: 10%;
-  width: 48%;
-  height: 20px;
-  border-radius: 10px;
-  background: var(--glass);
-}
-.window-view {
-  flex: 1;
-  display: grid;
-  place-items: center;
-}
-.window-view svg {
-  width: 25%;
-  height: auto;
-  filter: drop-shadow(0 10px 15px #346def34);
-}
-.login-card {
-  padding: 40px 0;
-}
-.login-card .appearance {
-  max-width: 222px;
-  margin: 44px auto 0;
-}
-@media (max-width: 940px) {
-  .login-page {
-    grid-template-columns: 1fr;
-    padding: 22px;
-  }
-  .splash {
-    display: none;
-  }
-}
-
-.login-card {
-  width: min(100%, 370px);
+  align-items: flex-start;
+  gap: clamp(24px, 3.4vw, 48px);
   min-width: 0;
+  width: 100%;
+  max-width: 600px;
+  justify-self: center;
+}
+.splash-copy {
+  display: grid;
+  gap: 16px;
+  min-width: 0;
+}
+.splash-eyebrow {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12.5px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  color: var(--muted);
+}
+.splash-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--action);
+  box-shadow: 0 0 0 4px var(--action-soft);
+}
+.splash-title {
+  margin: 0;
+  font-size: clamp(34px, 3.7vw, 52px);
+  font-weight: 600;
+  line-height: 1.14;
+  letter-spacing: -0.035em;
+  color: var(--ink);
+}
+.splash-lead {
+  margin: 0;
+  max-width: 27em;
+  font-size: 15px;
+  line-height: 1.75;
+  color: var(--muted);
+}
+.splash-art {
+  width: 100%;
+  max-width: 520px;
+  padding-left: 4px;
+}
+.splash-art .illustration {
+  width: 100%;
+  max-width: 100%;
+}
+.login-card {
+  width: 100%;
+  max-width: 440px;
+  justify-self: center;
+  min-width: 0;
+  padding: clamp(28px, 3.2vw, 44px);
+  background: var(--paper);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-xl);
+  box-shadow:
+    var(--rim),
+    0 32px 80px rgba(0, 0, 0, 0.06);
 }
 .brand {
   display: flex;
   align-items: center;
-  gap: 9px;
-  font-size: 18px;
-  font-weight: 650;
-  letter-spacing: -0.6px;
+  gap: 10px;
+  font-size: 17px;
+  font-weight: 600;
+  letter-spacing: -0.03em;
+  color: var(--ink);
+}
+.brand :deep(.brand-mark) {
+  width: 34px;
+  height: 34px;
+}
+.card-head {
+  margin: 28px 0 24px;
 }
 .login-card h1 {
-  margin: 38px 0 27px;
-  font-size: 25px;
+  margin: 0;
+  font-size: 28px;
+  font-weight: 600;
+  line-height: 1.24;
+  letter-spacing: -0.035em;
+  color: var(--ink);
+}
+.card-sub {
+  margin: 10px 0 0;
+  font-size: 13.5px;
+  line-height: 1.7;
+  color: var(--muted);
 }
 .notice {
+  margin-bottom: 16px;
+  border-radius: var(--radius-sm);
+}
+.login-card :deep(.el-form-item) {
   margin-bottom: 18px;
 }
-.login-card :deep(.el-input__wrapper) {
-  min-height: 42px;
+.login-card :deep(.el-form-item__label) {
+  margin-bottom: 6px;
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 20px;
+  color: var(--muted);
 }
-.submit {
+.login-card :deep(.el-input__wrapper) {
+  min-height: 44px;
+  border-radius: 12px;
+  padding-inline: 14px;
+}
+.login-card :deep(.el-input__inner) {
+  font-size: 14.5px;
+}
+.login-card :deep(.el-form-item__error) {
+  padding-top: 4px;
+}
+.login-card :deep(.el-button.submit) {
   width: 100%;
-  height: 42px;
-  margin-top: 4px;
+  min-height: 46px;
+  height: 46px;
+  margin-top: 6px;
+  font-size: 15px;
+  letter-spacing: 0.01em;
 }
 .switch {
-  margin-top: 20px;
+  margin-top: 22px;
   text-align: center;
+  font-size: 13px;
+  line-height: 1.6;
+}
+.switch :deep(.el-link) {
+  font-size: 13px;
+  font-weight: 500;
+  min-height: 36px;
+  padding-inline: 8px;
+}
+.login-card .appearance {
+  max-width: 222px;
+  margin: 26px auto 0;
+}
+.login-card .appearance :deep(button) {
+  min-height: 36px;
+}
+@media (max-width: 1024px) {
+  .login-page {
+    grid-template-columns: minmax(0, 520px);
+    justify-content: center;
+    align-content: start;
+    gap: 24px;
+    padding: 32px 24px 44px;
+  }
+  .splash {
+    max-width: 100%;
+    justify-self: start;
+    gap: 0;
+  }
+  .splash-art {
+    display: none;
+  }
+  .splash-title {
+    font-size: clamp(26px, 5vw, 34px);
+  }
+  .splash-lead {
+    font-size: 14px;
+  }
+  .login-card {
+    max-width: 100%;
+    justify-self: stretch;
+  }
+}
+@media (max-width: 700px) {
+  .splash { display: none; }
+  .login-card :deep(.el-input__inner) { font-size: 16px; }
+  .login-card :deep(.el-form-item) { margin-bottom: 24px; }
+  .login-card :deep(.el-form-item__error) { position: static; padding-top: 6px; }
+}
+@media (max-width: 480px) {
+  .login-page {
+    padding: 22px 14px 32px;
+    gap: 18px;
+  }
+  .login-card {
+    padding: 24px 18px;
+    border-radius: var(--radius-lg);
+  }
+  .card-head {
+    margin: 22px 0 20px;
+  }
+  .login-card :deep(.el-button.submit) {
+    min-height: 48px;
+    height: 48px;
+  }
+  .switch :deep(.el-link) {
+    min-height: 44px;
+  }
+  .login-card .appearance :deep(button) {
+    min-height: 44px;
+  }
+}
+@media (max-width: 820px) {
+  .login-card h1 {
+    font-size: 22px;
+    line-height: 1.25;
+  }
 }
 </style>

@@ -36,13 +36,16 @@ const label = computed(() => (sidebarCollapsed.value ? '展开侧栏' : '收起�
   place-items: center;
   flex: none;
   color: var(--muted);
-  width: 32px;
-  height: 34px;
+  width: 30px;
+  height: 30px;
   border: 0;
-  border-radius: 10px;
+  border-radius: 9px;
   background: none;
   cursor: pointer;
   padding: 0;
+  transition:
+    background-color 0.16s ease,
+    color 0.16s ease;
 }
 .sidebar-toggle:hover {
   background: var(--hover);

@@ -51,6 +51,7 @@ export function useRunEvents(runId: Ref<string | null>, options: UseRunEventsOpt
   const error = ref<unknown>(null)
   /** 是否至少成功完成过一次增量拉取。 */
   const deliveredOnce = ref(false)
+  const caughtUp = ref(false)
 
   let cursor = 0
   let timer: number | null = null
@@ -118,6 +119,7 @@ export function useRunEvents(runId: Ref<string | null>, options: UseRunEventsOpt
         const page = await listRunEvents(run, { afterSeq: cursor, limit }, signal)
         if (mySession !== session || run !== activeRunId || !polling.value) return
         const batch = applyPage(run, page)
+        caughtUp.value = page.runId === run && page.hasMore === false
         deliveredOnce.value = true
         error.value = null
         if (!finishedSeen && pageContainsRunFinished(batch)) finishedSeen = true
@@ -126,6 +128,7 @@ export function useRunEvents(runId: Ref<string | null>, options: UseRunEventsOpt
       }
     } catch (err) {
       if (isAbortError(err) || mySession !== session || run !== activeRunId) return
+      caughtUp.value = false
       failed = true
       error.value = err
       options.onError?.(err)
@@ -169,6 +172,7 @@ export function useRunEvents(runId: Ref<string | null>, options: UseRunEventsOpt
     cursor = 0
     lastSeq.value = 0
     error.value = null
+    caughtUp.value = false
     deliveredOnce.value = false
     finishedSeen = false
     terminalPolls = 0
@@ -204,5 +208,5 @@ export function useRunEvents(runId: Ref<string | null>, options: UseRunEventsOpt
     })
   }
 
-  return { events, lastSeq, polling, loading, error, deliveredOnce, refreshNow, stop, reset }
+  return { events, lastSeq, polling, loading, error, deliveredOnce, caughtUp, refreshNow, stop, reset }
 }

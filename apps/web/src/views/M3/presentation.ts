@@ -19,7 +19,7 @@ export const STATUS_META: Record<RunStatus, StatusMeta> = {
   WAITING_HUMAN: { label: '人工接管中', type: 'warning', live: true, hint: '你正在控制浏览器，Agent 已暂停' },
   WAITING_CONFIRM: { label: '等待确认', type: 'warning', live: true, hint: 'Agent 需要你确认后才会继续' },
   WAITING_CONFIG: { label: '需重新配置', type: 'danger', live: false, hint: '登录态不满足要求，本次运行无法继续' },
-  SUCCEEDED: { label: '已成功', type: 'success', live: false, hint: '任务已完成' },
+  SUCCEEDED: { label: '运行已结束', type: 'info', live: false, hint: '请结合结果与证据核对任务目标' },
   FAILED: { label: '已失败', type: 'danger', live: false, hint: '任务执行失败' },
   STOPPED: { label: '已停止', type: 'info', live: false, hint: '任务已被停止' },
 }

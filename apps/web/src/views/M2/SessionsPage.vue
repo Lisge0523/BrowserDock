@@ -44,30 +44,59 @@ function backToList(): void {
 
 <style scoped>
 .m2-sessions {
-  padding: 4px 2px;
+  min-width: 0;
+  padding: 0;
 }
 
 .back-bar {
   display: flex;
   align-items: center;
-  gap: 12px;
-  margin-bottom: 8px;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  margin-bottom: 14px;
+}
+
+.back-bar :deep(.el-button.is-link) {
+  min-height: 40px;
+  padding: 0 4px;
+  font-size: 13.5px;
+  font-weight: 500;
+  color: var(--action-text);
+}
+
+.back-bar :deep(.el-button.is-link:focus-visible) {
+  outline: 2px solid var(--action);
+  outline-offset: 2px;
+  border-radius: 6px;
 }
 
 .back-sub {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 12px;
   color: var(--muted);
+  background: var(--paper);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-pill);
   font-size: 12px;
+  line-height: 1.5;
+  min-width: 0;
+  max-width: 100%;
 }
 
 .mono {
-  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-  color: var(--muted);
+  font-family: var(--mono);
+  color: var(--ink);
+  font-size: 12px;
+  overflow-wrap: anywhere;
 }
-.m2-sessions {
-  min-width: 0;
-  padding: 0;
-}
-.back-bar {
-  flex-wrap: wrap;
+
+@media (max-width: 700px) {
+  /* V7-M2：移动端返回入口触控高度 ≥44px */
+  .back-bar :deep(.el-button.is-link) {
+    min-height: 44px;
+    padding-inline: 8px;
+  }
 }
 </style>

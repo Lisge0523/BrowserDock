@@ -1,11 +1,19 @@
 <template>
   <div class="evaluation-page">
     <header class="console-heading">
-      <h1>评测中心</h1>
+      <div>
+        <h1>评测中心</h1>
+        <p v-if="runs.length">
+          当前列表 {{ runs.length }} 个批次 · {{ runs.filter((row) => isActive(row.status)).length }} 个未结束
+        </p>
+      </div>
       <div class="console-actions">
         <el-button v-if="!hasProject" @click="goSettings">选择项目</el-button>
         <el-button :disabled="!hasProject" :loading="loading" @click="load()">刷新</el-button>
-        <el-button type="primary" :disabled="!hasProject" @click="openCreate">新建评测</el-button>
+        <el-button type="primary" :disabled="!hasProject" @click="openCreate">
+          <StudioIcon class="plus" name="plus" />
+          新建评测
+        </el-button>
       </div>
     </header>
     <el-alert
@@ -18,7 +26,21 @@
     />
     <el-alert v-if="errorText" :title="errorText" type="error" :closable="false" show-icon class="notice" />
 
-    <el-table :show-header="!compact" v-loading="loading" :data="runs" row-key="runId" :empty-text="emptyText">
+    <el-table
+      class="eval-table"
+      :show-header="!compact"
+      v-loading="loading"
+      :data="runs"
+      row-key="runId"
+      :empty-text="emptyText"
+    >
+      <template #empty>
+        <div class="empty-state">
+          <span class="empty-icon" aria-hidden="true"><StudioIcon name="chart" /></span>
+          <p class="empty-title">{{ emptyText }}</p>
+          <p v-if="hasProject" class="empty-sub">点击「新建评测」创建第一个评测批次。</p>
+        </div>
+      </template>
       <template v-if="!compact">
         <el-table-column prop="runId" label="评测批次" min-width="150" show-overflow-tooltip />
         <el-table-column label="状态" width="100">
@@ -39,13 +61,15 @@
         </el-table-column>
         <el-table-column label="进度" width="110">
           <template #default="{ row }">
-            {{ row.finishedTasks }} / {{ row.totalTasks }}
-            <progress
-              v-if="row.totalTasks > 0"
-              :value="row.finishedTasks"
-              :max="row.totalTasks"
-              aria-label="评测任务完成进度"
-            />
+            <div class="progress-cell">
+              <span class="progress-text">{{ row.finishedTasks }} / {{ row.totalTasks }}</span>
+              <progress
+                v-if="row.totalTasks > 0"
+                :value="row.finishedTasks"
+                :max="row.totalTasks"
+                aria-label="评测任务完成进度"
+              />
+            </div>
           </template>
         </el-table-column>
         <el-table-column label="登录档案" min-width="112" show-overflow-tooltip>
@@ -59,51 +83,73 @@
       </template>
       <el-table-column label="操作" :width="compact ? undefined : 146" :fixed="compact ? false : 'right'">
         <template #default="{ row }">
-          <div v-if="compact" class="row-summary">
-            <strong>
-              {{ row.tasksetVersion }} / {{ row.subsetId }} · {{ row.mode === 'formal' ? '正式' : '开发' }}
-            </strong>
-            <span>
+          <div v-if="compact" class="row-summary eval-summary">
+            <div class="eval-head">
+              <strong class="eval-title">
+                {{ row.tasksetVersion }} / {{ row.subsetId }}
+                <span class="eval-mode">{{ row.mode === 'formal' ? '正式' : '开发' }}</span>
+              </strong>
               <el-tag :type="statusInfo(row.status).type" size="small">{{ statusInfo(row.status).label }}</el-tag>
-              　{{ row.finishedTasks }} / {{ row.totalTasks }} 项完成　{{ row.modelVersion }} /
-              {{ row.promptVersion }}
-            </span>
-            <span>{{ formatTime(row.createdAt) }} · {{ profileLabel(row) }}</span>
-            <span>{{ row.runId }}</span>
-            <progress
-              v-if="row.totalTasks > 0"
-              :value="row.finishedTasks"
-              :max="row.totalTasks"
-              aria-label="评测任务完成进度"
-            />
+            </div>
+            <div class="eval-progress">
+              <span class="eval-progress-text">{{ row.finishedTasks }} / {{ row.totalTasks }} 项完成</span>
+              <progress
+                v-if="row.totalTasks > 0"
+                :value="row.finishedTasks"
+                :max="row.totalTasks"
+                aria-label="评测任务完成进度"
+              />
+            </div>
+            <div class="eval-meta">
+              <span class="meta-item">{{ row.modelVersion }} / {{ row.promptVersion }}</span>
+              <span class="meta-item">{{ formatTime(row.createdAt) }}</span>
+              <span class="meta-item">{{ profileLabel(row) }}</span>
+            </div>
+            <div class="eval-batch">
+              <span class="batch-label">批次编号</span>
+              <code class="batch-id" :title="row.runId">{{ row.runId }}</code>
+              <el-button
+                class="batch-copy"
+                link
+                type="primary"
+                size="small"
+                :aria-label="`复制批次编号 ${row.runId}`"
+                @click="copyRunId(row.runId)"
+              >
+                复制
+              </el-button>
+            </div>
           </div>
-          <el-button link type="primary" @click="openDetail(row.runId)">详情</el-button>
-          <el-button
-            link
-            type="danger"
-            :disabled="!isActive(row.status)"
-            :loading="cancellingId === row.runId"
-            @click="cancelRun(row)"
-          >
-            取消
-          </el-button>
+          <div class="row-actions">
+            <el-button class="detail-action" link type="primary" @click="openDetail(row.runId)">详情</el-button>
+            <el-button
+              class="cancel-action"
+              link
+              type="danger"
+              :disabled="!isActive(row.status)"
+              :loading="cancellingId === row.runId"
+              @click="cancelRun(row)"
+            >
+              取消
+            </el-button>
+          </div>
         </template>
       </el-table-column>
     </el-table>
 
-    <el-dialog v-model="createVisible" title="新建评测批次" width="620px" :close-on-click-modal="false">
+    <el-dialog class="form-dialog" v-model="createVisible" title="新建评测批次" width="620px" :close-on-click-modal="false">
       <el-form :model="createForm" label-width="110px" @submit.prevent="submitCreate">
         <el-form-item label="任务集版本" required>
-          <el-input v-model="createForm.tasksetVersion" placeholder="例如 miniwob_v1" />
+          <el-input id="eval-tasksetVersion" v-model="createForm.tasksetVersion" placeholder="例如 miniwob_v1" />
         </el-form-item>
         <el-form-item label="子集 ID" required>
-          <el-input v-model="createForm.subsetId" placeholder="例如 subset_miniwob_20" />
+          <el-input id="eval-subsetId" v-model="createForm.subsetId" placeholder="例如 subset_miniwob_20" />
         </el-form-item>
         <el-form-item label="模型版本" required>
-          <el-input v-model="createForm.modelVersion" placeholder="例如 mock-v1" />
+          <el-input id="eval-modelVersion" v-model="createForm.modelVersion" placeholder="例如 mock-v1" />
         </el-form-item>
         <el-form-item label="提示词版本" required>
-          <el-input v-model="createForm.promptVersion" placeholder="例如 prompt-v1" />
+          <el-input id="eval-promptVersion" v-model="createForm.promptVersion" placeholder="例如 prompt-v1" />
         </el-form-item>
         <el-form-item label="评测模式" required>
           <el-select v-model="createForm.mode" style="width: 180px">
@@ -111,35 +157,43 @@
             <el-option label="正式报告（formal）" value="formal" />
           </el-select>
         </el-form-item>
-        <el-form-item label="步数上限">
-          <el-input v-model="createForm.maxSteps" placeholder="默认 20" />
-        </el-form-item>
-        <el-form-item label="预算上限">
-          <el-input v-model="createForm.maxBudget" placeholder="CNY，例如 10（选填）" />
-        </el-form-item>
-        <el-form-item label="任务 ID 列表">
-          <el-input
-            v-model="createForm.taskIds"
-            type="textarea"
-            :rows="3"
-            placeholder="用换行或逗号分隔，留空评测整个子集"
-          />
-        </el-form-item>
-        <el-form-item label="登录档案 ID">
-          <el-input v-model="createForm.profileId" placeholder="选填，使用时需同时填写档案版本" />
-        </el-form-item>
-        <el-form-item label="档案版本">
-          <el-input v-model="createForm.profileVersion" placeholder="填写当前版本号，例如 1" />
-        </el-form-item>
+        <details class="form-options">
+          <summary>高级设置<small>{{ scopeLabel }}</small></summary>
+          <el-form-item label="步数上限">
+            <el-input id="eval-maxSteps" v-model="createForm.maxSteps" placeholder="默认 20" />
+          </el-form-item>
+          <el-form-item label="预算上限">
+            <el-input id="eval-maxBudget" v-model="createForm.maxBudget" placeholder="CNY，例如 10（选填）" />
+          </el-form-item>
+          <el-form-item label="任务 ID 列表">
+            <el-input
+              v-model="createForm.taskIds"
+              type="textarea"
+              :rows="3"
+              placeholder="用换行或逗号分隔，留空评测整个子集"
+            />
+          </el-form-item>
+          <el-form-item v-if="availableProfiles.length" label="选择档案">
+            <el-select :model-value="chosenProfile" clearable placeholder="匿名或手动填写" @change="chooseProfile">
+              <el-option v-for="item in availableProfiles" :key="item.profileId" :value="item.profileId"
+                :label="item.name + ' · v' + item.currentVersion" />
+            </el-select>
+          </el-form-item>
+          <el-form-item label="登录档案 ID">
+            <el-input id="eval-profileId" v-model="createForm.profileId" placeholder="选填，使用时需同时填写档案版本" />
+          </el-form-item>
+          <el-form-item label="档案版本">
+            <el-input id="eval-profileVersion" v-model="createForm.profileVersion" placeholder="填写当前版本号，例如 1" />
+          </el-form-item>
+        </details>
       </el-form>
-      <p class="dialog-tip">不传 taskIds 时后端使用固定默认子集。未知字段或非法值会被拒绝。</p>
       <template #footer>
         <el-button @click="createVisible = false">取消</el-button>
         <el-button type="primary" :loading="creating" @click="submitCreate">创建并运行</el-button>
       </template>
     </el-dialog>
 
-    <el-dialog v-model="detailVisible" title="评测批次详情" width="1100px" top="5vh" :close-on-click-modal="false">
+    <el-dialog class="detail-dialog" v-model="detailVisible" title="评测批次详情" width="1100px" :close-on-click-modal="false">
       <div v-loading="detailLoading">
         <el-alert
           v-if="detailError"
@@ -150,35 +204,56 @@
           class="notice"
         />
         <template v-if="detailRun">
-          <el-descriptions :column="compact ? 1 : 3" border size="small" class="detail-card">
-            <el-descriptions-item label="评测批次 ID" :span="2">{{ detailRun.runId }}</el-descriptions-item>
-            <el-descriptions-item label="状态">
-              <el-tag :type="statusInfo(detailRun.status).type" size="small">
-                {{ statusInfo(detailRun.status).label }}
-              </el-tag>
-            </el-descriptions-item>
-            <el-descriptions-item label="任务集 / 子集" :span="2">
-              {{ detailRun.tasksetVersion }} / {{ detailRun.subsetId }}
-            </el-descriptions-item>
-            <el-descriptions-item label="模式">
-              {{ detailRun.mode === 'formal' ? '正式报告' : '开发评测' }}
-            </el-descriptions-item>
-            <el-descriptions-item label="模型 / 提示词" :span="2">
-              {{ detailRun.modelVersion }} / {{ detailRun.promptVersion }}
-            </el-descriptions-item>
-            <el-descriptions-item label="进度">
-              {{ detailRun.finishedTasks }} / {{ detailRun.totalTasks }}
-            </el-descriptions-item>
-            <el-descriptions-item label="登录档案" :span="2">
-              {{ profileLabel(detailRun) }}
-            </el-descriptions-item>
-            <el-descriptions-item label="预算 / 步数">
-              {{ detailRun.maxBudget ?? '-' }} CNY / {{ detailRun.maxSteps ?? '-' }} 步
-            </el-descriptions-item>
-            <el-descriptions-item label="创建时间">{{ formatTime(detailRun.createdAt) }}</el-descriptions-item>
-            <el-descriptions-item label="开始时间">{{ formatTime(detailRun.startedAt) }}</el-descriptions-item>
-            <el-descriptions-item label="结束时间">{{ formatTime(detailRun.finishedAt) }}</el-descriptions-item>
-          </el-descriptions>
+          <div class="detail-overview">
+            <div class="detail-headline">
+              <span class="detail-eyebrow">评测批次 ID</span>
+              <strong class="detail-runid">{{ detailRun.runId }}</strong>
+              <span class="detail-status">
+                <span class="sr-only">状态</span>
+                <el-tag :type="statusInfo(detailRun.status).type" size="small">
+                  {{ statusInfo(detailRun.status).label }}
+                </el-tag>
+              </span>
+            </div>
+            <dl class="detail-facts">
+              <div class="detail-fact">
+                <dt>任务集 / 子集</dt>
+                <dd>{{ detailRun.tasksetVersion }} / {{ detailRun.subsetId }}</dd>
+              </div>
+              <div class="detail-fact">
+                <dt>模式</dt>
+                <dd>{{ detailRun.mode === 'formal' ? '正式报告' : '开发评测' }}</dd>
+              </div>
+              <div class="detail-fact">
+                <dt>模型 / 提示词</dt>
+                <dd>{{ detailRun.modelVersion }} / {{ detailRun.promptVersion }}</dd>
+              </div>
+              <div class="detail-fact">
+                <dt>进度</dt>
+                <dd>{{ detailRun.finishedTasks }} / {{ detailRun.totalTasks }}</dd>
+              </div>
+              <div class="detail-fact">
+                <dt>登录档案</dt>
+                <dd>{{ profileLabel(detailRun) }}</dd>
+              </div>
+              <div class="detail-fact">
+                <dt>预算 / 步数</dt>
+                <dd>{{ detailRun.maxBudget ?? '-' }} CNY / {{ detailRun.maxSteps ?? '-' }} 步</dd>
+              </div>
+              <div class="detail-fact">
+                <dt>创建时间</dt>
+                <dd>{{ formatTime(detailRun.createdAt) }}</dd>
+              </div>
+              <div class="detail-fact">
+                <dt>开始时间</dt>
+                <dd>{{ formatTime(detailRun.startedAt) }}</dd>
+              </div>
+              <div class="detail-fact">
+                <dt>结束时间</dt>
+                <dd>{{ formatTime(detailRun.finishedAt) }}</dd>
+              </div>
+            </dl>
+          </div>
 
           <div v-if="detailRun.taskIds && detailRun.taskIds.length" class="task-ids">
             <span class="section-label">显式任务：</span>
@@ -191,8 +266,9 @@
             <span class="section-label">任务结果</span>
             <span class="section-sub">共 {{ detailTasks.length }} 条</span>
           </div>
-          <el-table :data="detailTasks" row-key="taskId" size="small" max-height="280">
-            <el-table-column prop="taskId" label="任务 ID" min-width="160" show-overflow-tooltip />
+          <div class="task-table-wrap">
+            <el-table :data="detailTasks" row-key="taskId" size="small" max-height="280">
+              <el-table-column prop="taskId" label="任务 ID" min-width="160" show-overflow-tooltip />
             <el-table-column label="状态" width="90">
               <template #default="{ row }">
                 <el-tag :type="taskStatusInfo(row.status).type" size="small">
@@ -219,8 +295,9 @@
             <el-table-column label="成本(CNY)" width="110">
               <template #default="{ row }">{{ row.cost == null ? '-' : row.cost.toFixed(6) }}</template>
             </el-table-column>
-            <el-table-column prop="m3RunId" label="任务运行 ID" min-width="180" show-overflow-tooltip />
-          </el-table>
+              <el-table-column prop="m3RunId" label="任务运行 ID" min-width="180" show-overflow-tooltip />
+            </el-table>
+          </div>
 
           <template v-if="isTerminal(detailRun.status)">
             <div class="section-head">
@@ -296,14 +373,16 @@
 </template>
 
 <script setup lang="ts">
+import StudioIcon from '@/components/StudioIcon.vue'
 import { useCompactTable } from '@/composables/useCompactTable'
 
-import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import type { EvalReport, EvalRun, EvalRunRequest, EvalTaskResult } from '@contracts/types'
+import type { ProfileMeta, EvalReport, EvalRun, EvalRunRequest, EvalTaskResult } from '@contracts/types'
 import { getProjectId } from '@/api/session'
 import {
+  listProfiles,
   cancelEvalRun,
   createEvalRun,
   getEvalReport,
@@ -312,11 +391,11 @@ import {
   listEvalTasks,
 } from './api'
 
-type TagType = 'info' | 'success' | 'warning' | 'danger'
+type TagType = 'primary' | 'info' | 'success' | 'warning' | 'danger'
 
 const RUN_STATUS_META: Record<EvalRun['status'], { label: string; type: TagType }> = {
   QUEUED: { label: '排队中', type: 'info' },
-  RUNNING: { label: '运行中', type: 'warning' },
+  RUNNING: { label: '运行中', type: 'primary' },
   SUCCEEDED: { label: '已成功', type: 'success' },
   FAILED: { label: '批次失败', type: 'danger' },
   CANCELLED: { label: '已取消', type: 'info' },
@@ -324,7 +403,7 @@ const RUN_STATUS_META: Record<EvalRun['status'], { label: string; type: TagType 
 
 const TASK_STATUS_META: Record<EvalTaskResult['status'], { label: string; type: TagType }> = {
   QUEUED: { label: '排队中', type: 'info' },
-  RUNNING: { label: '运行中', type: 'warning' },
+  RUNNING: { label: '运行中', type: 'primary' },
   SUCCEEDED: { label: '已成功', type: 'success' },
   FAILED: { label: '已失败', type: 'danger' },
   ERROR: { label: '错误', type: 'danger' },
@@ -498,12 +577,45 @@ function goSettings() {
   void router.push('/settings')
 }
 
+const availableProfiles = ref<ProfileMeta[]>([])
+const chosenProfile = computed(() => availableProfiles.value.find(item =>
+  item.profileId === createForm.profileId && String(item.currentVersion) === createForm.profileVersion)?.profileId)
+const taskIds = computed(() => createForm.taskIds.split(/[\n,，\s]+/).filter(Boolean))
+const scopeLabel = computed(() => [
+  createForm.maxBudget.trim() ? '预算 ¥' + createForm.maxBudget.trim() : '默认预算',
+  taskIds.value.length ? taskIds.value.length + ' 个指定任务' : '整个子集',
+  createForm.profileId.trim() ? '已指定档案' : '匿名',
+].join(' · '))
+
+function chooseProfile(id: string) {
+  const item = availableProfiles.value.find(item => item.profileId === id)
+  createForm.profileId = item?.profileId ?? ''
+  createForm.profileVersion = item ? String(item.currentVersion) : ''
+}
+
+function fieldError(field: string, message: string) {
+  const input = document.getElementById('eval-' + field)
+  const section = input?.closest('details')
+  if (section) section.open = true
+  ElMessage.warning(message)
+  void nextTick(() => {
+    input?.focus()
+    input?.scrollIntoView({ block: 'center' })
+  })
+  return null
+}
+
 function openCreate() {
   if (!hasProject.value) {
     ElMessage.warning('请先在项目设置中选择当前项目')
     return
   }
   createVisible.value = true
+  availableProfiles.value = []
+  const project = getProjectId()
+  void listProfiles().then(res => {
+    if (getProjectId() === project) availableProfiles.value = res.items ?? []
+  }).catch(() => { /* 保留手动输入，档案列表不可用时仍能匿名评测。 */ })
 }
 
 function buildRequest(): EvalRunRequest | null {
@@ -512,8 +624,8 @@ function buildRequest(): EvalRunRequest | null {
   const modelVersion = createForm.modelVersion.trim()
   const promptVersion = createForm.promptVersion.trim()
   if (!tasksetVersion || !subsetId || !modelVersion || !promptVersion) {
-    ElMessage.warning('请填写任务集版本、子集 ID、模型版本和提示词版本')
-    return null
+    const missing = !tasksetVersion ? 'tasksetVersion' : !subsetId ? 'subsetId' : !modelVersion ? 'modelVersion' : 'promptVersion'
+    return fieldError(missing, '请填写任务集版本、子集 ID、模型版本和提示词版本')
   }
   if (!hasProject.value) {
     ElMessage.warning('请先在项目设置中选择当前项目')
@@ -532,36 +644,28 @@ function buildRequest(): EvalRunRequest | null {
   if (createForm.maxSteps.trim()) {
     const value = Number(createForm.maxSteps)
     if (!Number.isInteger(value) || value < 1) {
-      ElMessage.warning('步数上限必须是大于 0 的整数')
-      return null
+      return fieldError('maxSteps', '步数上限必须是大于 0 的整数')
     }
     body.maxSteps = value
   }
   if (createForm.maxBudget.trim()) {
     const value = Number(createForm.maxBudget)
     if (!Number.isFinite(value) || value < 0) {
-      ElMessage.warning('预算上限必须是不小于 0 的数字')
-      return null
+      return fieldError('maxBudget', '预算上限必须是不小于 0 的数字')
     }
     body.maxBudget = value
   }
-  const taskIds = createForm.taskIds
-    .split(/[\n,，\s]+/)
-    .map((item) => item.trim())
-    .filter(Boolean)
-  if (taskIds.length > 0) body.taskIds = taskIds
+  if (taskIds.value.length > 0) body.taskIds = taskIds.value
 
   const profileId = createForm.profileId.trim()
   const profileVersion = createForm.profileVersion.trim()
   if (profileId || profileVersion) {
     if (!profileId || !profileVersion) {
-      ElMessage.warning('请同时填写登录档案 ID 和档案版本')
-      return null
+      return fieldError(profileId ? 'profileVersion' : 'profileId', '请同时填写登录档案 ID 和档案版本')
     }
     const version = Number(profileVersion)
     if (!Number.isInteger(version) || version < 1) {
-      ElMessage.warning('档案版本必须是大于 0 的整数')
-      return null
+      return fieldError('profileVersion', '档案版本必须是大于 0 的整数')
     }
     body.profileId = profileId
     body.profileVersion = version
@@ -570,6 +674,7 @@ function buildRequest(): EvalRunRequest | null {
 }
 
 async function submitCreate() {
+  if (creating.value) return
   const body = buildRequest()
   if (!body) return
 
@@ -584,6 +689,41 @@ async function submitCreate() {
     ElMessage.error(toMessage(err))
   } finally {
     creating.value = false
+  }
+}
+
+function fallbackCopy(text: string) {
+  const area = document.createElement('textarea')
+  area.value = text
+  area.setAttribute('readonly', 'true')
+  area.style.position = 'fixed'
+  area.style.top = '-1000px'
+  area.style.opacity = '0'
+  document.body.appendChild(area)
+  area.select()
+  const copied = document.execCommand('copy')
+  document.body.removeChild(area)
+  if (!copied) {
+    throw new Error('copy failed')
+  }
+}
+
+async function copyRunId(runId: string) {
+  if (!runId) return
+  try {
+    if (navigator.clipboard?.writeText) {
+      await navigator.clipboard.writeText(runId)
+    } else {
+      fallbackCopy(runId)
+    }
+    ElMessage.success('批次编号已复制')
+  } catch {
+    try {
+      fallbackCopy(runId)
+      ElMessage.success('批次编号已复制')
+    } catch {
+      ElMessage.error('复制失败，请手动选择批次编号复制')
+    }
   }
 }
 
@@ -639,6 +779,8 @@ async function cancelRun(row: EvalRun) {
       {
         type: 'warning',
         confirmButtonText: '取消批次',
+        confirmButtonType: 'danger',
+        autofocus: false,
         cancelButtonText: '返回',
       },
     )
@@ -690,109 +832,539 @@ const compact = useCompactTable(1480)
   margin: 0;
   color: var(--muted);
   font-size: 12px;
+  line-height: 1.6;
 }
 
-.detail-card {
-  margin-bottom: 14px;
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  clip-path: inset(50%);
+  white-space: nowrap;
+  border: 0;
 }
 
-.section-head {
+/* ── 批次列表：紧凑摘要 ─────────────────────────────── */
+.eval-head {
   display: flex;
-  align-items: baseline;
-  gap: 10px;
-  margin: 16px 0 8px;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+  min-width: 0;
 }
 
-.section-label {
+.eval-title {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 8px;
+  min-width: 0;
+  color: var(--ink);
+  font-size: 17px;
   font-weight: 600;
+  line-height: 1.35;
+  letter-spacing: -0.01em;
+  overflow-wrap: anywhere;
 }
 
-.section-sub {
+.eval-mode {
+  display: inline-flex;
+  align-items: center;
+  min-height: 22px;
+  padding: 1px 8px;
+  border-radius: var(--radius-pill);
+  background: var(--soft);
   color: var(--muted);
   font-size: 12px;
+  font-weight: 600;
+  line-height: 1.3;
+  letter-spacing: 0;
+  white-space: nowrap;
 }
 
-.task-ids {
-  margin: 8px 0 6px;
-  line-height: 1.8;
+.eval-head .el-tag {
+  flex: none;
 }
 
-.task-tag {
-  margin: 0 6px 6px 0;
+.eval-progress {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 12px;
 }
 
-.report-grid {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 10px;
-  margin: 8px 0 10px;
+.eval-progress-text {
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.5;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.eval-progress progress {
+  flex: 1 1 120px;
+  width: auto;
+  max-width: 340px;
+  margin: 0;
+}
+
+.eval-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 14px;
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.eval-meta .meta-item {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.eval-table :deep(.el-table__empty-text) {
+  width: auto;
+  max-width: 100%;
+  line-height: 1.5;
+}
+
+.eval-table .row-actions {
+  padding-top: 2px;
+}
+
+.progress-cell {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.progress-text {
+  font-variant-numeric: tabular-nums;
 }
 
 progress {
   display: block;
   width: min(100%, 380px);
-  height: 7px;
+  height: 4px;
   appearance: none;
+  -webkit-appearance: none;
   accent-color: var(--action);
   border: none;
   background: var(--soft);
-  border-radius: 8px;
+  border-radius: var(--radius-pill);
   overflow: hidden;
-  margin: 6px 0;
+  margin: 0;
 }
+
 progress::-webkit-progress-bar {
   background: var(--soft);
+  border-radius: var(--radius-pill);
 }
+
 progress::-webkit-progress-value {
   background: var(--action);
-  border-radius: 8px;
+  border-radius: var(--radius-pill);
+  transition: width 0.3s var(--ease-out);
 }
-.stat {
+
+progress::-moz-progress-bar {
+  background: var(--action);
+  border-radius: var(--radius-pill);
+}
+
+.row-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 2px 4px;
+}
+
+.row-actions .el-button {
+  margin-left: 0;
+}
+
+.row-actions .el-button.is-link {
+  padding-inline: 8px;
+}
+
+/* 行内操作：详情保持强调蓝；取消恢复危险语义，禁用时用中灰保证可读 */
+.evaluation-page .row-actions .detail-action {
+  color: var(--action-text);
+}
+
+.evaluation-page .row-actions .cancel-action {
+  color: var(--el-color-danger);
+}
+
+.evaluation-page .row-actions .cancel-action:not(.is-disabled):hover,
+.evaluation-page .row-actions .cancel-action:not(.is-disabled):focus-visible {
+  color: var(--el-color-danger);
+  background: color-mix(in srgb, var(--el-color-danger) 8%, transparent);
+}
+
+.evaluation-page .row-actions .cancel-action.is-disabled {
+  color: var(--muted);
+  opacity: 1;
+}
+
+/* ── 空态 ─────────────────────────────────────────── */
+.empty-state {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  padding: 40px 16px 44px;
+  line-height: 1.5;
+  white-space: normal;
+}
+
+.empty-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 48px;
+  height: 48px;
+  margin-bottom: 6px;
+  border-radius: 50%;
+  background: var(--soft);
+  color: var(--dim);
+}
+
+.empty-icon :deep(.studio-icon) {
+  width: 22px;
+  height: 22px;
+}
+
+.empty-title {
+  margin: 0;
+  color: var(--ink);
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.empty-sub {
+  margin: 0;
+  color: var(--muted);
+  font-size: 12.5px;
+  font-weight: 400;
+}
+
+/* ── 批次详情 ─────────────────────────────────────── */
+.detail-overview {
+  margin-bottom: 16px;
+  padding-bottom: 16px;
+  border-bottom: 1px solid var(--line);
+}
+
+.detail-headline {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 12px;
+  margin-bottom: 14px;
+}
+
+.detail-eyebrow {
+  flex: 0 0 100%;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 500;
+  letter-spacing: 0.02em;
+  line-height: 1.4;
+}
+
+.detail-runid {
+  min-width: 0;
+  color: var(--ink);
+  font-family: var(--mono);
+  font-size: 17px;
+  font-weight: 600;
+  line-height: 1.35;
+  letter-spacing: -0.01em;
+  overflow-wrap: anywhere;
+  user-select: all;
+}
+
+.detail-status {
+  display: inline-flex;
+  flex: none;
+}
+
+.detail-facts {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px 24px;
+  margin: 0;
+}
+
+.detail-fact {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+
+.detail-fact dt {
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 500;
+  letter-spacing: 0.02em;
+  line-height: 1.4;
+}
+
+.detail-fact dd {
+  margin: 0;
+  color: var(--ink);
+  font-size: 13.5px;
+  font-weight: 500;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.section-head {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  margin: 18px 0 10px;
+}
+
+.section-label {
+  color: var(--ink);
+  font-size: 14px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+
+.section-sub {
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.task-ids {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin: 10px 0 4px;
+  line-height: 1.6;
+}
+
+.task-ids .section-label {
+  flex: none;
+  color: var(--muted);
+  font-size: 12.5px;
+  font-weight: 500;
+  letter-spacing: 0;
+}
+
+.task-tag {
+  margin: 0;
+  max-width: 100%;
+  height: auto;
+  white-space: normal;
+}
+
+.task-tag :deep(.el-tag__content) {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+  line-height: 1.5;
+}
+
+.task-table-wrap {
+  margin-top: 2px;
   border: 1px solid var(--line);
   border-radius: 14px;
-  padding: 10px 12px;
+  overflow: hidden;
+  background: var(--paper);
+}
+
+.task-table-wrap :deep(.el-table) {
+  --el-table-bg-color: var(--paper);
+  --el-table-tr-bg-color: var(--paper);
+  --el-table-header-bg-color: var(--paper);
+  --el-table-row-hover-bg-color: var(--soft);
+  --el-table-border-color: var(--line);
+  --el-table-text-color: var(--ink);
+  --el-table-header-text-color: var(--muted);
+  background: transparent;
+  color: var(--ink);
+}
+
+.report-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 10px;
+  margin: 10px 0 12px;
+}
+
+.stat {
+  min-width: 0;
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
   background: var(--alt);
 }
 
 .stat-label {
   color: var(--muted);
   font-size: 12px;
+  line-height: 1.45;
 }
 
 .stat-value {
-  margin-top: 4px;
-  font-size: 16px;
+  margin-top: 5px;
+  color: var(--ink);
+  font-size: 20px;
   font-weight: 600;
+  line-height: 1.25;
+  letter-spacing: -0.02em;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
 }
 
 .report-rule {
   margin: 0 0 10px;
   color: var(--muted);
   font-size: 12px;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
 }
 
 .distribution {
-  line-height: 1.8;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  line-height: 1.7;
 }
+
+.plus {
+  width: 17px;
+  margin-right: 5px;
+}
+
+/* 批次编号常显：单行省略，完整值保留在 DOM / title 中，可一键复制 */
+.eval-batch {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  max-width: 100%;
+  color: var(--muted);
+  font-size: 12.5px;
+  line-height: 1.5;
+}
+
+.batch-label {
+  flex: none;
+  white-space: nowrap;
+}
+
+.batch-id {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--mono);
+  font-size: 12.5px;
+  color: var(--muted);
+  user-select: all;
+}
+
+.evaluation-page .eval-batch .batch-copy {
+  flex: none;
+  margin-left: 0;
+  padding-inline: 6px;
+  color: var(--action-text);
+}
+
+.evaluation-page .eval-batch .batch-copy:hover,
+.evaluation-page .eval-batch .batch-copy:focus-visible {
+  color: var(--action-text);
+  background: var(--soft);
+}
+
+@media (max-width: 820px) {
+  .evaluation-page .eval-table .row-actions {
+    gap: 4px 8px;
+    padding-top: 4px;
+  }
+
+  .evaluation-page .eval-table .row-actions :deep(.el-button) {
+    min-height: 44px;
+  }
+
+  .evaluation-page .eval-table .row-actions :deep(.el-button.is-link) {
+    padding-inline: 12px;
+  }
+
+  .evaluation-page .eval-batch .batch-copy {
+    min-height: 44px;
+    padding-inline: 10px;
+  }
+}
+
 @media (max-width: 760px) {
   .console-heading {
     gap: 12px;
   }
+
   .console-actions {
     gap: 6px;
   }
+
   .console-actions .el-button {
     padding: 0 9px;
   }
-  .row-actions {
-    gap: 4px 12px;
+}
+
+@media (max-width: 700px) {
+  .detail-facts {
+    grid-template-columns: 1fr;
+    gap: 10px;
   }
-  .row-actions .el-button {
-    min-height: 35px;
-    margin-left: 0;
+
+  .detail-headline {
+    margin-bottom: 12px;
   }
+
+  .detail-runid {
+    font-size: 15px;
+  }
+
+  .section-head {
+    margin-top: 16px;
+  }
+
+  .empty-state {
+    padding: 32px 12px 36px;
+  }
+}
+
+@media (max-width: 540px) {
   .report-grid {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
+    grid-template-columns: repeat(auto-fit, minmax(128px, 1fr));
+    gap: 8px;
+  }
+
+  .stat {
+    padding: 12px;
+  }
+
+  .stat-value {
+    font-size: 18px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  progress::-webkit-progress-value {
+    transition: none;
   }
 }
 </style>

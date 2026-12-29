@@ -12,7 +12,7 @@
         <el-form-item v-for="param in params" :key="param.key" class="case-param-item">
           <template #label>
             <span class="param-label">
-              <span>{{ param.label || param.key }}</span>
+              <span class="param-name">{{ param.label || param.key }}</span>
               <code class="param-key" title="模板占位符">{{ placeholderFor(param.key) }}</code>
               <span v-if="param.required" class="param-required" title="必填">*</span>
             </span>
@@ -35,6 +35,7 @@
             :placeholder="`请输入 ${param.label || param.key}`"
             clearable
             :disabled="disabled"
+            class="param-control"
             @update:model-value="onFieldInput(param.key, $event)"
           />
           <div v-if="hintFor(param)" class="param-hint">{{ hintFor(param) }}</div>
@@ -91,39 +92,80 @@ function hintFor(param: CaseParam): string {
 </script>
 
 <style scoped>
+.case-param-form {
+  min-width: 0;
+}
 .case-param-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
-  gap: 4px 16px;
+  grid-template-columns: repeat(auto-fill, minmax(min(220px, 100%), 1fr));
+  gap: 2px 16px;
+  align-items: start;
 }
 .case-param-item {
+  min-width: 0;
   margin-bottom: 14px;
+}
+.case-param-form :deep(.el-form-item__label) {
+  display: flex;
+  align-items: center;
+  height: auto;
+  margin-bottom: 6px;
+  padding: 0;
+  line-height: 1.45;
 }
 .param-label {
   display: inline-flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 6px;
-  font-size: 13px;
   color: var(--ink);
+  font-size: 13px;
+  font-weight: 550;
+  line-height: 1.4;
+  letter-spacing: -0.005em;
 }
 .param-key {
-  padding: 0 5px;
-  font-size: 11px;
-  line-height: 18px;
-  color: var(--muted);
+  padding: 1px 6px;
+  border-radius: 6px;
   background: var(--soft);
-  border-radius: 4px;
+  color: var(--muted);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 17px;
 }
 .param-required {
   color: var(--el-color-danger);
+  font-weight: 600;
 }
 .param-control {
   width: 100%;
 }
 .param-hint {
-  margin-top: 4px;
-  font-size: 12px;
-  line-height: 1.5;
+  margin-top: 5px;
   color: var(--muted);
+  font-size: 12px;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+.case-param-form :deep(.el-form-item__content) {
+  min-width: 0;
+  line-height: 1.4;
+}
+@media (max-width: 700px) {
+  .case-param-grid {
+    grid-template-columns: 1fr;
+  }
+  .case-param-item {
+    margin-bottom: 16px;
+  }
+  .case-param-form :deep(.el-input__wrapper),
+  .case-param-form :deep(.el-select__wrapper) {
+    min-height: 44px;
+  }
+  .case-param-form :deep(.el-input__inner),
+  .case-param-form :deep(.el-select__placeholder) {
+    font-size: 16px;
+  }
 }
 </style>

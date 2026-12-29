@@ -1,23 +1,29 @@
 <template>
   <el-config-provider :locale="zhCn">
-    <div class="console" :class="{ 'has-navigation': signedInPage, 'sidebar-folded': sidebarCollapsed }">
+    <div class="console" :class="{ 'has-navigation': signedInPage, 'sidebar-folded': sidebarCollapsed, 'focused-page': focused }">
+      <a v-if="signedInPage" class="skip-link" href="#main-content" @click.prevent="skipToMain">跳到主内容</a>
       <template v-if="signedInPage">
         <aside id="workspace-sidebar" class="workspace-sidebar">
-          <router-link to="/" class="wordmark" aria-label="Mini Browser 首页">
-            <BrandMark />
-            <strong>Mini Browser</strong>
-          </router-link>
+          <div class="brand-line">
+            <router-link to="/" class="wordmark" aria-label="Mini Browser 首页">
+              <BrandMark />
+              <strong>Mini Browser</strong>
+            </router-link>
+            <SidebarToggle />
+          </div>
+          <QuickJump :links="links" />
           <nav aria-label="主导航">
             <template v-for="item in links" :key="item.url">
-              <p v-if="item.group" class="nav-group">{{ item.group }}</p>
+              <p v-if="'group' in item" class="nav-group">{{ item.group }}</p>
               <router-link
                 class="nav-entry"
                 :to="item.url"
                 :title="item.label"
                 :aria-label="item.label"
                 :class="{ selected: active === item.url }"
+                :aria-current="active === item.url ? 'page' : undefined"
               >
-                <el-icon><component :is="item.icon" /></el-icon>
+                <StudioIcon :name="item.icon" />
                 <span>{{ item.label }}</span>
                 <small v-if="item.url === '/tasks' && active === '/tasks' && taskCount != null">
                   {{ taskCount }}
@@ -26,8 +32,6 @@
             </template>
           </nav>
           <div class="sidebar-footer">
-            <SidebarToggle v-if="route.name !== 'home' && route.name !== 'tasks'" />
-            <AppearancePicker />
             <router-link
               class="project-link"
               to="/settings"
@@ -39,8 +43,16 @@
                 <strong>{{ accountLabel || '我的账号' }}</strong>
                 <small>{{ projectName }}</small>
               </span>
-              <el-icon><ArrowDown /></el-icon>
             </router-link>
+            <el-popover trigger="click" placement="top-start" :width="226" popper-class="appearance-popover">
+              <template #reference>
+                <button type="button" class="appearance-launch" title="外观设置" aria-label="外观设置">
+                  <StudioIcon name="appearance" />
+                </button>
+              </template>
+              <strong>外观</strong>
+              <AppearancePicker />
+            </el-popover>
           </div>
         </aside>
         <header class="phone-head">
@@ -53,15 +65,16 @@
             <span class="avatar">{{ initial }}</span>
           </router-link>
         </header>
-        <nav class="phone-dock" aria-label="手机导航">
+        <nav v-if="!focused" class="phone-dock" aria-label="手机导航">
           <router-link
             v-for="item in primary"
             :key="item.url"
             :to="item.url"
             class="nav-entry"
             :class="{ selected: active === item.url }"
+            :aria-current="active === item.url ? 'page' : undefined"
           >
-            <el-icon><component :is="item.icon" /></el-icon>
+            <StudioIcon :name="item.icon" />
             {{ item.label }}
           </router-link>
           <button
@@ -92,16 +105,17 @@
               :to="item.url"
               class="nav-entry"
               :class="{ selected: active === item.url }"
+              :aria-current="active === item.url ? 'page' : undefined"
               @click="open = false"
             >
-              <el-icon><component :is="item.icon" /></el-icon>
+              <StudioIcon :name="item.icon" />
               {{ item.label }}
             </router-link>
           </nav>
           <AppearancePicker />
         </el-drawer>
       </template>
-      <main class="console-page" :class="'route-' + String(route.name)">
+      <main id="main-content" ref="pageRoot" class="console-page" tabindex="-1" :class="'route-' + String(route.name)">
         <router-view />
       </main>
     </div>
@@ -109,15 +123,17 @@
 </template>
 
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
-import { ArrowDown, Files, DataAnalysis, List, MoreFilled, Monitor, Setting, User } from '@element-plus/icons-vue'
+import { MoreFilled } from '@element-plus/icons-vue'
 import zhCn from 'element-plus/es/locale/lang/zh-cn'
 import { request } from '@/api/client'
 import { getProjectId } from '@/api/session'
 import { useAppearance } from '@/composables/useAppearance'
 import { useCompactTable } from '@/composables/useCompactTable'
 import { sidebarCollapsed, taskCount, projectLabel, accountLabel } from '@/composables/workspace'
+import QuickJump from './components/QuickJump.vue'
+import StudioIcon from './components/StudioIcon.vue'
 import SidebarToggle from './components/SidebarToggle.vue'
 import BrandMark from './components/BrandMark.vue'
 import AppearancePicker from './components/AppearancePicker.vue'
@@ -130,16 +146,49 @@ const route = useRoute()
 const signedInPage = computed(() => !!route.name && route.name !== 'login')
 const open = ref(false)
 const phone = useCompactTable(700)
+const focused = computed(() => phone.value &&
+  ['approval', 'task-create', 'workflow-new', 'workflow-edit'].includes(String(route.name)))
+
+// 软键盘会缩小可视区而不改变布局视口。放大浏览器时保留原生缩放与滚动。
+function updateViewport() {
+  const area = window.visualViewport
+  const root = document.documentElement
+  if (area && area.scale === 1 && area.height < window.innerHeight - 80) {
+    root.style.setProperty('--visible-height', area.height + 'px')
+    root.style.setProperty('--visible-top', area.offsetTop + 'px')
+    root.classList.add('keyboard-visible')
+  } else {
+    root.style.removeProperty('--visible-height')
+    root.style.removeProperty('--visible-top')
+    root.classList.remove('keyboard-visible')
+  }
+}
+onMounted(() => {
+  updateViewport()
+  window.visualViewport?.addEventListener('resize', updateViewport)
+  window.visualViewport?.addEventListener('scroll', updateViewport)
+})
+onBeforeUnmount(() => {
+  window.visualViewport?.removeEventListener('resize', updateViewport)
+  window.visualViewport?.removeEventListener('scroll', updateViewport)
+})
+const pageRoot = ref<HTMLElement>()
+function skipToMain() {
+  const root = pageRoot.value
+  if (!root) return
+  root.focus({ preventScroll: true })
+  window.scrollTo(0, 0)
+}
 const projectName = computed(() => projectLabel.value || '选择项目')
 const initial = computed(() => Array.from(accountLabel.value.trim())[0]?.toUpperCase() || '我')
 const links = [
-  { url: '/tasks', label: '任务', icon: List, group: '工作区' },
-  { url: '/workflows', label: '工作流', icon: Files },
-  { url: '/browsers', label: '浏览器会话', icon: Monitor },
-  { url: '/profiles', label: '登录档案', icon: User, group: '管理' },
-  { url: '/evaluation', label: '评测中心', icon: DataAnalysis },
-  { url: '/settings', label: '项目设置', icon: Setting },
-]
+  { url: '/tasks', label: '任务', icon: 'tasks', group: '工作区' },
+  { url: '/workflows', label: '工作流', icon: 'flow' },
+  { url: '/browsers', label: '浏览器会话', icon: 'monitor' },
+  { url: '/profiles', label: '登录档案', icon: 'user', group: '管理' },
+  { url: '/evaluation', label: '评测中心', icon: 'chart' },
+  { url: '/settings', label: '项目设置', icon: 'gear' },
+] as const
 const primary = links.slice(0, 3)
 const secondary = links.slice(3)
 const active = computed(() =>
@@ -155,8 +204,31 @@ watch(
     document.title =
       (links.find((item) => item.url === route.path)?.label || route.meta.title || '控制台') + ' · Mini Browser'
     window.scrollTo(0, 0)
+    pageRoot.value?.scrollTo(0, 0)
   },
   { immediate: true },
+)
+// 页面切换（含会话列表 ⇄ 观看态这一处同路径视图切换）后，让键盘与读屏用户从新页面标题继续。
+// 同一视图内的查询参数变化（筛选、分页等）不抢焦点。
+const focusContext = computed(() => {
+  const live = route.name === 'browsers' && String(route.query.sessionId ?? '').trim() !== ''
+  return `${route.path}|${live ? 'live' : ''}`
+})
+watch(
+  focusContext,
+  async (_, from) => {
+    if (!from) return
+    await nextTick()
+    const root = pageRoot.value
+    if (!root) return
+    const heading = root.querySelector<HTMLElement>('h1')
+    if (heading) {
+      heading.setAttribute('tabindex', '-1')
+      heading.focus({ preventScroll: true })
+    } else {
+      root.focus({ preventScroll: true })
+    }
+  },
 )
 
 // 设置页已有账号和项目请求，直接同步其结果，切换账号时清空旧的展示值。

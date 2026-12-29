@@ -295,6 +295,12 @@ export interface SnapshotRef {
   /** 预签名 URL，默认 300 秒有效。**过期后不能续期**：存证帧调 POST /media/{key}/re-sign 换一条新地址；临时截图重新观察即可，不必换签 */
   url: string
   capturedAt: number
+  /** **增量字段（可空）**。对象字节数，M2 落盘时就有，直接透出。M3 的 RunArtifact.sizeBytes 是必填项，v0.1 早期这里没给，导致 M3 只能写死 0、产物列表永远显示「0 字节」。老调用方不认识本字段也不受影响 */
+  sizeBytes?: number
+  /** **增量字段（可空）**。从 JPEG 的 SOF 段读出，不解码像素。读不出时**整个字段不出现**，调用方按「未知」跳过，不要当 0 —— 0 会被前端当真渲染成 0 宽 */
+  width?: number
+  /** **增量字段（可空）**，语义同 width */
+  height?: number
 }
 
 export interface WsTicket {
@@ -416,6 +422,10 @@ export interface RunDetail {
   sessionStatus?: SessionStatus
   /** 控制锁 CAS 版本，接管/确认/归还都拿它比对，不符 409 */
   controlVersion: number
+  /** 当前待确认的 confirm.request 事件序号，非待确认或无法匹配时为空 */
+  pendingConfirmSeq?: number | null
+  /** 结果是否在保存时被截断 */
+  resultTruncated?: boolean
   stepsUsed?: number
   maxSteps?: number
   budgetTokens?: number
@@ -483,6 +493,8 @@ export interface ConfirmRequest {
   note?: string
   /** 沿用 C2 的 session 控制权版本号（WAITING_CONFIRM 时由 ask_human 的 M2 transferControl(agent_handover) 下发并镜像到 run；确认门人工接管不递增版本），不是 run 自身的版本；本字段只用于防误点，不匹配返 409 session-version-conflict */
   controlVersion: number
+  /** 用户核对的 confirm.request 事件序号，过期返回 409。迁移期间兼容旧客户端 */
+  expectedConfirmSeq?: number
 }
 
 export interface ConfirmResponse {

@@ -2,42 +2,17 @@
   <div class="replay-page">
     <header class="console-heading">
       <div class="console-actions">
-        <router-link :to="{ name: 'task-detail', params: { id: taskId } }" aria-label="返回任务详情">
+        <router-link class="back-link" :to="{ name: 'task-detail', params: { id: taskId } }" aria-label="返回任务详情">
           ← 任务详情
         </router-link>
         <h1>任务回放</h1>
         <el-tag v-if="summary" :type="statusMeta.tag">{{ statusMeta.label }}</el-tag>
       </div>
-      <el-button :loading="loading" @click="load">刷新</el-button>
+      <el-button class="refresh-btn" :loading="loading" @click="load">刷新</el-button>
     </header>
 
-    <el-alert v-if="error" :title="error" type="error" :closable="false" show-icon />
-
-    <template v-if="!loading && !error && !summary">
-      <el-empty :description="emptyText">
-        <el-button type="primary" @click="load">重新加载</el-button>
-      </el-empty>
-    </template>
-
-    <template v-if="summary">
-      <el-alert
-        v-if="summary.replayStatus !== 'READY'"
-        :title="statusMeta.description"
-        :type="summary.replayStatus === 'FAILED' ? 'error' : 'warning'"
-        :closable="false"
-        show-icon
-      >
-        <template #default>
-          <span v-if="summary.replayStatus === 'FAILED'">
-            {{ summary.recording?.errorMessage ?? '录像生成失败' }}
-          </span>
-          <span v-else-if="summary.replayStatus === 'RECORDING'">
-            当前可查看事件，页面每 1 秒自动刷新；录制完成后将自动接上关键帧。
-          </span>
-          <span v-else>暂时无法播放录像，仍可查看运行记录与事件。</span>
-        </template>
-      </el-alert>
-
+    <div v-if="error || warnings.length > 0" class="notices">
+      <el-alert v-if="error" :title="error" type="error" :closable="false" show-icon />
       <el-alert
         v-for="warning in warnings"
         :key="warning"
@@ -46,8 +21,49 @@
         :closable="false"
         show-icon
       />
+    </div>
 
-      <div class="summary-strip surface">
+    <section
+      v-if="loading && !summary"
+      class="state-loading surface"
+      aria-busy="true"
+      aria-label="正在加载任务回放"
+    >
+      <el-skeleton animated :rows="6" />
+    </section>
+
+    <section
+      v-else-if="!error && !summary"
+      class="state-empty surface"
+      aria-live="polite"
+    >
+      <span class="state-icon" aria-hidden="true">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+          <rect x="3" y="4.5" width="18" height="15" rx="3.5" />
+          <path d="M10 9.2l4.6 2.8-4.6 2.8V9.2z" fill="currentColor" stroke="none" />
+        </svg>
+      </span>
+      <h2 class="state-title">{{ emptyText }}</h2>
+      <p class="state-desc">{{ emptyHint }}</p>
+      <el-button type="primary" @click="load">重新加载</el-button>
+    </section>
+
+    <template v-if="summary">
+      <div
+        v-if="summary.replayStatus === 'RECORDING'"
+        class="state-notice is-live"
+        role="status"
+      >
+        <span class="notice-icon" aria-hidden="true">
+          <span class="notice-live-dot" />
+        </span>
+        <div class="notice-copy">
+          <p class="notice-title">{{ statusMeta.description }}</p>
+          <p class="notice-desc">当前可查看事件，页面每 1 秒自动刷新；录制完成后将自动接上关键帧。</p>
+        </div>
+      </div>
+
+      <div class="summary-strip" aria-label="回放摘要">
         <div class="metric">
           <span>任务状态</span>
           <strong>{{ statusLabel[summary.run.status] || summary.run.status }}</strong>
@@ -68,7 +84,33 @@
 
       <div class="replay-layout">
         <div class="replay-frame">
+          <div
+            v-if="replayUnavailable"
+            class="replay-unavailable"
+            :role="summary.replayStatus === 'FAILED' ? 'alert' : 'status'"
+          >
+            <span class="unavailable-mark" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+                <rect x="3" y="4.5" width="18" height="15" rx="3.5" />
+                <path d="M10 9.2l4.6 2.8-4.6 2.8V9.2z" fill="currentColor" stroke="none" />
+              </svg>
+            </span>
+            <p class="unavailable-title">{{ statusMeta.description }}</p>
+            <p class="unavailable-desc">
+              <template v-if="summary.replayStatus === 'FAILED'">
+                {{ summary.recording?.errorMessage ? summary.recording.errorMessage + '。' : '' }}事件时间轴与证据仍可核对。
+              </template>
+              <template v-else>{{ frameEmptyText }}。事件时间轴与证据仍可核对。</template>
+            </p>
+            <router-link
+              class="unavailable-action"
+              :to="{ name: 'task-detail', params: { id: taskId } }"
+            >
+              返回任务详情
+            </router-link>
+          </div>
           <FrameViewer
+            v-else
             :frame="currentFrame"
             :frame-index="selectedFrameIndex"
             :frame-count="manifest?.frames.length ?? 0"
@@ -139,7 +181,7 @@ import FrameViewer from './components/FrameViewer.vue'
 const statusLabel: Record<string, string> = {
   CREATED: '已创建', QUEUED: '排队中', RUNNING: '运行中', WAITING_CONFIRM: '待确认',
   WAITING_HUMAN: '人工接管中', WAITING_CONFIG: '需重新配置', FAILED: '已失败',
-  SUCCEEDED: '已完成', STOPPED: '已停止',
+  SUCCEEDED: '运行已结束', STOPPED: '已停止',
 }
 const route = useRoute()
 const taskId = computed(() => {
@@ -176,6 +218,15 @@ const statusMeta = computed(() => {
   }
   return replayStatusMeta(summary.value.replayStatus)
 })
+
+const replayUnavailable = computed(() => {
+  const status = summary.value?.replayStatus
+  return status === 'DISABLED' || status === 'NO_SESSION' || status === 'FAILED' || status === 'EXPIRED'
+})
+
+const emptyHint = computed(() => (emptyText.value === '该任务还没有运行记录'
+  ? '任务开始运行后，这里会展示关键帧与事件时间轴。'
+  : '可以重新加载，或返回任务详情确认运行状态。'))
 
 const selectedEvent = computed(
   () => events.value.find(event => event.seq === selectedSeq.value) ?? null,
@@ -495,44 +546,329 @@ onBeforeUnmount(() => poller.stop())
 
 <style scoped>
 .replay-page {
-  display: grid;
-  gap: 15px;
-  grid-template-columns: minmax(0, 1fr);
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  min-width: 0;
 }
 .console-heading {
   margin: 0;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px 12px;
+}
+.refresh-btn:not(.is-link, .is-text) {
+  flex: none;
+  margin-left: auto;
+  --el-button-bg-color: var(--paper);
+  --el-button-hover-bg-color: color-mix(in srgb, var(--ink) 5%, var(--paper));
+  --el-button-active-bg-color: color-mix(in srgb, var(--ink) 9%, var(--paper));
+  --el-button-border-color: transparent;
+  --el-button-hover-border-color: transparent;
+  --el-button-text-color: var(--ink);
+  --el-button-hover-text-color: var(--ink);
+  background: var(--paper);
+  border-color: transparent;
+  color: var(--ink);
+  box-shadow: 0 0 0 1px var(--line), 0 1px 2px rgba(0, 0, 0, 0.03);
+}
+.refresh-btn:not(.is-disabled):hover {
+  background: color-mix(in srgb, var(--ink) 5%, var(--paper));
 }
 .console-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  row-gap: 8px;
+  min-width: 0;
+}
+.back-link {
+  display: inline-flex;
+  align-items: center;
+  min-height: 32px;
+  margin-left: -4px;
+  padding: 4px 10px 4px 8px;
+  border-radius: var(--radius-pill);
+  color: var(--action-text);
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 1.4;
+  white-space: nowrap;
+  transition: background-color 0.18s var(--ease-out);
+}
+.back-link:hover {
+  background: var(--action-soft);
+}
+.notices {
+  display: grid;
+  gap: 10px;
+}
+.notices :deep(.el-alert) {
+  border-radius: var(--radius-md);
+}
+.state-loading {
+  padding: 30px 26px;
+}
+.state-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: 56px 24px 60px;
+  text-align: center;
+}
+.state-icon {
+  display: grid;
+  place-items: center;
+  width: 56px;
+  height: 56px;
+  margin-bottom: 16px;
+  border-radius: 50%;
+  background: var(--action-soft);
+  color: var(--action-text);
+}
+.state-icon svg {
+  width: 26px;
+  height: 26px;
+}
+.state-title {
+  margin: 0;
+  color: var(--ink);
+  font-size: 19px;
+  font-weight: 600;
+  line-height: 1.4;
+  letter-spacing: 0;
+}
+.state-desc {
+  max-width: 340px;
+  margin: 8px 0 22px;
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.6;
+}
+.state-notice {
+  display: flex;
+  align-items: flex-start;
   gap: 12px;
+  padding: 13px 16px;
+  border-radius: var(--radius-md);
+  background: var(--paper);
+  box-shadow: inset 0 0 0 1px var(--line);
+}
+.state-notice.is-live {
+  background: color-mix(in srgb, var(--action) 5%, var(--paper));
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--action) 14%, transparent);
+}
+.state-notice.is-warning {
+  background: color-mix(in srgb, var(--el-color-warning) 6%, var(--paper));
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--el-color-warning) 18%, transparent);
+}
+.state-notice.is-danger {
+  background: color-mix(in srgb, var(--el-color-danger) 6%, var(--paper));
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--el-color-danger) 18%, transparent);
+}
+.notice-icon {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+  background: var(--soft);
+  color: var(--muted);
+}
+.notice-icon svg {
+  width: 18px;
+  height: 18px;
+}
+.state-notice.is-live .notice-icon {
+  background: var(--action-soft);
+  color: var(--action-text);
+}
+.state-notice.is-warning .notice-icon {
+  background: color-mix(in srgb, var(--el-color-warning) 12%, var(--paper));
+  color: var(--el-color-warning);
+}
+.state-notice.is-danger .notice-icon {
+  background: color-mix(in srgb, var(--el-color-danger) 12%, var(--paper));
+  color: var(--el-color-danger);
+}
+.notice-copy {
+  min-width: 0;
+  padding-top: 1px;
+}
+.notice-title {
+  margin: 0;
+  color: var(--ink);
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1.45;
+  letter-spacing: 0;
+}
+.notice-desc {
+  margin: 2px 0 0;
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.55;
+}
+.notice-live-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--action);
+  box-shadow: 0 0 0 4px color-mix(in srgb, var(--action) 18%, transparent);
+  animation: v7-live-pulse 1.8s ease-in-out infinite;
+}
+@keyframes v7-live-pulse {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.45;
+  }
 }
 .summary-strip {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 14px;
-  padding: 14px;
+  gap: 10px 24px;
+  padding: 13px 2px;
+  border-top: 1px solid var(--line);
+  border-bottom: 1px solid var(--line);
 }
 .metric {
-  flex-wrap: wrap;
-  overflow-wrap: anywhere;
   display: flex;
-  align-items: baseline;
-  gap: 10px;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
 }
-.metric span,
-.ids {
+.metric span {
   color: var(--muted);
-  font-size: 13px;
+  font-size: 12px;
+  line-height: 1.4;
+  letter-spacing: 0;
+}
+.metric strong {
+  color: var(--ink);
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 1.35;
+  letter-spacing: 0;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
 }
 .ids {
+  padding: 0 2px;
+  color: var(--muted);
+  font-size: 12.5px;
   overflow-wrap: anywhere;
 }
 .ids summary {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 32px;
+  color: var(--muted);
+  font-weight: 500;
+  list-style: none;
   cursor: pointer;
+}
+.ids summary::-webkit-details-marker {
+  display: none;
+}
+.ids summary::marker {
+  content: '';
+}
+.ids summary::before {
+  content: '';
+  width: 6px;
+  height: 6px;
+  margin-left: 2px;
+  border-right: 1.5px solid currentColor;
+  border-bottom: 1.5px solid currentColor;
+  transform: rotate(-45deg);
+  transition: transform 0.2s var(--ease-out);
+}
+.ids[open] summary::before {
+  transform: rotate(45deg);
+}
+.ids p {
+  margin: 6px 0 0;
+  padding: 8px 12px;
+  border-radius: 10px;
+  background: var(--soft);
+  color: var(--muted);
+  font-family: var(--mono);
+  font-size: 12px;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+.ids p + p {
+  margin-top: 4px;
+}
+.replay-unavailable {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  padding: 36px 24px 32px;
+  border-radius: var(--radius-md);
+  background: var(--soft);
+  box-shadow: inset 0 0 0 1px var(--line);
+  text-align: center;
+}
+.unavailable-mark {
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  margin-bottom: 4px;
+  border-radius: 50%;
+  background: var(--paper);
+  color: var(--muted);
+}
+.unavailable-mark svg {
+  width: 22px;
+  height: 22px;
+}
+.unavailable-title {
+  margin: 0;
+  color: var(--ink);
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 1.45;
+  letter-spacing: 0;
+}
+.unavailable-desc {
+  max-width: 360px;
+  margin: 0;
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.6;
+}
+.unavailable-action {
+  display: inline-flex;
+  align-items: center;
+  min-height: 36px;
+  margin-top: 10px;
+  padding: 0 16px;
+  border-radius: var(--radius-pill);
+  background: var(--paper);
+  box-shadow: inset 0 0 0 1px var(--line);
+  color: var(--action-text);
+  font-size: 13px;
+  font-weight: 600;
+  text-decoration: none;
+  transition: background-color 0.16s var(--ease-out);
+}
+.unavailable-action:hover {
+  background: var(--action-soft);
 }
 .replay-layout {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) clamp(320px, 29vw, 440px);
-  gap: 16px;
+  grid-template-columns: minmax(0, 1fr) clamp(320px, 28vw, 400px);
+  gap: 20px;
   align-items: start;
 }
 .replay-layout > * {
@@ -541,35 +877,69 @@ onBeforeUnmount(() => poller.stop())
 }
 .replay-events {
   grid-area: 1 / 2 / 3;
-}
-.replay-events :deep(.el-card__body) {
-  max-height: 68vh;
-  overflow-y: auto;
-}
-.replay-layout :deep(.el-card__header) {
-  padding: 12px 16px;
-  font-weight: 600;
-  background: var(--soft);
-}
-.replay-layout :deep(.el-card__body) {
-  padding: 14px;
+  position: sticky;
+  top: 24px;
+  align-self: start;
 }
 @media (max-width: 1110px) {
   .replay-layout {
     grid-template-columns: minmax(0, 1fr);
+    gap: 18px;
   }
   .replay-events {
     grid-area: auto;
-  }
-  .replay-events :deep(.el-card__body) {
-    max-height: 40vh;
+    position: static;
   }
   .summary-strip {
     grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px 20px;
   }
-  .metric {
-    flex-wrap: wrap;
-    gap: 5px;
+}
+@media (max-width: 820px) {
+  .replay-page {
+    gap: 16px;
+  }
+  .summary-strip {
+    padding: 12px 2px;
+  }
+  .state-loading {
+    padding: 22px 18px;
+  }
+  .state-empty {
+    padding: 40px 18px 44px;
+  }
+  .state-notice {
+    padding: 12px 14px;
+  }
+  .notice-icon {
+    width: 30px;
+    height: 30px;
+  }
+  .ids p {
+    padding: 8px 10px;
+  }
+}
+@media (max-width: 700px) {
+  .replay-page .console-heading :deep(.el-button) {
+    min-height: 44px;
+  }
+  .back-link {
+    min-height: 44px;
+    padding: 4px 12px 4px 8px;
+  }
+  .ids summary {
+    min-height: 44px;
+  }
+  .replay-page .state-empty :deep(.el-button) {
+    min-height: 44px;
+  }
+  .unavailable-action {
+    min-height: 44px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .notice-live-dot {
+    animation: none;
   }
 }
 </style>

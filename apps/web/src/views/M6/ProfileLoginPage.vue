@@ -5,7 +5,7 @@
         <h1>更新登录档案</h1>
         <p v-if="profile">{{ profile.name }} · v{{ profile.currentVersion }}</p>
       </div>
-      <el-button @click="goBack">返回档案列表</el-button>
+      <el-button class="back-btn" @click="goBack">返回档案列表</el-button>
     </header>
     <el-alert
       v-if="!hasProject"
@@ -19,124 +19,207 @@
     <template v-else>
       <el-alert v-if="errorText" :title="errorText" type="error" :closable="false" show-icon class="notice" />
 
-      <el-descriptions v-if="profile" :column="compact ? 1 : 4" border size="small" class="summary surface">
-        <el-descriptions-item label="名称">{{ profile.name }}</el-descriptions-item>
-        <el-descriptions-item label="站点">{{ profile.site || '-' }}</el-descriptions-item>
-        <el-descriptions-item label="状态">
-          <el-tag :type="statusInfo(profile.status).type" size="small">
-            {{ statusInfo(profile.status).label }}
-          </el-tag>
-        </el-descriptions-item>
-        <el-descriptions-item label="版本">v{{ profile.currentVersion }}</el-descriptions-item>
-      </el-descriptions>
+      <section v-if="profile" class="profile-strip surface" aria-label="档案摘要">
+        <span class="profile-avatar" aria-hidden="true"><StudioIcon name="user" /></span>
+        <dl class="profile-facts">
+          <div class="fact fact-name">
+            <dt>名称</dt>
+            <dd>{{ profile.name }}</dd>
+          </div>
+          <div class="fact fact-site">
+            <dt>站点</dt>
+            <dd>{{ profile.site || '-' }}</dd>
+          </div>
+          <div class="fact fact-status">
+            <dt>状态</dt>
+            <dd>
+              <el-tag :type="statusInfo(profile.status).type" size="small">
+                {{ statusInfo(profile.status).label }}
+              </el-tag>
+            </dd>
+          </div>
+          <div class="fact fact-version">
+            <dt>版本</dt>
+            <dd>v{{ profile.currentVersion }}</dd>
+          </div>
+        </dl>
+      </section>
 
-      <el-alert
-        title="创建会话后，接管浏览器完成登录，再导出并保存登录态。"
-        description="每次会话只能导出一次。保存失败时请重试保存。"
-        type="info"
-        :closable="false"
-        show-icon
-        class="notice"
-      />
-      <el-alert
-        v-if="loginModeNote"
-        :title="loginModeNote"
-        type="info"
-        :closable="false"
-        show-icon
-        class="notice"
-      />
-
-      <el-form label-width="120px" class="login-form surface" @submit.prevent>
-        <el-form-item label="1. 目标站点">
-          <el-input
-            v-model="loginUrl"
-            :disabled="hasSession || creating"
-            placeholder="例如 https://example.com 或 example.com"
-            clearable
-          />
-          <div class="form-hint">会话创建后无法更改起始站点。支持单点登录跨域跳转。</div>
-        </el-form-item>
-        <el-form-item>
-          <el-button
-            type="primary"
-            :loading="creating"
-            :disabled="!profile || hasSession || loadingProfile"
-            @click="startLoginSession"
-          >
-            创建登录会话
-          </el-button>
-          <el-button :disabled="!hasSession || !canStop" :loading="stopping" @click="stopLoginSession">
-            {{ saved ? '停止会话' : '取消并停止会话' }}
-          </el-button>
-        </el-form-item>
-      </el-form>
-
-      <el-alert
-        v-if="hasSession"
-        :title="`登录会话 ${sessionId}`"
-        :type="sessionReady ? (controlHolder === 'HUMAN' ? 'success' : 'warning') : 'info'"
-        :description="sessionDescription"
-        :closable="false"
-        show-icon
-        class="notice"
-      />
-
-      <div class="login-session surface">
-        <h2>2. 接管浏览器并完成登录</h2>
-        <p v-if="!hasSession" class="form-hint">创建会话后，浏览器画面会出现在这里。</p>
-        <div v-if="hasSession && !stageReady" v-loading="true" class="waiting">正在启动浏览器会话…</div>
-        <SessionStage
-          v-if="hasSession && stageReady"
-          :session-id="sessionId"
-          :project-id="projectId"
-          :auto-connect="true"
-        />
-      </div>
-
-      <el-form label-width="120px" class="login-form surface" @submit.prevent>
-        <el-form-item label="3. 登录态">
-          <el-button type="success" :loading="exporting" :disabled="!canExport" @click="exportLoginState">
-            {{ exported ? '已导出' : '导出登录态' }}
-          </el-button>
-          <el-button type="primary" :loading="saving" :disabled="!canSave" @click="saveLoginState">
-            {{ saveFailed ? '重试保存登录态' : '保存登录态' }}
-          </el-button>
-          <span class="form-hint">
-            <template v-if="saved">已保存到 v{{ profile?.currentVersion }}</template>
-            <template v-else-if="exported">已导出，请点击「保存登录态」</template>
-            <template v-else>接管浏览器后可导出</template>
+      <section class="wizard surface" aria-label="登录向导">
+        <div class="wizard-head">
+          <div class="wizard-intro">
+            <h2>登录向导</h2>
+            <p>创建会话后，接管浏览器完成登录，再导出并保存登录态。每次会话只能导出一次。保存失败时请重试保存。</p>
+          </div>
+          <span class="progress-pill" :class="{ 'is-done': allDone }" role="status" aria-live="polite">
+            <span class="progress-text">{{ progressText }}</span>
+            <span class="progress-bars" aria-hidden="true">
+              <i v-for="n in 4" :key="n" :class="{ 'is-on': n <= activeStep }" />
+            </span>
           </span>
-        </el-form-item>
-        <el-form-item label="4. 停止并验证">
-          <el-button type="primary" :loading="verifying" :disabled="!saved || verifying" @click="verifyAfterLogin">
-            停止会话并验证
-          </el-button>
-          <span class="form-hint">验证时会创建临时浏览器会话。</span>
-        </el-form-item>
-      </el-form>
+        </div>
 
-      <el-alert
-        v-if="verifyResult"
-        :title="`验证结果：${VERIFY_RESULT_LABEL[verifyResult.result]}；档案状态：${statusInfo(verifyResult.profileStatus).label}`"
-        :type="
-          verifyResult.result === 'LOGGED_IN'
-            ? 'success'
-            : verifyResult.result === 'LOGIN_REQUIRED'
-              ? 'warning'
-              : 'info'
-        "
-        :closable="false"
-        show-icon
-        class="notice"
-      />
+        <ol class="steps" aria-label="更新登录档案步骤">
+          <li class="step" :class="'is-' + step1State" :aria-current="step1State === 'current' ? 'step' : undefined">
+            <div class="step-rail" aria-hidden="true">
+              <span class="step-dot">{{ step1State === 'done' ? '✓' : '1' }}</span>
+            </div>
+            <div class="step-content">
+              <div class="step-head">
+                <h3 class="step-title"><span class="sr-only">步骤 1：</span>目标站点</h3>
+                <span class="step-state">{{ STATE_LABEL[step1State] }}</span>
+              </div>
+              <el-form label-position="top" class="step-form" @submit.prevent>
+                <el-form-item label="目标站点" class="target-field">
+                  <el-input
+                    v-model="loginUrl"
+                    :disabled="hasSession || creating"
+                    placeholder="例如 https://example.com 或 example.com"
+                    clearable
+                  />
+                  <div class="form-hint">会话创建后无法更改起始站点。支持单点登录跨域跳转。</div>
+                </el-form-item>
+                <div class="step-actions">
+                  <el-button
+                    :type="!hasSession ? 'primary' : 'default'"
+                    :loading="creating"
+                    :disabled="!profile || hasSession || loadingProfile"
+                    @click="startLoginSession"
+                  >
+                    创建登录会话
+                  </el-button>
+                  <el-button :disabled="!hasSession || !canStop" :loading="stopping" @click="stopLoginSession">
+                    {{ saved ? '停止会话' : '取消并停止会话' }}
+                  </el-button>
+                </div>
+              </el-form>
+            </div>
+          </li>
+
+          <li class="step" :class="'is-' + step2State" :aria-current="step2State === 'current' ? 'step' : undefined">
+            <div class="step-rail" aria-hidden="true">
+              <span class="step-dot">{{ step2State === 'done' ? '✓' : '2' }}</span>
+            </div>
+            <div class="step-content">
+              <div class="step-head">
+                <h3 class="step-title"><span class="sr-only">步骤 2：</span>接管浏览器并完成登录</h3>
+                <span class="step-state">{{ STATE_LABEL[step2State] }}</span>
+              </div>
+              <p v-if="!hasSession" class="step-empty">
+                <span class="empty-icon" aria-hidden="true"><StudioIcon name="monitor" /></span>
+                <span>创建会话后，浏览器画面会出现在这里。</span>
+              </p>
+              <template v-if="hasSession">
+                <el-alert
+                  v-if="loginModeNote"
+                  :title="loginModeNote"
+                  type="info"
+                  :closable="false"
+                  show-icon
+                  class="inline-note"
+                />
+                <div class="session-state" :class="'is-' + sessionTone" role="status">
+                  <span class="session-pulse" aria-hidden="true"></span>
+                  <div class="session-state-copy">
+                    <strong class="session-state-title">{{ sessionStateLabel }}</strong>
+                    <span class="session-state-desc">{{ sessionDescription }}</span>
+                    <code class="session-id">登录会话 {{ sessionId }}</code>
+                  </div>
+                </div>
+                <div v-if="!stageReady" v-loading="true" class="waiting">正在启动浏览器会话…</div>
+                <div v-else class="stage-wrap">
+                  <SessionStage
+                    :session-id="sessionId"
+                    :project-id="projectId"
+                    :auto-connect="true"
+                  />
+                </div>
+              </template>
+            </div>
+          </li>
+
+          <li class="step" :class="'is-' + step3State" :aria-current="step3State === 'current' ? 'step' : undefined">
+            <div class="step-rail" aria-hidden="true">
+              <span class="step-dot">{{ step3State === 'done' ? '✓' : '3' }}</span>
+            </div>
+            <div class="step-content">
+              <div class="step-head">
+                <h3 class="step-title"><span class="sr-only">步骤 3：</span>登录态</h3>
+                <span class="step-state">{{ STATE_LABEL[step3State] }}</span>
+              </div>
+              <div class="step-actions">
+                <el-button
+                  :type="canExport ? 'primary' : 'default'"
+                  :loading="exporting"
+                  :disabled="!canExport"
+                  @click="exportLoginState"
+                >
+                  {{ exported ? '已导出' : '导出登录态' }}
+                </el-button>
+                <el-button
+                  :type="canSave ? 'primary' : 'default'"
+                  :loading="saving"
+                  :disabled="!canSave"
+                  @click="saveLoginState"
+                >
+                  {{ saveFailed ? '重试保存登录态' : '保存登录态' }}
+                </el-button>
+              </div>
+              <p class="form-hint" :class="{ 'is-saved': saved, 'is-ready': exported && !saved }" role="status">
+                <template v-if="saved">已保存到 v{{ profile?.currentVersion }}</template>
+                <template v-else-if="exported">已导出，请点击「保存登录态」</template>
+                <template v-else>接管浏览器后可导出</template>
+              </p>
+            </div>
+          </li>
+
+          <li
+            class="step"
+            :class="'is-' + step4State"
+            :aria-current="step4State === 'current' ? 'step' : undefined"
+          >
+            <div class="step-rail" aria-hidden="true">
+              <span class="step-dot">{{ step4State === 'done' ? '✓' : step4State === 'attention' ? '!' : '4' }}</span>
+            </div>
+            <div class="step-content">
+              <div class="step-head">
+                <h3 class="step-title"><span class="sr-only">步骤 4：</span>停止并验证</h3>
+                <span class="step-state">{{ STATE_LABEL[step4State] }}</span>
+              </div>
+              <div class="step-actions">
+                <el-button
+                  :type="saved && !verifyResult ? 'primary' : 'default'"
+                  :loading="verifying"
+                  :disabled="!saved || verifying"
+                  @click="verifyAfterLogin"
+                >
+                  停止会话并验证
+                </el-button>
+              </div>
+              <p class="form-hint">验证时会创建临时浏览器会话。</p>
+              <el-alert
+                v-if="verifyResult"
+                :title="`验证结果：${VERIFY_RESULT_LABEL[verifyResult.result]}；档案状态：${statusInfo(verifyResult.profileStatus).label}`"
+                :type="
+                  verifyResult.result === 'LOGGED_IN'
+                    ? 'success'
+                    : verifyResult.result === 'LOGIN_REQUIRED'
+                      ? 'warning'
+                      : 'info'
+                "
+                :closable="false"
+                show-icon
+                class="inline-note"
+              />
+            </div>
+          </li>
+        </ol>
+      </section>
     </template>
   </div>
 </template>
 
 <script setup lang="ts">
-import { useCompactTable } from '@/composables/useCompactTable'
-
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
@@ -149,6 +232,7 @@ import type {
 } from '@contracts/types'
 import { ApiError } from '@/api/client'
 import { getProjectId } from '@/api/session'
+import StudioIcon from '@/components/StudioIcon.vue'
 import SessionStage from '@/views/M2/SessionStage.vue'
 import { createSession, stopSession } from '@/views/M2/api'
 import {
@@ -183,6 +267,15 @@ const VERIFY_RESULT_LABEL: Record<VerifyProfileResult['result'], string> = {
   LOGGED_IN: '已登录',
   LOGIN_REQUIRED: '需要登录',
   UNKNOWN: '无法判断',
+}
+
+type StepState = 'done' | 'current' | 'pending' | 'attention'
+
+const STATE_LABEL: Record<StepState, string> = {
+  done: '已完成',
+  current: '进行中',
+  pending: '待开始',
+  attention: '需处理',
 }
 
 const route = useRoute()
@@ -235,6 +328,37 @@ const canSave = computed(
 const canStop = computed(
   () => hasSession.value && !(exported.value && !saved.value) && !verifying.value,
 )
+
+/** 四步向导的视觉状态：只由现有流程状态派生，不改变任何可用条件。 */
+const step1State = computed<StepState>(() =>
+  hasSession.value || exported.value || saved.value || verifyResult.value ? 'done' : 'current',
+)
+const step2State = computed<StepState>(() =>
+  exported.value || saved.value ? 'done' : hasSession.value ? 'current' : 'pending',
+)
+const step3State = computed<StepState>(() => (saved.value ? 'done' : exported.value ? 'current' : 'pending'))
+const step4State = computed<StepState>(() => {
+  if (verifyResult.value?.result === 'LOGGED_IN') return 'done'
+  if (verifyResult.value) return 'attention'
+  return saved.value ? 'current' : 'pending'
+})
+const activeStep = computed(() => {
+  if (saved.value) return 4
+  if (exported.value) return 3
+  if (hasSession.value) return 2
+  return 1
+})
+const allDone = computed(() => verifyResult.value?.result === 'LOGGED_IN')
+const progressText = computed(() => (allDone.value ? '全部完成' : `步骤 ${activeStep.value} / 4`))
+const sessionTone = computed<'info' | 'success' | 'warning'>(() => {
+  if (!sessionReady.value) return 'info'
+  return controlHolder.value === 'HUMAN' ? 'success' : 'warning'
+})
+const sessionStateLabel = computed(() => {
+  if (!sessionReady.value) return '正在启动浏览器会话'
+  if (controlHolder.value === 'HUMAN') return '已连接 · 人机接管中'
+  return '已连接 · 等待接管控制'
+})
 
 let pollTimer: number | undefined
 let pollSeq = 0
@@ -641,88 +765,622 @@ onBeforeUnmount(() => {
   if (id) void stopSessionQuietly(id).catch(() => {})
   exportedState.value = null
 })
-const compact = useCompactTable(1070)
 </script>
 
 <style scoped>
 .profile-login-page {
-  max-width: 1300px;
+  --ok-ink: color-mix(in srgb, var(--el-color-success) 72%, var(--ink));
+  max-width: 1160px;
   margin: 0 auto;
-}
-
-.page-head {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-}
-
-.page-title {
-  font-size: 16px;
-  font-weight: 600;
-}
-
-.page-sub {
-  margin-left: auto;
-  color: var(--muted);
-  font-size: 12px;
 }
 
 .notice {
   margin-bottom: 12px;
 }
 
-.summary {
-  padding: 12px;
-  overflow-wrap: anywhere;
-  margin-bottom: 12px;
+.back-btn {
+  flex: none;
 }
 
-.login-form {
-  margin: 16px 0;
-  padding-bottom: 5px;
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  clip-path: inset(50%);
+  white-space: nowrap;
+  border: 0;
+}
+
+/* ── 档案摘要 info strip ─────────────────────────────── */
+.profile-strip {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  padding: 18px 22px;
+  margin-bottom: 14px;
+}
+
+.profile-avatar {
+  flex: none;
+  width: 44px;
+  height: 44px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 50%;
+  color: var(--action-text);
+  background: var(--action-soft);
+}
+
+.profile-avatar .studio-icon {
+  width: 20px;
+  height: 20px;
+}
+
+.profile-facts {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1.2fr) minmax(0, 1.5fr) auto auto;
+  align-items: center;
+  gap: 10px 28px;
+}
+
+.fact {
+  min-width: 0;
+  display: grid;
+  gap: 2px;
+}
+
+.fact dt {
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1.4;
+  letter-spacing: 0.02em;
+}
+
+.fact dd {
+  margin: 0;
+  color: var(--ink);
+  font-size: 14px;
+  font-weight: 500;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+
+.fact-name dd {
+  font-weight: 600;
+}
+
+.fact-version dd {
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+/* ── 向导主 surface ─────────────────────────────────── */
+.wizard {
+  padding: 24px 26px 8px;
+}
+
+.wizard-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px 24px;
+  padding-bottom: 18px;
+  border-bottom: 1px solid var(--line);
+}
+
+.wizard-intro {
+  flex: 1 1 320px;
+  min-width: 0;
+}
+
+.wizard-intro h2 {
+  margin: 0;
+  color: var(--ink);
+  font-size: 19px;
+  font-weight: 600;
+  line-height: 1.35;
+  letter-spacing: -0.02em;
+}
+
+.wizard-intro p {
+  margin: 6px 0 0;
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.65;
+}
+
+.progress-pill {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+  min-height: 32px;
+  padding: 5px 12px;
+  border-radius: var(--radius-pill);
+  background: var(--action-soft);
+  color: var(--action-text);
+  font-size: 12.5px;
+  font-weight: 600;
+  line-height: 1.2;
+  white-space: nowrap;
+}
+
+.progress-bars {
+  display: inline-flex;
+  gap: 3px;
+}
+
+.progress-bars i {
+  width: 12px;
+  height: 4px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--action-text) 24%, transparent);
+}
+
+.progress-bars i.is-on {
+  background: var(--action-fill);
+}
+
+.progress-pill.is-done {
+  background: color-mix(in srgb, var(--el-color-success) 12%, var(--paper));
+  color: var(--ok-ink);
+}
+
+.progress-pill.is-done .progress-bars i {
+  background: color-mix(in srgb, var(--ok-ink) 24%, transparent);
+}
+
+.progress-pill.is-done .progress-bars i.is-on {
+  background: var(--ok-ink);
+}
+
+/* ── 步骤时间线 ─────────────────────────────────────── */
+.steps {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.step {
+  --step-pad: 22px;
+  position: relative;
+  display: grid;
+  grid-template-columns: 28px minmax(0, 1fr);
+  column-gap: 14px;
+  padding: var(--step-pad) 0;
+}
+
+.step-rail {
+  position: relative;
+  display: flex;
+  justify-content: center;
+  align-items: flex-start;
+}
+
+.step-dot {
+  position: relative;
+  z-index: 1;
+  width: 28px;
+  height: 28px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  border-radius: 50%;
+  border: 1px solid transparent;
+  background: var(--soft);
+  color: var(--dim);
+  font-size: 12.5px;
+  font-weight: 600;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+  transition: background 0.2s ease, color 0.2s ease, box-shadow 0.2s ease;
+}
+
+.step-rail::after {
+  content: '';
+  position: absolute;
+  left: 50%;
+  top: 36px;
+  bottom: calc(-2 * var(--step-pad));
+  width: 1px;
+  background: var(--line);
+  transform: translateX(-50%);
+}
+
+.step:last-child .step-rail::after {
+  display: none;
+}
+
+.step.is-current .step-dot {
+  background: var(--action-fill);
+  color: #fff;
+  box-shadow: 0 0 0 4px var(--action-soft);
+}
+
+.step.is-done .step-dot {
+  background: color-mix(in srgb, var(--el-color-success) 13%, var(--paper));
+  color: var(--ok-ink);
+}
+
+.step.is-attention .step-dot {
+  background: color-mix(in srgb, var(--el-color-warning) 15%, var(--paper));
+  color: var(--el-color-warning);
+}
+
+.step-content {
+  min-width: 0;
+}
+
+.step-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+  min-height: 28px;
+}
+
+.step-title {
+  margin: 0;
+  color: var(--ink);
+  font-size: 16px;
+  font-weight: 600;
+  line-height: 1.4;
+  letter-spacing: -0.01em;
+}
+
+.step-state {
+  flex: none;
+  color: var(--dim);
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.4;
+  white-space: nowrap;
+}
+
+.step.is-current .step-state {
+  color: var(--action-text);
+}
+
+.step.is-done .step-state {
+  color: var(--ok-ink);
+}
+
+.step.is-attention .step-state {
+  color: var(--el-color-warning);
+}
+
+.step-form {
+  margin-top: 12px;
+}
+
+.step-form :deep(.el-form-item) {
+  margin-bottom: 0;
+}
+
+.target-field :deep(.el-form-item__label) {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  clip-path: inset(50%);
+  white-space: nowrap;
+  border: 0;
+}
+
+.target-field :deep(.el-form-item__content) {
+  display: block;
+  margin-left: 0 !important;
+  line-height: 1.5;
+}
+
+.step-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-top: 14px;
+}
+
+.step-actions :deep(.el-button) {
+  margin-left: 0;
 }
 
 .form-hint {
-  margin-left: 8px;
+  margin: 10px 0 0;
   color: var(--muted);
+  font-size: 12.5px;
+  line-height: 1.6;
+}
+
+.form-hint.is-saved {
+  color: var(--ok-ink);
+  font-weight: 500;
+}
+
+.form-hint.is-ready {
+  color: var(--action-text);
+  font-weight: 500;
+}
+
+.inline-note {
+  margin: 12px 0 0;
+}
+
+/* ── 步骤 2：会话状态与浏览器舞台 ───────────────────── */
+.step-empty {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 12px 0 0;
+  padding: 13px 14px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--alt);
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.55;
+}
+
+.empty-icon {
+  flex: none;
+  width: 30px;
+  height: 30px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 50%;
+  background: var(--soft);
+  color: var(--dim);
+}
+
+.empty-icon .studio-icon {
+  width: 16px;
+  height: 16px;
+}
+
+.session-state {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  margin-top: 12px;
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--alt);
+}
+
+.session-pulse {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  margin-top: 5px;
+  border-radius: 50%;
+  background: var(--dim);
+  box-shadow: 0 0 0 4px color-mix(in srgb, var(--dim) 20%, transparent);
+}
+
+.session-state.is-info .session-pulse {
+  background: var(--action);
+  box-shadow: 0 0 0 4px var(--action-soft);
+  animation: session-pulse 1.8s ease-in-out infinite;
+}
+
+.session-state.is-warning {
+  background: color-mix(in srgb, var(--el-color-warning) 5%, var(--paper));
+  border-color: color-mix(in srgb, var(--el-color-warning) 24%, var(--line));
+}
+
+.session-state.is-warning .session-pulse {
+  background: var(--el-color-warning);
+  box-shadow: 0 0 0 4px color-mix(in srgb, var(--el-color-warning) 18%, transparent);
+  animation: session-pulse 1.8s ease-in-out infinite;
+}
+
+.session-state.is-success {
+  background: color-mix(in srgb, var(--el-color-success) 5%, var(--paper));
+  border-color: color-mix(in srgb, var(--el-color-success) 24%, var(--line));
+}
+
+.session-state.is-success .session-pulse {
+  background: var(--el-color-success);
+  box-shadow: 0 0 0 4px color-mix(in srgb, var(--el-color-success) 16%, transparent);
+}
+
+.session-state-copy {
+  min-width: 0;
+  display: grid;
+  gap: 3px;
+}
+
+.session-state-title {
+  color: var(--ink);
+  font-size: 13.5px;
+  font-weight: 600;
+  line-height: 1.45;
+}
+
+.session-state-desc {
+  color: var(--muted);
+  font-size: 12.5px;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+
+.session-id {
+  margin-top: 2px;
+  color: var(--dim);
+  font-family: var(--mono);
   font-size: 12px;
   line-height: 1.5;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+@keyframes session-pulse {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.45;
+  }
 }
 
 .waiting {
   min-height: 220px;
+  margin-top: 12px;
   display: flex;
   align-items: center;
   justify-content: center;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  background: var(--alt);
   color: var(--muted);
 }
-.login-session h2 {
-  font-size: 15px;
-  margin: 0 0 10px;
+
+.stage-wrap {
+  margin-top: 12px;
+  border-radius: var(--radius-md);
+  overflow: hidden;
 }
-.login-session {
-  margin-bottom: 16px;
-  padding-top: 16px;
-}
-.login-session .form-hint {
+
+/* M2 会话舞台自带 el-card 外观，这里只做本页内的扁平化，不改动组件本身 */
+.stage-wrap :deep(.session-stage.el-card) {
   margin: 0;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  background: var(--alt);
+  box-shadow: none;
 }
-.profile-login-page .login-form :deep(.el-form-item__content) {
-  row-gap: 8px;
+
+/* ── 本页禁用态：中性 soft 底 + 可读中灰字（仅作用于本页） ── */
+.profile-login-page :deep(.el-button.is-disabled:not(.is-link, .is-text)) {
+  --el-button-disabled-bg-color: var(--soft);
+  --el-button-disabled-text-color: var(--muted);
+  --el-button-disabled-border-color: transparent;
+  background: var(--soft) !important;
+  border-color: transparent !important;
+  color: var(--muted) !important;
+  opacity: 1;
+  box-shadow: none !important;
 }
-@media (max-width: 680px) {
-  .login-form :deep(.el-form-item) {
-    display: block;
+
+@media (max-width: 720px) {
+  .profile-strip {
+    align-items: flex-start;
+    gap: 12px;
+    padding: 16px;
   }
-  .login-form :deep(.el-form-item__label) {
-    justify-content: flex-start;
+
+  .profile-avatar {
+    width: 38px;
+    height: 38px;
   }
-  .login-form :deep(.el-form-item__content) {
-    margin-left: 0 !important;
+
+  .profile-avatar .studio-icon {
+    width: 18px;
+    height: 18px;
   }
-  .login-form :deep(.el-button) {
-    padding: 0 8px;
-    margin: 0 6px 0 0;
+
+  .profile-facts {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px 16px;
+  }
+
+  .wizard {
+    padding: 20px 18px 6px;
+  }
+
+  .wizard-head {
+    padding-bottom: 16px;
+  }
+
+  .wizard-intro h2 {
+    font-size: 18px;
+  }
+
+  .step {
+    --step-pad: 20px;
+    grid-template-columns: 26px minmax(0, 1fr);
+    column-gap: 12px;
+  }
+
+  .step-dot {
+    width: 26px;
+    height: 26px;
+    font-size: 12px;
+  }
+
+  .step-rail::after {
+    top: 34px;
+  }
+
+  .step-title {
+    font-size: 15.5px;
+  }
+}
+
+@media (max-width: 700px) {
+  .profile-login-page :deep(.el-button:not(.is-link, .is-text)) {
+    min-height: 44px;
+  }
+}
+
+@media (max-width: 560px) {
+  .step-actions {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 8px;
+  }
+
+  .step-actions :deep(.el-button) {
+    width: 100%;
+    padding-inline: 16px;
+  }
+
+  .back-btn {
+    padding-inline: 14px;
+  }
+}
+
+@media (max-width: 380px) {
+  .profile-strip {
+    gap: 10px;
+    padding: 14px;
+  }
+
+  .profile-avatar {
+    width: 34px;
+    height: 34px;
+  }
+
+  .fact dt {
+    font-size: 12px;
+  }
+
+  .fact dd {
+    font-size: 13.5px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .session-state .session-pulse {
+    animation: none !important;
   }
 }
 </style>

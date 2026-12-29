@@ -33,25 +33,50 @@ async function testHandoff(ui, sample, request, prepare, capture) {
     if (mode === 'running') {
       for (let i = 0; i < 900 && !state.deciding; i++) await new Promise(r => setTimeout(r, 100))
       assert.ok(state.deciding, 'did not reach model decision')
-      await ui.getByRole('button', { name: '接管', exact: true }).click()
     } else {
-      await ui.locator('.banner-actions').getByRole('button', { name: '去确认' }).click({ timeout: 90000 })
-      await ui.getByRole('button', { name: '我来操作', exact: true }).click()
+      // 当前顶栏 ControlBar 的确认入口在 .control-actions；旧布局在 .banner-actions，按按钮角色匹配两者。
+      await ui.getByRole('button', { name: '去确认', exact: true }).click({ timeout: 90000 })
     }
+    // 当前顶栏按钮文案为“接管浏览器”，旧版为“接管”，两者都指向同一个 POST /takeover 入口。
+    const takeoverButton = mode === 'running'
+      ? ui.getByRole('button', { name: /^接管(?:浏览器)?$/ })
+      : ui.getByRole('button', { name: '我来操作', exact: true })
     const canvas = ui.locator('.session-stage canvas.is-interactive')
+    // t0 统一为 running 的“接管”或 confirmation 的“我来操作”点击之前；所有时间在同一 Node 进程用 performance.now() 取单调时钟。
+    let takeoverHttpAt = null
+    const takeoverResponse = ui.waitForResponse(r =>
+      r.request().method() === 'POST' && new URL(r.url()).pathname.endsWith('/takeover'), { timeout: 30000 })
+      .then(r => {
+        takeoverHttpAt = performance.now()
+        return r
+      })
+    takeoverResponse.catch(() => {}) // 点击失败时避免等待响应的 Promise 变成未处理拒绝；下面仍 await 原始 Promise。
+    const measuredAt = new Date().toISOString()
+    const takeoverStartedAt = performance.now()
+    await takeoverButton.click()
+    const takeoverHttpStatus = (await takeoverResponse).status()
+    const clickToHttpMs = Math.round(takeoverHttpAt - takeoverStartedAt)
     await canvas.waitFor()
+    const clickToOperableMs = Math.round(performance.now() - takeoverStartedAt)
     assert.equal(await ui.locator('.frame-viewer, .session-stage button:has-text("交还控制")').count(), 0)
     const taken = await request(path)
     assert.equal(taken.status, 'WAITING_HUMAN')
     const box = await canvas.boundingBox()
     await canvas.click({ position: { x: box.width * 170 / 1280, y: box.height * 190 / 720 } })
+    const typingStartedAt = performance.now()
     await ui.keyboard.type(state.marker, { delay: 90 })
     for (let i = 0; i < 100 && !state.typed; i++) await new Promise(r => setTimeout(r, 100))
     assert.ok(state.typed, 'remote page did not receive keyboard input')
+    for (let i = 0; i < 20 && typeof state.firstInputAckAt !== 'number'; i++) await new Promise(r => setTimeout(r, 50))
+    assert.equal(typeof state.firstInputAckAt, 'number', 'fixture did not receive first input signal')
+    const clickToFirstInputAckMs = Math.round(state.firstInputAckAt - takeoverStartedAt)
+    const typingToFirstInputAckMs = Math.round(state.firstInputAckAt - typingStartedAt)
     await ui.waitForTimeout(800) // 等远端最后一次输入对应的帧到达再截图
     await capture('handoff-' + mode)
+    const returnStartedAt = performance.now()
     await ui.getByRole('button', { name: '归还控制', exact: true }).click()
     await ui.locator('.session-stage').waitFor({ state: 'detached' })
+    const returnClickToSessionDetachedMs = Math.round(performance.now() - returnStartedAt)
     state.release()
     const result = ui.locator('.result-pre')
     await result.waitFor({ state: 'attached', timeout: 30000 })
@@ -65,7 +90,9 @@ async function testHandoff(ui, sample, request, prepare, capture) {
     assert.deepEqual(items.filter(e => e.type.startsWith('human.')).map(e => e.type),
       ['human.takeover', 'human.return'])
     checks.push({ mode, runId, status: finished.status, inputReceived: state.typed, reread: true,
-      versions: [taken.controlVersion, finished.controlVersion], screenshots: finished.evidenceScreenshots.length })
+      versions: [taken.controlVersion, finished.controlVersion], screenshots: finished.evidenceScreenshots.length,
+      timings: { mode, measuredAt, clickToHttpMs, takeoverHttpStatus, clickToOperableMs,
+        clickToFirstInputAckMs, typingToFirstInputAckMs, returnClickToSessionDetachedMs } })
   }
   return checks
 }
@@ -192,11 +219,12 @@ export async function testUi({ base, webPort, account, sample, expectedTitle, go
     await ui.setViewportSize({ width: 1536, height: 1050 })
     await ui.goto('http://127.0.0.1:' + webPort + '/')
     const freeGoal = '打开测试页，确认后提取标题'
-    await ui.locator('.hero-panel textarea').fill(freeGoal)
+    await ui.locator('.create-task').waitFor()
     let caseRequests = 0
     const countCases = r => { if (new URL(r.url()).pathname === '/api/cases') caseRequests++ }
     ui.on('request', countCases)
-    await ui.getByRole('button', { name: '用这个目标创建任务' }).click()
+    await ui.locator('.create-task').click()
+    await ui.locator('#m3-create-goal textarea').fill(freeGoal)
     assert.equal(await ui.locator('#m3-create-goal textarea').inputValue(), freeGoal)
     ui.off('request', countCases)
     assert.equal(caseRequests, 0)
@@ -207,22 +235,27 @@ export async function testUi({ base, webPort, account, sample, expectedTitle, go
     assert.equal(acceptedManual.status(), 202)
     const second = await acceptedManual.json()
     const manualPath = '/runs/' + second.runId
-    await ui.locator('.banner-actions').getByRole('button', { name: '去确认' }).click({ timeout: 90000 })
+    await ui.getByRole('button', { name: '去确认', exact: true }).click({ timeout: 90000 })
     await ui.waitForFunction(hasPaintedTitle, '.shot-block img.shot-img')
     const pending = await request(manualPath)
     assert.equal(pending.status, 'WAITING_CONFIRM')
     const pendingEvents = await request(manualPath + '/events')
-    const confirm = pendingEvents.items.find(e => e.type === 'confirm.request')
+    const confirm = pendingEvents.items.find(e => e.type === 'confirm.request' && e.seq === pending.pendingConfirmSeq)
+    assert.ok(confirm, '待确认序号必须指向当前请求')
     assert.match(confirm.screenshotKey, /^snap-/)
     const shot = pendingEvents.items.find(e => e.type === 'artifact.screenshot' && e.screenshotKey === confirm.screenshotKey)
     assert.equal(shot.step, confirm.step)
-    assert.ok((await ui.locator('.shot-block .shot-key').textContent()).includes(shot.screenshotKey))
+    assert.ok((await ui.locator('.confirm-side .context').textContent()).includes(shot.screenshotKey))
     await capture('approval')
     await ui.locator('button.decision-btn').filter({ hasText: '批准并继续' }).click()
     const resolved = ui.waitForResponse(r => r.request().method() === 'POST' &&
       r.url().endsWith('/api' + manualPath + '/confirm'))
-    await ui.locator('.el-message-box').getByRole('button', { name: '批准并继续' }).click()
-    assert.equal((await resolved).status(), 202)
+    const review = ui.getByRole('dialog', { name: '确认本次操作' })
+    await review.getByRole('button', { name: '批准并继续' }).click()
+    const confirmation = await resolved
+    assert.equal(confirmation.status(), 202)
+    assert.equal(confirmation.request().postDataJSON().expectedConfirmSeq, confirm.seq)
+    assert.equal(confirmation.request().postDataJSON().controlVersion, pending.controlVersion)
     await ui.locator('.task-detail-page').waitFor()
     await ui.locator('.result-pre').waitFor({ state: 'attached' })
     assert.ok((await ui.locator('.result-pre').textContent()).includes(expectedTitle))

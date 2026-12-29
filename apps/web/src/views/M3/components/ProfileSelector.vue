@@ -227,96 +227,185 @@ function onManualVersionInput(raw: unknown): void {
   display: flex;
   flex-direction: column;
   gap: 10px;
+  min-width: 0;
 }
 .profile-head {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+}
+/* 与任务列表筛选同一套分段控件语言：软底轨道 + 白色选中滑块，
+   不用蓝色实心块，保持设置区安静。 */
+.profile-head :deep(.el-radio-group) {
+  display: flex;
+  width: 100%;
+  min-width: 0;
+  gap: 2px;
+  padding: 3px;
+  border-radius: 13px;
+  background: var(--soft);
+}
+.profile-head :deep(.el-radio-button) {
+  flex: 1 1 0;
+  min-width: 0;
+}
+.profile-head :deep(.el-radio-button__inner) {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  flex-wrap: wrap;
-  gap: 8px 12px;
+  justify-content: center;
+  width: 100%;
+  min-height: 34px;
+  padding: 0 4px !important;
+  border: 0 !important;
+  border-radius: 10px !important;
+  background: transparent !important;
+  box-shadow: none !important;
+  color: var(--muted) !important;
+  font-size: 13px;
+  font-weight: 550;
+  line-height: 1;
+  white-space: nowrap;
+  transition:
+    background-color 0.18s ease,
+    color 0.18s ease,
+    box-shadow 0.18s ease;
+}
+.profile-head :deep(.el-radio-button__original-radio:checked + .el-radio-button__inner),
+.profile-head :deep(.el-radio-button.is-active .el-radio-button__inner) {
+  background: var(--paper) !important;
+  color: var(--ink) !important;
+  box-shadow:
+    0 1px 2px rgba(0, 0, 0, 0.08),
+    0 0 0 0.5px rgba(0, 0, 0, 0.04) !important;
+}
+.profile-head :deep(.el-radio-button__original-radio:focus-visible + .el-radio-button__inner) {
+  outline: 3px solid color-mix(in srgb, var(--action) 64%, transparent);
+  outline-offset: 2px;
+}
+.profile-head :deep(.el-radio-button.is-disabled .el-radio-button__inner) {
+  opacity: 0.55;
+  cursor: not-allowed;
 }
 .profile-head-links {
-  display: inline-flex;
+  display: flex;
   align-items: center;
-  gap: 8px;
-  font-size: 13px;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  min-height: 24px;
+  font-size: 12.5px;
+}
+.profile-head-links .el-button {
+  margin: 0;
+  min-height: 30px;
+  padding: 0 8px;
+  border-radius: var(--radius-pill);
+  color: var(--muted);
+  font-size: 12.5px;
+  font-weight: 500;
+}
+.profile-head-links .el-button:hover:not(.is-disabled) {
+  background: var(--hover);
+  color: var(--ink);
 }
 .profile-link,
 .profile-link-inline {
-  color: var(--el-color-primary);
+  color: var(--action-text);
+  font-weight: 500;
   text-decoration: none;
 }
 .profile-link:hover,
 .profile-link-inline:hover {
   text-decoration: underline;
+  text-underline-offset: 3px;
 }
 .profile-panel {
   display: flex;
   flex-direction: column;
   gap: 8px;
+  min-width: 0;
+}
+.profile-panel :deep(.el-alert) {
+  margin: 0;
 }
 .profile-select {
   width: 100%;
-  max-width: 560px;
+}
+.profile-select :deep(.el-select__wrapper) {
+  min-height: 38px;
+  border-radius: 11px;
 }
 .profile-manual-grid {
   display: grid;
-  grid-template-columns: minmax(220px, 1.4fr) minmax(140px, 1fr);
-  gap: 12px;
-  max-width: 560px;
-}
-@media (max-width: 640px) {
-  .profile-manual-grid {
-    grid-template-columns: 1fr;
-  }
+  grid-template-columns: minmax(0, 1fr) 96px;
+  gap: 10px;
+  min-width: 0;
 }
 .profile-manual-field {
   display: flex;
   flex-direction: column;
   gap: 6px;
+  min-width: 0;
 }
 .profile-manual-label {
-  font-size: 13px;
   color: var(--ink);
+  font-size: 12.5px;
+  font-weight: 500;
+  line-height: 1.4;
+  letter-spacing: -0.005em;
 }
-.profile-hint {
+.profile-manual-field :deep(.el-input__wrapper) {
+  min-height: 38px;
+  padding-inline: 10px;
+  border-radius: 11px;
+}
+.profile-hint,
+.profile-note {
+  margin: 0;
+  color: var(--muted);
   font-size: 12px;
   line-height: 1.6;
-  color: var(--muted);
+  overflow-wrap: anywhere;
 }
 .profile-warn {
+  color: var(--el-color-warning);
   font-size: 12px;
   line-height: 1.6;
-  color: var(--el-color-warning);
+  overflow-wrap: anywhere;
 }
 .profile-error {
-  font-size: 12px;
-  line-height: 1.6;
   color: var(--el-color-danger);
-}
-.profile-note {
   font-size: 12px;
-  line-height: 1.6;
-  color: var(--muted);
+  line-height: 1.55;
+  overflow-wrap: anywhere;
 }
 .profile-alert-tip {
-  margin-left: 8px;
+  margin-left: 4px;
+  color: var(--muted);
   font-size: 12px;
-  color: var(--muted);
 }
-.profile-selector :deep(.el-radio-button__inner) {
-  font-size: 13px;
-  padding-inline: 11px;
+@media (max-width: 700px) {
+  .profile-head :deep(.el-radio-button__inner) {
+    min-height: 42px;
+    font-size: 13px;
+  }
+  .profile-select :deep(.el-select__wrapper),
+  .profile-manual-field :deep(.el-input__wrapper) {
+    min-height: 44px;
+  }
+  .profile-manual-field :deep(.el-input__inner) {
+    font-size: 16px;
+  }
+  .profile-head-links {
+    font-size: 13px;
+  }
+  .profile-head-links .el-button {
+    min-height: 36px;
+  }
 }
-.profile-selector .profile-head {
-  align-items: flex-start;
-  gap: 6px;
-}
-.profile-selector .profile-manual-grid {
-  grid-template-columns: minmax(0, 1fr) 95px;
-}
-.profile-selector .profile-hint {
-  overflow-wrap: anywhere;
-  color: var(--muted);
+@media (prefers-reduced-motion: reduce) {
+  .profile-head :deep(.el-radio-button__inner) {
+    transition: none;
+  }
 }
 </style>

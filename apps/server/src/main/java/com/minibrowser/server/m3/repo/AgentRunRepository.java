@@ -18,6 +18,17 @@ import java.util.Optional;
 public interface AgentRunRepository extends JpaRepository<AgentRunEntity, String> {
     Optional<AgentRunEntity> findByIdAndProjectId(String id, String projectId);
 
+    /** 以事件日志为唯一来源。仅返回最后一次接管、处理或终止之后唯一的未决请求。 */
+    @Query("""
+            select case when count(e) = 1 then max(e.seq) else null end from AgentRunEventEntity e
+             where e.runId = :id and e.type = 'confirm.request'
+               and e.seq > (select coalesce(max(t.seq), 0) from AgentRunEventEntity t
+                             where t.runId = :id and t.type in
+                                   ('confirm.resolved', 'human.takeover', 'human.return', 'run.finished'))
+               and exists (select r.id from AgentRunEntity r where r.id = :id and r.status = 'WAITING_CONFIRM')
+            """)
+    Integer pendingConfirmSeq(@Param("id") String id);
+
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("select r from AgentRunEntity r where r.id = :id")
     Optional<AgentRunEntity> findForUpdate(@Param("id") String id);

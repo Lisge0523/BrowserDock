@@ -1,0 +1,244 @@
+// Run after npm run check. Install playwright-core in a separate tools directory or set NODE_PATH.
+// All app requests are intercepted. No running services or user profile are needed.
+const { chromium } = require('playwright-core')
+const assert = require('node:assert/strict')
+const { createRequire } = require('node:module')
+const { pathToFileURL } = require('node:url')
+const fs = require('node:fs')
+const path = require('node:path')
+const root = path.resolve(__dirname, '../../../apps/web')
+const vite = createRequire(path.join(root, 'package.json')).resolve('vite/package.json')
+const output = process.env.UI_EVIDENCE
+const tid = '00000000-0000-4000-8000-000000000001'
+const rid = '00000000-0000-4000-8000-000000000002'
+const question = '已经整理好本周需要补货的图书、价格、库存与供应商资料，并按采购清单核对了数量、单价、折扣和配送方式。请确认是否继续提交订单，共计 12,860 元？提交后将无法撤销。'
+const code = 'def example(n):\n    if n > 1:\n        return n * 2\n    return n'
+const evidence = []
+const errors = []
+
+async function verify(browser, base, width, height) {
+  const page = await browser.newPage({ viewport: { width, height }, locale: 'zh-CN',
+    colorScheme: width <= 390 ? 'dark' : 'light', hasTouch: width <= 390 })
+  page.setDefaultTimeout(6500)
+  page.on('pageerror', e => errors.push(e.message))
+  await page.addInitScript(() => {
+    localStorage.setItem('mb.token', 'synthetic')
+    localStorage.setItem('mb.projectId', 'fixture')
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText: async text => { window.copied = text } } })
+  })
+  const shot = async name => {
+    if (output) await page.screenshot({ path: path.join(output, name + '-' + width + '.png') })
+  }
+  let count = 9
+  let seq = 9
+  let version = 1
+  let status = 'WAITING_CONFIRM'
+  let result = null
+  let eventError = false
+  let conflict = false
+  let unavailable = false
+  let unauthorized = false
+  let writes = []
+  const now = Date.now() - 17000
+  const go = route => page.goto(base + route, { waitUntil: 'load' })
+  const button = (name, target = page) => target.getByRole('button', { name, exact: true })
+  await page.routeWebSocket(/.*/, socket => socket.close())
+  await page.route('**/*', async route => {
+    const req = route.request()
+    const u = new URL(req.url())
+    if (u.origin !== base) return route.abort()
+    const url = u.pathname
+    if (!url.startsWith('/api/')) return route.continue()
+    const run = { runId: rid, taskId: tid, status, controlVersion: version, pendingConfirmSeq: seq,
+      failureSeq: status === 'FAILED' ? 4 : null, stepsUsed: 3, maxSteps: 12, createdAt: now,
+      evidenceScreenshots: [], tokensUsed: 100, result }
+    let json = { items: [], total: 0, hasMore: false }
+    if (req.method() !== 'GET') {
+      writes.push({ path: url, body: req.postDataJSON() })
+      if (unavailable) return route.abort('timedout')
+      if (unauthorized) return route.fulfill({ status: 401, json: { code: 'unauthorized' } })
+      if (conflict) return route.fulfill({ status: 409, json: { code: 'session-state-conflict' } })
+      status = 'RUNNING'
+      json = { runId: rid, status }
+    } else if (url.endsWith('/auth/me')) json = { id: 1, email: 'demo@example.com' }
+    else if (url.endsWith('/projects')) json.items = [{ id: 'fixture', name: '演示项目', role: 'OWNER' }]
+    else if (url.endsWith('/tasks/' + tid)) json = { taskId: tid, currentRun: run, title: '核对图书清单',
+      startUrl: 'https://example.com/books', goal: '核对价格和库存', createdAt: now, history: [] }
+    else if (url.endsWith('/replay')) json = { run, replayStatus: 'DISABLED' }
+    else if (url.endsWith('/events')) {
+      if (eventError) return route.fulfill({ status: 500, json: { code: 'internal' } })
+      const events = Array.from({ length: count }, (_, i) => {
+        const n = i + 1
+        const asking = status === 'WAITING_CONFIRM'
+        const type = !asking ? 'agent.action' : n === 10 ? 'confirm.resolved' :
+          n === 9 || n === 11 ? 'confirm.request' : 'run.step.start'
+        return { seq: n, runId: rid, step: n, ts: now + i * 100, type, status, actor: 'AGENT',
+          action: asking ? undefined : 'navigate', payload: {
+            question: n === 9 ? question : '请核对新的操作 B', options: ['继续', '稍后处理'] } }
+      })
+      json = { ...json, items: events.filter(e => e.seq > Number(u.searchParams.get('afterSeq'))),
+        runId: rid, nextAfterSeq: count }
+    }
+    return route.fulfill({ json })
+  })
+
+  const approve = page.locator('.decision-approve')
+  const dialog = page.locator('dialog.review[open]')
+  const approval = '/tasks/' + tid + '/approval'
+  await go(approval)
+  await approve.click()
+  await dialog.waitFor()
+  assert.ok((await dialog.innerText()).includes(question))
+  assert.match(await dialog.innerText(), /稍后处理/)
+  assert.equal(await page.evaluate(() => document.activeElement.innerText), '再看看')
+  await shot('decision')
+  await page.keyboard.press('Enter')
+  await dialog.waitFor({ state: 'hidden' })
+  assert.equal(await approve.evaluate(el => document.activeElement === el), true)
+  await approve.click()
+  await dialog.waitFor()
+  count = seq = 11
+  // Same version, different event. Both channels must converge before a new decision.
+  await dialog.waitFor({ state: 'hidden' })
+  await page.getByText('请核对新的操作 B', { exact: true }).first().waitFor()
+  assert.equal(writes.length, 0)
+  await shot('superseded')
+  await page.locator('.decision-reject').click()
+  const reason = page.locator('.reject-editor textarea')
+  await reason.fill('仅用于旧请求')
+  await page.waitForTimeout(2150)
+  assert.equal(await reason.inputValue(), '仅用于旧请求')
+  version = 2
+  await reason.waitFor({ state: 'hidden' })
+  await approve.click()
+  eventError = true
+  await dialog.waitFor({ state: 'hidden' })
+  assert.equal(await approve.isDisabled(), true)
+  assert.equal(writes.length, 0)
+  eventError = false
+  await approve.click()
+  conflict = true
+  await button('批准并继续', dialog).evaluate(b => { b.click(); b.click() })
+  await page.waitForFunction(() => document.querySelector('.approval-alert'))
+  assert.equal(writes.length, 1)
+  assert.equal(writes[0].path, '/api/runs/' + rid + '/confirm')
+  assert.deepEqual(writes[0].body, { decision: 'approve', expectedConfirmSeq: 11, controlVersion: 2 })
+  await page.locator('.decision-reject').click()
+  assert.equal(await reason.inputValue(), '')
+  await reason.fill('请重新核对')
+  conflict = false
+  await button('确认驳回').click()
+  await page.waitForURL(base + '/tasks/' + tid)
+  assert.deepEqual(writes[1].body, { decision: 'reject', note: '请重新核对', expectedConfirmSeq: 11, controlVersion: 2 })
+  assert.equal(writes.length, 2)
+  evidence.push({ width, staleWrites: 0, decisions: writes.map(w => w.body) })
+
+  status = 'FAILED'
+  for (count of [0, 1, 9, 45, 100]) {
+    await go('/tasks/' + tid + '/replay')
+    await page.locator('.timeline-card').waitFor()
+    const track = page.locator('.overview-rail')
+    if (!count) {
+      await page.getByText('暂无事件', { exact: true }).first().waitFor()
+      assert.equal(await track.count(), 0)
+      continue
+    }
+    await track.waitFor()
+    await track.evaluate(el => el.scrollIntoView({ block: 'center' }))
+    await page.waitForTimeout(150)
+    const checks = await track.locator('button').evaluateAll(buttons => buttons.map(el => {
+      const { x, y, width, height } = el.getBoundingClientRect()
+      const hit = dx => el.contains(document.elementFromPoint(x + dx, y + height / 2))
+      return { width, count: Number(el.innerText) || 1, ok: [2, width / 2, width - 2].every(hit) }
+    }))
+    assert.ok(checks.every(c => c.ok && c.width >= (width <= 390 ? 44 : 32) - 0.1), JSON.stringify(checks))
+    assert.equal(checks.reduce((sum, c) => sum + c.count, 0), count)
+    assert.equal(await page.locator('.event-row').count(), count)
+    if (count >= 45) {
+      await shot('timeline-' + count)
+      const markers = track.locator('button')
+      await markers.first().focus()
+      await page.keyboard.press('ArrowRight')
+      await page.keyboard.press('Enter')
+      const picker = page.locator('.event-picker')
+      await picker.waitFor()
+      await page.keyboard.press('Escape')
+      await picker.waitFor({ state: 'hidden' })
+      assert.ok(await markers.nth(1).evaluate(el => el === document.activeElement))
+      await markers.last().click()
+      await picker.locator('button').last().click()
+      assert.equal(await page.locator('.event-row.selected .seq').innerText(), '#' + count)
+      await button('定位失败 #4').click()
+      assert.equal(await page.locator('.event-row.selected .seq').innerText(), '#4')
+    }
+    evidence.push({ width, count, targets: checks.length, misses: 0 })
+  }
+
+  status = 'SUCCEEDED'
+  result = { truncated: true, originalLength: 8219, preview: '这是一段已保存的结果预览。' }
+  await go('/tasks/' + tid)
+  await page.getByText('仅保留部分结果', { exact: true }).first().waitFor()
+  assert.doesNotMatch(await page.locator('main').innerText(), /查看完整结果|任务已成功/)
+  await shot('partial')
+  result = { python_code: code, note: '未能提交到站点，以下为参考答案。' }
+  await go('/tasks/' + tid)
+  await page.locator('.snippet button').last().click()
+  await page.waitForFunction(() => window.copied)
+  assert.equal(await page.evaluate(() => window.copied), code)
+  assert.equal(await page.locator('.answer table').count(), 0)
+  // A changed project, a transport failure or a sign-in redirect cannot replay a choice.
+  status = 'WAITING_CONFIRM'
+  count = seq = 9
+  writes = []
+  await go(approval)
+  await approve.click()
+  await dialog.waitFor()
+  await page.evaluate(() => {
+    localStorage.setItem('mb.projectId', 'other')
+    window.dispatchEvent(new StorageEvent('storage', { key: 'mb.projectId' }))
+  })
+  await dialog.waitFor({ state: 'hidden' })
+  assert.ok(await approve.isDisabled())
+  assert.equal(writes.length, 0)
+  await go(approval)
+  await approve.click()
+  unavailable = true
+  await button('批准并继续', dialog).click()
+  await page.locator('.approval-alert').first().waitFor()
+  await page.waitForTimeout(2200)
+  assert.equal(writes.length, 1)
+  unavailable = false
+  unauthorized = true
+  await approve.click()
+  await button('批准并继续', dialog).click()
+  await page.waitForURL(url => url.pathname === '/login')
+  assert.equal(new URL(page.url()).pathname, '/login')
+  assert.equal(writes.length, 2)
+  evidence.push({ width, projectChangeWrites: 0, transportAttempts: 1, unauthorizedAttempts: 1 })
+  await page.close()
+}
+
+async function main() {
+  if (output) fs.mkdirSync(output, { recursive: true })
+  const { preview } = await import(pathToFileURL(path.join(path.dirname(vite), 'dist/node/index.js')))
+  const server = await preview({ root, configFile: false, logLevel: 'error', preview: { host: '127.0.0.1', port: 0 } })
+  let browser
+  try {
+    browser = await chromium.launch({
+      ...(process.env.UI_BROWSER ? { executablePath: process.env.UI_BROWSER } :
+        { channel: process.env.BROWSER_CHANNEL || 'chrome' }),
+      ignoreDefaultArgs: ['--headless=old'],
+      args: ['--headless=new'],
+    })
+    const base = 'http://127.0.0.1:' + server.httpServer.address().port
+    for (const [width, height] of [[390, 844], [1280, 720]]) await verify(browser, base, width, height)
+    assert.deepEqual(errors, [])
+    console.log(JSON.stringify(evidence))
+    if (output) fs.writeFileSync(path.join(output, 'checks.json'), JSON.stringify(evidence, null, 2))
+  } finally {
+    await browser?.close()
+    server.httpServer.closeAllConnections()
+    server.httpServer.close()
+  }
+}
+main().catch(error => { console.error(error); process.exitCode = 1 })
