@@ -28,6 +28,12 @@ import org.springframework.web.bind.annotation.RestController;
  * 读对象时"地址本身即凭证"（有签名就说明是服务端签出去的），而换签是**再签一次**，
  * 服务端必须重新确认"你有资格要这个对象的地址"。不判项目的话，任何人捡到一个别人的 key
  * 就能无限续命——那和"地址永不过期"没有区别。
+ *
+ * <p><b>这个端点要能被跨源读取</b>：开发期前端 {@code :5173}、媒体 {@code :8080} 是两个源，
+ * 而 M4 回放页用 {@code fetch(manifestUrl)} 解析录制清单。放行策略注册在
+ * {@link com.minibrowser.server.m2.config.MediaCorsConfig}（连同预检一起），本类不再手写响应头——
+ * 手写只能覆盖实际请求，覆盖不到 {@code OPTIONS} 预检。放开源不影响授权：签名已校验过
+ * {@code exp/sig}，源不参与"这个地址是否被授权"的判定。
  */
 @RestController
 @RequestMapping("/api/media")
@@ -82,6 +88,10 @@ public class MediaController {
                 // no-transform：别让代理"顺手"转码或压缩，字节必须原样。
                 .header("Cache-Control", "private, max-age=" + store.urlTtlSeconds() + ", no-transform")
                 .header("Content-Disposition", "inline")
+                // CORP 不由 Spring 的 CORS 配置管，单独给：跨源 <img>/<video> 直接内嵌这个地址时，
+                // Chromium 除 CORS 头外还会看它。ACAO 由 MediaCorsConfig 统一签发，此处不重复写，
+                // 写重了会变成 "*, *" 两个值，浏览器反而判为无效。
+                .header("Cross-Origin-Resource-Policy", "cross-origin")
                 .body(body);
     }
 

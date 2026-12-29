@@ -106,7 +106,7 @@ public class SecurityConfig {
     /**
      * 用户链：其余全部路径。
      *
-     * <p>匿名白名单四类，每条都要说清理由：
+     * <p>匿名白名单五类，每条都要说清理由：
      * <ol>
      *   <li>{@code /error}——容器错误转发。不放行会把真实的 500 洗成 401（上面已详述）。</li>
      *   <li>{@code /api/health}、{@code /api/auth/register}、{@code /api/auth/login}——
@@ -115,6 +115,9 @@ public class SecurityConfig {
      *       {@code security: []}，地址自带 {@code exp + sig}，浏览器 {@code <img src>} 能直接加载。
      *       {@code POST /media/{key}/re-sign} 继承顶层 {@code bearerAuth}，服务端要先知道调用者是谁
      *       才能反查 key 的归属，放匿名等于任何拿到 key 的人都能换签。</li>
+     *   <li>{@code OPTIONS /api/media/**}——跨源预检。预检请求按规范不带 Authorization，
+     *       不放行就永远是 401，跨源读媒体的自定义头用法直接死在第一步。它不返回任何数据，
+     *       放行不构成"匿名可读"；真正的读取仍在随后的 GET 上校验 {@code exp/sig}。</li>
      *   <li>{@code /ws/sessions/**}——原生 WebSocket 握手，浏览器 {@code WebSocket} API 不支持
      *       自定义请求头，鉴权走 {@code ?ticket=} 一次性票（{@code ws/v0.1.md} §2.1）。
      *       本前缀只用于 WS 升级，鉴权由 ticket 完成，不是漏鉴权。</li>
@@ -142,6 +145,14 @@ public class SecurityConfig {
                         .requestMatchers("/error").permitAll()
                         .requestMatchers("/api/health", "/api/auth/register", "/api/auth/login").permitAll()
                         .requestMatchers(HttpMethod.GET, "/api/media/**").permitAll()
+                        // 预检也要放行。浏览器在"给媒体地址加了自定义头"这类跨源用法前，
+                        // 会先发一个不带 Authorization 的 OPTIONS（规范如此，预检只带
+                        // Access-Control-Request-*）；不在这里放行，预检就是 401，
+                        // 跨源读媒体死在第一步，而报错信息只会说 "CORS 失败"，
+                        // 很难归因到"安全链把 OPTIONS 当成了未认证请求"。
+                        // 2026-12-29 实测：只放行 GET 时 OPTIONS 返回 401 unauthenticated。
+                        // 放行 OPTIONS 不等于放行读：真正的 GET 仍要过 exp/sig 签名校验。
+                        .requestMatchers(HttpMethod.OPTIONS, "/api/media/**").permitAll()
                         .requestMatchers("/ws/sessions/**").permitAll()
                         // 其余一律要有效 JWT。M1 自己的 /auth/me 与 /projects 也在这条里，
                         // 不再单独列——单独列会让人误以为"其余接口还可以不带 token"。
