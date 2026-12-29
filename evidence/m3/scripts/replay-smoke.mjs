@@ -30,12 +30,16 @@ const fixture = createServer(async (req, res) => {
     handoff.typed = true
     return res.writeHead(204).end()
   }
+  if (req.url === '/input-first' && handoff) {
+    if (typeof handoff.firstInputAckAt !== 'number') handoff.firstInputAckAt = performance.now()
+    return res.writeHead(204).end()
+  }
   if (req.url === '/sample') {
     if (navigationGate) await navigationGate()
     res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' })
     return res.end('<title>' + title + '</title><h1>' + title + '</h1><p>Replay check</p>' +
       (handoff ? '<input id="field" style="position:absolute;top:160px;left:40px;width:450px;height:65px">' +
-        '<script>field.oninput=()=>{document.title=field.value;if(field.value==="' + handoff.marker +
+        '<script>field.oninput=()=>{if(!field.firstInputAckSent){field.firstInputAckSent=true;fetch("/input-first",{method:"POST"})}document.title=field.value;if(field.value==="' + handoff.marker +
         '") fetch("/typed")}</script>' : '') +
       '<script>const c=localStorage.getItem("theme"); if(c) document.title+=" "+c;' +
       (loginFixture ? 'if(c) document.body.insertAdjacentHTML("beforeend","<button>Log out</button>");' : '') + '</script>')
@@ -456,7 +460,7 @@ try {
     function prepareHandoff(mode) {
       plan(false)
       pause = false
-      const state = { marker: 'm3' + randomBytes(3).toString('hex'), hold: mode === 'running' }
+      const state = { marker: 'm3' + randomBytes(3).toString('hex'), hold: mode === 'running', firstInputAckAt: null }
       state.released = new Promise(resolve => { state.release = resolve })
       handoff = state
       expectedTitle = state.marker
