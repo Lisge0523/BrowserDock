@@ -80,8 +80,13 @@ public class RunEventWriter {
                 frame.setKind(ArtifactKind.SCREENSHOT.name());
                 frame.setFileName("step-" + step + "-" + seq + ".jpg");
                 frame.setMimeType("image/jpeg");
-                // v0.1 SnapshotRef 只有 key、url、capturedAt，无法得知字节数和尺寸。
-                frame.setSizeBytes(0L);
+                // 2026-12-29 起 M2 的 SnapshotRef 带可空增量字段（sizeBytes/width/height）。
+                // size_bytes 是 NOT NULL（契约里也是必填、minimum 0），所以 null 只能落 0：
+                // 实测 M2 恒有 jpeg.length，null 只在老测试桩里出现；前端对 <=0 不渲染体积串，
+                // 因此 0 表现为「不显示」而不是「0 字节」。宽高两列本身可空，能如实存 null。
+                frame.setSizeBytes(snapshot.sizeBytes() == null ? 0L : snapshot.sizeBytes());
+                frame.setWidth(snapshot.width());
+                frame.setHeight(snapshot.height());
                 frame.setContentPath("/api/runs/" + runId + "/artifacts/content?seq=" + seq);
                 frame.setTsUtcMs(snapshot.capturedAt());
                 frame.setIsEvidence(true);
