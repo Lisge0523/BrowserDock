@@ -1,7 +1,15 @@
 <template>
   <div class="m2-live">
+    <!-- 页级唯一 h1：App.vue 在列表→观看（仅 query 变化）后可把焦点移到这里。 -->
+    <header class="watch-head">
+      <h1 tabindex="-1">会话观看</h1>
+      <p class="watch-sub">实时查看远程浏览器画面；需要键鼠操作时请先接管控制。</p>
+    </header>
     <details class="connection surface">
-      <summary>连接设置</summary>
+      <summary>
+        <span class="summary-title">连接设置</span>
+        <span class="summary-sub">项目 ID 与会话 ID</span>
+      </summary>
       <el-form :inline="true" class="conn-form" @submit.prevent>
         <el-form-item label="项目">
           <el-input
@@ -106,61 +114,158 @@ function commitSessionId(): void {
 .m2-live {
   display: flex;
   flex-direction: column;
-  gap: 16px;
+  gap: 14px;
+  min-width: 0;
 }
 
-.m2-card {
-  border-radius: 8px;
+.watch-head {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
 }
 
-.card-head {
+.watch-head h1 {
+  margin: 0;
+  outline-offset: 2px;
+}
+
+.watch-sub {
+  margin: 0;
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.6;
+}
+
+.connection.surface {
+  padding: 2px 20px 4px;
+  border-radius: var(--radius-lg);
+  overflow: hidden;
+}
+.connection summary {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 8px;
+  min-height: 50px;
+  padding: 12px 0;
+  list-style: none;
+  cursor: pointer;
+  color: var(--ink);
+  -webkit-tap-highlight-color: transparent;
 }
-
-.card-title {
-  font-weight: 600;
+.connection summary::-webkit-details-marker {
+  display: none;
 }
-
-.card-sub {
-  color: var(--muted);
+.connection summary:focus-visible {
+  outline: 2px solid var(--action);
+  outline-offset: 2px;
+  border-radius: 6px;
+}
+.summary-title {
+  font-size: 13.5px;
+  font-weight: 500;
+  line-height: 1.5;
+}
+.summary-sub {
+  color: var(--dim);
   font-size: 12px;
+  font-weight: 400;
+  line-height: 1.5;
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
-
-.spacer {
-  flex: 1;
+.connection summary::after {
+  content: '';
+  flex: none;
+  width: 7px;
+  height: 7px;
+  margin: 0 4px 3px auto;
+  border-right: 1.5px solid var(--muted);
+  border-bottom: 1.5px solid var(--muted);
+  transform: rotate(45deg);
+  transition: transform 0.2s var(--ease-out);
+}
+.connection[open] summary::after {
+  margin-bottom: 0;
+  margin-top: 3px;
+  transform: rotate(-135deg);
+}
+.connection[open] {
+  padding-bottom: 16px;
 }
 
 .conn-form {
   margin-bottom: 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 20px;
+}
+.conn-form :deep(.el-form-item) {
+  margin: 0 0 12px;
+  display: flex;
+  align-items: center;
+  min-width: 0;
+}
+.conn-form :deep(.el-form-item__label) {
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--muted);
+  margin-right: 10px;
+}
+.conn-form :deep(.el-form-item__content) {
+  min-width: 0;
 }
 
 .w-220 {
   width: 220px;
+  max-width: 100%;
 }
 
 .w-260 {
   width: 260px;
+  max-width: 100%;
 }
 
 .form-hint {
   margin: 0;
   color: var(--muted);
-  font-size: 12px;
-  line-height: 1.7;
-}
-.connection[open] {
-  padding-bottom: 14px;
-}
-.connection {
-  padding: 4px 18px;
-}
-summary {
-  padding: 12px 0;
-  cursor: pointer;
+  font-size: 12.5px;
+  line-height: 1.75;
 }
 .conn-form :deep(.el-input) {
   max-width: 100%;
+}
+@media (max-width: 640px) {
+  .connection.surface {
+    padding: 2px 16px 4px;
+  }
+  .connection summary {
+    min-height: 52px;
+  }
+  .conn-form {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 12px;
+  }
+  .conn-form :deep(.el-form-item) {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    gap: 8px;
+    margin: 0;
+    width: 100%;
+  }
+  .conn-form :deep(.el-form-item__label) {
+    margin-right: 0;
+  }
+  .conn-form :deep(.el-input__wrapper) {
+    min-height: 44px;
+  }
+  .w-220,
+  .w-260 {
+    width: 100%;
+  }
+  .form-hint {
+    margin-top: 12px;
+  }
 }
 </style>

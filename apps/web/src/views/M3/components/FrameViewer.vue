@@ -2,8 +2,10 @@
   <div class="frame-viewer">
     <div class="frame-head">
       <div class="frame-title-wrap">
-        <span class="frame-title">浏览器画面</span>
         <span class="frame-state" :class="`is-${state}`">{{ stateLabel }}</span>
+        <span v-if="frameUrl && renderedAt" class="frame-time" :title="formatDateTime(renderedAt)">
+          更新于 {{ formatClock(renderedAt) }}
+        </span>
         <span v-if="fps !== null && fps !== undefined" class="frame-meta">当前 {{ fps }} fps</span>
         <span v-if="lastFrameId !== null && lastFrameId !== undefined" class="frame-meta">
           帧 #{{ lastFrameId }}
@@ -46,7 +48,7 @@
         class="frame-image"
         :alt="`实时画面 帧 ${lastFrameId ?? ''}`"
         draggable="false"
-        @load="emit('rendered')"
+        @load="onRendered"
         @error="emit('failed')"
       />
       <div v-else class="frame-empty">
@@ -69,7 +71,8 @@
 </template>
 
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, ref, watch } from 'vue'
+import { formatClock, formatDateTime } from '../presentation'
 import type { FrameStreamState, FrameViewport } from '@/composables/m3/useFrameStream'
 
 const props = withDefaults(
@@ -107,6 +110,19 @@ const emit = defineEmits<{
   (e: 'refresh'): void
 }>()
 
+// 标明本机实际显示时间。渲染确认仍按每帧发送。
+const renderedAt = ref(0)
+function onRendered() {
+  const now = Date.now()
+  if (Math.floor(renderedAt.value / 1000) !== Math.floor(now / 1000)) renderedAt.value = now
+  emit('rendered')
+}
+watch(
+  () => props.frameUrl,
+  (url) => {
+    if (!url) renderedAt.value = 0
+  },
+)
 const stateLabel = computed(() => {
   switch (props.state) {
     case 'live':
@@ -149,15 +165,17 @@ const emptyText = computed(() => {
 .frame-viewer {
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 0;
 }
 .frame-head {
-  padding: 12px 15px 2px;
+  order: 1;
   display: flex;
   align-items: center;
   justify-content: space-between;
+  gap: 9px;
   flex-wrap: wrap;
-  gap: 8px;
+  padding: 10px 16px;
+  border-top: 1px solid var(--line);
 }
 .frame-title-wrap {
   display: flex;
@@ -165,31 +183,41 @@ const emptyText = computed(() => {
   flex-wrap: wrap;
   gap: 6px 10px;
 }
-.frame-title {
-  font-size: 15px;
-  font-weight: 600;
-  color: var(--ink);
-}
+
 .frame-state {
-  padding: 1px 8px;
+  display: inline-flex;
+  align-items: center;
+  min-height: 22px;
+  padding: 2px 9px;
   font-size: 12px;
+  font-weight: 600;
   line-height: 18px;
   color: var(--muted);
   background: var(--soft);
-  border-radius: 10px;
+  border-radius: 999px;
+}
+.frame-state.is-live::before {
+  content: '';
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  margin-right: 5px;
+  background: currentColor;
+  border-radius: 50%;
+  vertical-align: 2px;
 }
 .frame-state.is-live {
   color: var(--el-color-success);
-  background: var(--el-color-success-light-9);
+  background: color-mix(in srgb, var(--el-color-success) 12%, transparent);
 }
 .frame-state.is-connecting,
 .frame-state.is-reconnecting {
   color: var(--el-color-warning);
-  background: var(--el-color-warning-light-9);
+  background: color-mix(in srgb, var(--el-color-warning) 13%, transparent);
 }
 .frame-state.is-closed {
   color: var(--el-color-danger);
-  background: var(--el-color-danger-light-9);
+  background: color-mix(in srgb, var(--el-color-danger) 11%, transparent);
 }
 .frame-meta {
   font-size: 12px;
@@ -202,7 +230,7 @@ const emptyText = computed(() => {
   position: relative;
   width: 100%;
   overflow: hidden;
-  background: #1f2329;
+  background: #1d1d1f;
   border-radius: 0;
   display: flex;
   align-items: center;
@@ -223,14 +251,14 @@ const emptyText = computed(() => {
   gap: 10px;
   padding: 24px;
   text-align: center;
-  color: #c9cdd4;
+  color: rgba(255, 255, 255, 0.74);
 }
 .frame-empty-icon {
   width: 34px;
   height: 34px;
   border-radius: 50%;
-  border: 2px solid #5c6370;
-  border-top-color: #409eff;
+  border: 2px solid rgba(255, 255, 255, 0.22);
+  border-top-color: #f5f5f7;
 }
 .frame-empty-icon.is-pulsing {
   animation: frame-spin 1.1s linear infinite;
@@ -246,27 +274,30 @@ const emptyText = computed(() => {
 }
 .frame-empty-sub {
   font-size: 12px;
-  color: #b9bfc8;
+  color: rgba(255, 255, 255, 0.5);
 }
 .frame-overlay {
   position: absolute;
   left: 0;
   right: 0;
   bottom: 0;
-  padding: 8px 12px;
+  padding: 9px 14px;
   font-size: 13px;
+  line-height: 1.5;
   text-align: center;
   color: #fff;
-  background: rgba(31, 35, 41, 0.78);
+  background: rgba(29, 29, 31, 0.82);
+  backdrop-filter: blur(14px) saturate(1.4);
+  -webkit-backdrop-filter: blur(14px) saturate(1.4);
 }
 .frame-overlay.is-success {
-  background: rgba(46, 125, 50, 0.82);
+  background: rgba(28, 100, 58, 0.88);
 }
 .frame-overlay.is-warning {
-  background: rgba(160, 98, 10, 0.85);
+  background: rgba(140, 86, 12, 0.9);
 }
 .frame-overlay.is-danger {
-  background: rgba(168, 40, 40, 0.85);
+  background: rgba(150, 36, 36, 0.9);
 }
 .frame-pill {
   position: absolute;
@@ -274,37 +305,29 @@ const emptyText = computed(() => {
   left: 50%;
   transform: translateX(-50%);
   max-width: 90%;
-  padding: 3px 12px;
+  padding: 4px 12px;
   font-size: 12px;
   color: #fff;
-  background: rgba(31, 35, 41, 0.8);
-  border-radius: 12px;
+  background: rgba(29, 29, 31, 0.76);
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.14);
+  backdrop-filter: blur(14px) saturate(1.4);
+  -webkit-backdrop-filter: blur(14px) saturate(1.4);
+  border-radius: 999px;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
 }
 .frame-hint {
+  order: 2;
+  color: var(--muted);
+  font-size: 12.5px;
+  padding: 0 16px 12px;
+  line-height: 1.65;
+}
+.frame-time {
   font-size: 12px;
-  line-height: 1.6;
   color: var(--muted);
-}
-.frame-viewer {
-  gap: 0;
-}
-.frame-head,
-.frame-hint {
-  padding: 8px 14px;
-}
-.frame-hint {
-  color: var(--muted);
-  font-size: 13px;
-}
-.frame-stage {
-  border-radius: 0;
-}
-.frame-state.is-live {
-  color: var(--el-color-primary);
-  background: var(--picked);
+  font-variant-numeric: tabular-nums;
 }
 .frame-state.is-connecting,
 .frame-state.is-reconnecting {
@@ -316,6 +339,12 @@ const emptyText = computed(() => {
 @media (max-width: 600px) {
   .frame-meta {
     display: none;
+  }
+  .frame-head {
+    padding: 9px 12px;
+  }
+  .frame-hint {
+    padding: 0 12px 11px;
   }
 }
 </style>

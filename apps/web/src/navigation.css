@@ -1,5 +1,5 @@
 .has-navigation {
-  --sidebar: 224px;
+  --sidebar: var(--sidebar-width);
 }
 .has-navigation .console-page {
   margin-left: var(--sidebar);
@@ -29,6 +29,12 @@
   box-shadow: inset -1px 0 var(--line);
   backdrop-filter: saturate(132%) blur(26px);
 }
+.brand-line {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 38px;
+}
 .wordmark,
 .nav-entry,
 .project-link,
@@ -45,31 +51,51 @@
   white-space: nowrap;
 }
 .wordmark strong {
-  font-weight: 650;
+  font-weight: 600;
 }
 .nav-group {
   color: var(--muted);
   font-size: 12px;
-  font-weight: 550;
-  margin: 32px 12px 7px;
+  font-weight: 500;
+  margin: 29px 12px 9px;
+  letter-spacing: 0.035em;
 }
 .nav-entry {
-  gap: 11px;
-  min-height: 42px;
+  gap: 12px;
+  min-height: 43px;
   padding: 9px 12px;
-  border-radius: 12px;
-  margin-bottom: 3px;
+  border-radius: 10px;
+  margin-bottom: 4px;
+  transition:
+    background-color 0.16s ease,
+    color 0.16s ease;
   font-weight: 500;
   white-space: nowrap;
   font-size: 14px;
 }
-.nav-entry .el-icon {
+.nav-entry .studio-icon {
+  color: var(--el-text-color-regular);
+  transition: color 0.15s ease;
+}
+.nav-entry.selected .studio-icon,
+.nav-entry:hover .studio-icon {
   color: var(--el-color-primary);
-  font-size: 20px;
 }
 .nav-entry small {
   margin-left: auto;
-  font-size: 13px;
+  font-size: 12px;
+  background: var(--hover);
+  border-radius: 8px;
+  padding: 1px 7px;
+}
+.workspace-sidebar .nav-entry.selected {
+  background: color-mix(in srgb, var(--paper) 95%, transparent);
+  box-shadow:
+    0 1px 4px #1920520b,
+    0 0 0 0.5px var(--line);
+}
+.nav-entry.selected small {
+  background: var(--picked);
 }
 .nav-entry:hover,
 .project-link:hover {
@@ -80,14 +106,64 @@
   color: var(--el-color-primary);
   font-weight: 600;
 }
+
+.workspace-sidebar .wordmark {
+  padding: 0 4px;
+  gap: 8px;
+}
+.workspace-sidebar .wordmark svg {
+  width: 33px;
+  height: 33px;
+}
 .sidebar-footer {
   margin-top: auto;
-  padding-top: 25px;
-  display: grid;
-  gap: 14px;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  border-top: 1px solid var(--line);
+  padding-top: 12px;
 }
-.sidebar-footer .sidebar-toggle {
-  margin-inline: 5px;
+.appearance-launch {
+  border: none;
+  background: transparent;
+  color: var(--muted);
+  padding: 8px;
+  border-radius: 10px;
+  cursor: pointer;
+}
+.appearance-launch:hover {
+  background: var(--hover);
+  color: var(--ink);
+}
+.appearance-popover .appearance {
+  margin-top: 10px;
+}
+.sidebar-footer .project-link {
+  flex: 1;
+}
+.sidebar-footer .project-link {
+  padding: 10px 7px;
+}
+.sidebar-footer .account strong {
+  font-size: 14px;
+}
+.sidebar-footer .avatar {
+  background: linear-gradient(150deg, #688bcb, #455689);
+}
+@media (min-width: 701px) {
+  .workspace-sidebar {
+    transition: width 0.22s cubic-bezier(0.22, 0.72, 0.26, 1);
+    overflow-x: hidden;
+  }
+  .has-navigation .console-page {
+    transition: margin-left 0.22s cubic-bezier(0.22, 0.72, 0.26, 1);
+  }
+  .sidebar-folded .brand-line {
+    justify-content: center;
+  }
+  .sidebar-folded .brand-line .wordmark {
+    display: none;
+  }
 }
 .project-link {
   gap: 10px;
@@ -100,7 +176,7 @@
   color: white;
   display: grid;
   place-items: center;
-  font-weight: 550;
+  font-weight: 500;
   width: 35px;
   height: 35px;
   font-size: 15px;
@@ -114,7 +190,7 @@
   min-width: 0;
 }
 .account strong {
-  font-weight: 550;
+  font-weight: 600;
 }
 .account small {
   color: var(--muted);
@@ -136,22 +212,21 @@
 }
 @media (max-height: 820px) {
   .has-navigation {
-    --sidebar: 202px;
+    --sidebar: 214px;
   }
   .workspace-sidebar {
     padding-top: 18px;
   }
   .nav-group {
-    margin-top: 23px;
+    margin-top: 17px;
   }
   .sidebar-footer {
-    gap: 10px;
-    padding-top: 14px;
+    padding-top: 9px;
   }
 }
 @media (max-width: 1220px) {
   .has-navigation {
-    --sidebar: 186px;
+    --sidebar: 193px;
   }
   .workspace-sidebar {
     padding-inline: 10px;
@@ -161,11 +236,8 @@
     padding-inline: 3px;
     font-size: 16px;
   }
-  .wordmark svg {
-    width: 33px;
-  }
-  .workspace-sidebar .appearance span {
-    display: none;
+  .workspace-sidebar .wordmark svg {
+    width: 28px;
   }
 }
 @media (min-width: 701px) {
@@ -189,35 +261,53 @@
   .sidebar-folded :is(.nav-entry, .project-link, .wordmark) {
     justify-content: center;
   }
-  .sidebar-folded .sidebar-toggle {
-    margin: auto;
-  }
-  .sidebar-folded .appearance {
-    flex-direction: column;
-    margin-inline: auto;
-    width: 36px;
-  }
-  .sidebar-folded .appearance button {
-    width: 30px;
+
+  .sidebar-folded .sidebar-footer {
+    flex-direction: column-reverse;
   }
 }
 @media (max-width: 700px) {
   .has-navigation {
     --sidebar: 0px;
     --nav-height: 54px;
-    --dock-height: calc(90px + env(safe-area-inset-bottom));
+    --dock-height: calc(66px + env(safe-area-inset-bottom));
+    display: grid;
+    height: 100dvh;
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: var(--nav-height) minmax(0, 1fr) var(--dock-height);
   }
+  .has-navigation.focused-page {
+    --dock-height: 0px;
+    min-height: 0;
+    height: var(--visible-height, 100dvh);
+  }
+  .keyboard-visible .has-navigation.focused-page {
+    position: fixed;
+    inset: var(--visible-top) 0 auto;
+  }
+  .has-navigation.focused-page .console-page {
+    overflow: hidden;
+    padding-block: 0;
+  }
+  /* 内容和底栏各占一行，短屏下也不会盖住操作区。 */
   .has-navigation .console-page {
-    padding-bottom: var(--dock-height);
+    --nav-height: 0px;
+    --dock-height: 0px;
+    grid-row: 2;
+    min-height: 0;
+    overflow-y: auto;
+    scroll-padding-block: 70px 14px;
+    padding-bottom: 12px;
   }
-  html {
-    scroll-padding-top: 65px;
-    scroll-padding-bottom: calc(94px + env(safe-area-inset-bottom));
+  .has-navigation .console-page:has(.theater-view) {
+    grid-row: 1 / -1;
+    overflow: visible;
   }
   .workspace-sidebar {
     display: none;
   }
   .phone-head {
+    grid-row: 1;
     height: var(--nav-height);
     position: sticky;
     top: 0;
@@ -231,7 +321,9 @@
     box-shadow: 0 0.5px var(--line);
   }
   .phone-head .wordmark {
-    padding: 0;
+    min-height: 44px;
+    padding: 0 4px;
+    margin-left: -4px;
     gap: 7px;
   }
   .phone-head .wordmark svg {
@@ -242,6 +334,8 @@
     gap: 9px;
     min-width: 0;
     max-width: 43%;
+    min-height: 44px;
+    padding: 0 2px;
     font-size: 12px;
     color: var(--muted);
   }
@@ -252,33 +346,23 @@
   }
   .phone-dock {
     display: flex;
+    grid-row: 3;
     z-index: 22;
-    position: fixed;
-    bottom: calc(13px + env(safe-area-inset-bottom));
-    width: min(430px, calc(100% - 30px));
-    padding: 5px;
-    border: 1px solid var(--glass);
-    border-radius: 40px;
-    left: 50%;
-    transform: translateX(-50%);
-    backdrop-filter: blur(23px) saturate(155%);
-    background: color-mix(in srgb, var(--paper) 85%, transparent);
-    box-shadow:
-      0 3px 30px #07152320,
-      0 1px 4px #0001,
-      0 0 0 0.5px var(--line);
+    padding: 6px max(9px, (100% - 470px) / 2) calc(6px + env(safe-area-inset-bottom));
+    background: var(--paper);
+    box-shadow: 0 -1px var(--line), 0 -4px 20px #151c3007;
   }
   .phone-dock .nav-entry {
-    font-size: 11px;
+    font-size: 12px;
     flex: 1;
     flex-direction: column;
     gap: 3px;
-    border-radius: 36px;
+    border-radius: 15px;
     justify-content: center;
     margin: 0;
     padding: 5px 0;
     min-height: 50px;
-    font-weight: 550;
+    font-weight: 500;
     line-height: 1.35;
   }
   .phone-dock button {
@@ -305,7 +389,7 @@
   }
   .more-sheet .appearance button {
     font-size: 14px;
-    min-height: 41px;
+    min-height: 44px;
   }
 }
 @supports not (backdrop-filter: blur(1px)) {
@@ -321,5 +405,295 @@
   .phone-head {
     background: var(--paper);
     backdrop-filter: none;
+  }
+}
+
+/* 沉浸模式保留运行控制，隐藏被覆盖的导航，避免键盘焦点移到后方。 */
+body:has(.theater-view) {
+  overflow: hidden;
+}
+.console:has(.theater-view) :is(.workspace-sidebar, .phone-dock, .phone-head) {
+  display: none;
+}
+
+/* ==========================================================================
+   V7 · Quiet Light Navigation
+   ========================================================================== */
+.workspace-sidebar {
+  padding: 22px 14px 16px;
+  background: transparent;
+}
+.workspace-sidebar::before {
+  background: var(--sidebar-bg);
+  box-shadow: inset -1px 0 var(--line);
+  backdrop-filter: saturate(180%) blur(26px);
+  -webkit-backdrop-filter: saturate(180%) blur(26px);
+}
+.workspace-sidebar .brand-line {
+  min-height: 40px;
+  padding: 0 4px;
+}
+.workspace-sidebar .wordmark {
+  padding: 0 6px;
+  gap: 10px;
+  font-size: 16.5px;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+  color: var(--ink);
+}
+.workspace-sidebar .wordmark svg {
+  width: 32px;
+  height: 32px;
+}
+.workspace-sidebar nav {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.nav-group {
+  margin: 26px 12px 7px;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 500;
+  letter-spacing: 0.01em;
+}
+.nav-entry {
+  min-height: 40px;
+  padding: 8px 12px;
+  gap: 11px;
+  margin-bottom: 0;
+  border-radius: 10px;
+  color: var(--ink);
+  font-size: 13.5px;
+  font-weight: 500;
+  letter-spacing: -0.005em;
+  transition:
+    background-color 0.16s var(--ease-out),
+    color 0.16s var(--ease-out),
+    box-shadow 0.16s var(--ease-out);
+}
+.nav-entry .studio-icon {
+  width: 18px;
+  height: 18px;
+  color: var(--muted);
+  stroke-width: 1.65;
+  transition: color 0.16s ease;
+}
+.workspace-sidebar .nav-entry:hover {
+  background: var(--hover);
+}
+.workspace-sidebar .nav-entry:hover .studio-icon {
+  color: var(--ink);
+}
+.workspace-sidebar .nav-entry.selected {
+  background: var(--action-soft);
+  color: var(--action-text);
+  font-weight: 600;
+  box-shadow: none;
+}
+.workspace-sidebar .nav-entry.selected .studio-icon {
+  color: var(--action-text);
+}
+.nav-entry small {
+  min-width: 22px;
+  padding: 1px 7px;
+  border-radius: var(--radius-pill);
+  background: color-mix(in srgb, var(--muted) 12%, transparent);
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 500;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+.workspace-sidebar .nav-entry.selected small {
+  background: var(--action-soft);
+  color: var(--action-text);
+}
+.sidebar-footer {
+  padding-top: 10px;
+  gap: 2px;
+  border-top: 1px solid var(--line);
+}
+.sidebar-footer .project-link {
+  padding: 8px 8px;
+  gap: 10px;
+  border-radius: var(--radius-md);
+}
+.sidebar-footer .account strong {
+  font-size: 13px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+.sidebar-footer .account small {
+  font-size: 12px;
+}
+.avatar,
+.sidebar-footer .avatar {
+  width: 32px;
+  height: 32px;
+  background: var(--avatar-bg);
+  color: var(--avatar-ink);
+  font-size: 13px;
+  font-weight: 600;
+  box-shadow: inset 0 0 0 0.5px rgba(255, 255, 255, 0.16);
+}
+.appearance-launch {
+  display: grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  padding: 0;
+  border-radius: 50%;
+  color: var(--muted);
+  transition:
+    background-color 0.16s ease,
+    color 0.16s ease;
+}
+.appearance-launch:hover {
+  background: var(--hover);
+  color: var(--ink);
+}
+.appearance-popover .appearance {
+  margin-top: 10px;
+}
+
+/* Mobile: frosted top bar + iOS-like frosted dock */
+.phone-head {
+  background: var(--glass);
+  box-shadow: 0 0.5px var(--line);
+  backdrop-filter: saturate(180%) blur(24px);
+  -webkit-backdrop-filter: saturate(180%) blur(24px);
+}
+.phone-head .wordmark {
+  gap: 9px;
+  font-size: 16px;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+}
+.phone-head .wordmark svg {
+  width: 28px;
+  height: 28px;
+}
+.phone-project {
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 500;
+}
+.phone-project .avatar {
+  width: 28px;
+  height: 28px;
+  font-size: 12px;
+}
+.phone-dock {
+  gap: 2px;
+  background: var(--glass);
+  box-shadow: 0 -1px var(--line);
+  backdrop-filter: saturate(180%) blur(24px);
+  -webkit-backdrop-filter: saturate(180%) blur(24px);
+}
+.phone-dock .nav-entry {
+  border-radius: var(--radius-md);
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 500;
+  letter-spacing: 0;
+}
+.phone-dock .nav-entry.selected {
+  background: var(--action-soft);
+  color: var(--action-text);
+  font-weight: 600;
+  box-shadow: none;
+}
+.phone-dock .nav-entry .el-icon {
+  font-size: 20px;
+}
+.more-sheet.el-drawer {
+  border-radius: var(--radius-xl) var(--radius-xl) 0 0;
+  background: var(--paper);
+}
+.more-sheet .el-drawer__header {
+  color: var(--ink);
+  font-weight: 600;
+}
+.more-sheet nav {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.more-sheet .nav-entry {
+  margin: 0;
+  min-height: 44px;
+  padding: 10px 12px;
+  color: var(--ink);
+}
+.more-sheet .nav-entry.selected {
+  background: var(--action-soft);
+  color: var(--action-text);
+  box-shadow: none;
+}
+
+@supports not (backdrop-filter: blur(1px)) {
+  .workspace-sidebar::before,
+  .phone-dock,
+  .phone-head {
+    background: var(--paper);
+  }
+}
+@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  .workspace-sidebar::before,
+  .phone-dock,
+  .phone-head {
+    background: var(--paper);
+  }
+}
+@media (prefers-contrast: more), (prefers-reduced-transparency: reduce), (forced-colors: active) {
+  .workspace-sidebar::before,
+  .phone-dock,
+  .phone-head {
+    background: var(--paper);
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+}
+.skip-link {
+  position: fixed;
+  top: 12px;
+  left: 16px;
+  z-index: 200;
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--tap-min);
+  padding: 0 16px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-md);
+  background: var(--paper);
+  color: var(--ink);
+  box-shadow: var(--shadow);
+  font-size: 14px;
+  font-weight: 600;
+  transform: translateY(calc(-100% - 24px));
+  pointer-events: none;
+}
+.skip-link:focus {
+  transform: translateY(0);
+  pointer-events: auto;
+}
+@media (max-width: 1220px) {
+  .workspace-sidebar .wordmark {
+    gap: 8px;
+    padding-inline: 4px;
+    font-size: 15.5px;
+  }
+  .workspace-sidebar .wordmark svg {
+    width: 28px;
+    height: 28px;
+  }
+}
+@media (max-height: 820px) {
+  .workspace-sidebar {
+    padding-top: 16px;
+  }
+  .nav-group {
+    margin-top: 16px;
   }
 }

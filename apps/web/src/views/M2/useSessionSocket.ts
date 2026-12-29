@@ -503,7 +503,7 @@ export function useSessionSocket(opts: SessionSocketOptions) {
       flashInputNotice(
         holder === 'HUMAN'
           ? '已接管，画面上的点击和按键现在生效。'
-          : '已交还控制权，点击不再生效。',
+          : '已归还控制权，点击不再生效。',
       )
     } catch (err) {
       // 409 只提示不重试：重试拿的是同一个过期版本，结果一样，只是多一次请求

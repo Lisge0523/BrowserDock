@@ -1,15 +1,23 @@
 <template>
   <div class="m2-list">
     <div class="page-header">
-      <div>
+      <div class="header-copy">
         <h1>浏览器会话</h1>
+        <p class="page-sub">查看当前项目的远程浏览器；选择“观看”打开会话画面，也可以在这里停止会话。</p>
         <div class="subline">
           <span class="stamp">每 {{ POLL_INTERVAL_MS / 1000 }} 秒自动刷新</span>
           <span v-if="lastLoadedAt" class="stamp">最近刷新 {{ lastLoadedClock }}</span>
         </div>
       </div>
       <div class="header-actions">
-        <el-select v-model="statusFilter" placeholder="全部状态" clearable class="status-filter" @change="reload">
+        <el-select
+          v-model="statusFilter"
+          placeholder="全部状态"
+          aria-label="按状态筛选会话"
+          clearable
+          class="status-filter"
+          @change="reload"
+        >
           <el-option
             v-for="option in STATUS_OPTIONS"
             :key="option.value"
@@ -32,15 +40,16 @@
 
     <el-alert v-if="notice" :title="notice" type="success" :closable="false" show-icon class="m2-alert" />
 
-    <el-table
-      :show-header="!compact"
-      v-loading="loading"
-      :data="items"
-      row-key="sessionId"
-      class="session-table"
-      :empty-text="emptyText"
-      @row-dblclick="openSession"
-    >
+    <section class="sessions surface" aria-label="会话列表">
+      <el-table
+        :show-header="!compact"
+        v-loading="loading"
+        :data="items"
+        row-key="sessionId"
+        class="session-table"
+        :empty-text="emptyText"
+        @row-dblclick="openSession"
+      >
       <template v-if="!compact">
         <el-table-column label="会话" min-width="170">
           <template #default="{ row }">
@@ -74,7 +83,7 @@
 
         <el-table-column label="控制方" width="110">
           <template #default="{ row }">
-            <span class="mono">{{ row.control?.holder ?? '—' }}</span>
+            <span class="mono">{{ holderLabel(row.control?.holder) }}</span>
             <span class="dim">v{{ row.control?.version ?? 0 }}</span>
           </template>
         </el-table-column>
@@ -96,6 +105,7 @@
                 role="button"
                 tabindex="0"
                 @keydown.enter.prevent="openSession(row)"
+                @keydown.space.prevent="openSession(row)"
                 @click.stop="openSession(row)"
               >
                 {{ row.currentUrl }}
@@ -132,13 +142,14 @@
       <el-table-column label="操作" :width="compact ? undefined : 150">
         <template #default="{ row }">
           <div v-if="compact" class="row-summary">
-            <strong>
+            <strong class="session-label" :title="row.sessionId">
+              <StudioIcon name="monitor" />
               {{ shortId(row.sessionId) }}　
               <el-tag size="small" :type="statusMeta(row.status).tag">{{ statusMeta(row.status).label }}</el-tag>
             </strong>
             <span>{{ row.currentUrl || '等待打开页面' }}</span>
             <span>
-              控制方 {{ row.control?.holder ?? '—' }} · 空闲
+              控制方 {{ holderLabel(row.control?.holder) }} · 空闲
               {{ row.idleSeconds == null ? '—' : formatIdle(row.idleSeconds) }}
             </span>
           </div>
@@ -156,22 +167,22 @@
           </el-button>
         </template>
       </el-table-column>
-    </el-table>
+      </el-table>
 
-    <div v-if="total > 0" class="pager">
-      <el-pagination
-        :current-page="page + 1"
-        :page-size="size"
-        :page-sizes="[10, 20, 50]"
-        :total="total"
-        layout="total, sizes, prev, pager, next"
-        background
-        @current-change="onPageChange"
-        @size-change="onSizeChange"
-      />
-    </div>
+      <div v-if="total > 0" class="pager">
+        <el-pagination
+          :current-page="page + 1"
+          :page-size="size"
+          :page-sizes="[10, 20, 50]"
+          :total="total"
+          layout="total, sizes, prev, pager, next"
+          background
+          @current-change="onPageChange"
+          @size-change="onSizeChange"
+        />
+      </div>
+    </section>
 
-    <p class="tip">选择“观看”打开会话画面。</p>
     <!-- 验收项「Profile、Session、Run 的定义在产品内清晰可查」。
          默认收起：老手不该被一段术语表挡在第一屏；但必须是**能点开的**，
          而不是只写在交付文档里——用户第一次看到「关联 ID」的时候就在这一页。 -->
@@ -197,6 +208,7 @@
 </template>
 
 <script setup lang="ts">
+import StudioIcon from '@/components/StudioIcon.vue'
 import { useCompactTable } from '@/composables/useCompactTable'
 
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
@@ -274,8 +286,12 @@ function canStop(status: SessionStatus): boolean {
   return status === 'CREATING' || status === 'READY'
 }
 
+function holderLabel(value?:string|null){
+  return value==='AGENT'?'自动执行':value==='HUMAN'?'人工接管':value??'—'
+}
 function shortId(sessionId: string): string {
-  return sessionId ? sessionId.slice(0, 8) : '—'
+  if(!sessionId)return '—'
+  return sessionId.length<=14?sessionId:sessionId.slice(0,6)+'…'+sessionId.slice(-4)
 }
 
 function formatTime(ms?: number | null): string {
@@ -398,7 +414,13 @@ async function confirmStop(row: SessionListItem): Promise<void> {
     await ElMessageBox.confirm(
       `停止后浏览器会关掉，录像按配置保留。会话 ${shortId(row.sessionId)} 之后只能查状态，不能再接着操作。`,
       '停止这个会话？',
-      { type: 'warning', confirmButtonText: '停止', cancelButtonText: '取消' },
+      {
+        type: 'warning',
+        confirmButtonText: '停止',
+        confirmButtonType: 'danger',
+        autofocus: false,
+        cancelButtonText: '取消',
+      },
     )
   } catch {
     return
@@ -446,61 +468,122 @@ const compact = useCompactTable(1340)
 
 <style scoped>
 .m2-list {
-  padding: 4px 2px;
+  padding: 0;
 }
 
 .page-header {
   display: flex;
   align-items: flex-start;
   justify-content: space-between;
+  flex-wrap: wrap;
   gap: 16px;
   margin-bottom: 22px;
 }
+.header-copy {
+  min-width: 0;
+  flex: 1 1 320px;
+}
+.page-sub {
+  margin: 8px 0 0;
+  max-width: 46em;
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.65;
+}
 
 .subline {
-  margin-top: 4px;
-  color: var(--muted);
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 0;
+  margin-top: 8px;
+  color: var(--dim);
   font-size: 12px;
+  line-height: 1.6;
 }
 
 .stamp + .stamp::before {
   content: ' · ';
+  white-space: pre;
 }
 
 .header-actions {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: 8px;
+}
+.header-actions :deep(.el-button) {
+  margin-left: 0;
+}
+.header-actions :deep(.el-select__wrapper) {
+  min-height: 40px;
 }
 
 .status-filter {
-  width: 130px;
+  width: 136px;
 }
 
 .m2-alert {
-  margin-bottom: 10px;
+  margin-bottom: 12px;
+  border-radius: var(--radius-sm);
 }
 
-.session-table {
-  border-radius: 6px;
+/* 列表卡：纯白底 + 发丝线 + 轻阴影，表格透明融入卡片，避免零散无边界白块 */
+.sessions.surface {
+  padding: 6px 20px 14px;
+  border-radius: var(--radius-lg);
+  overflow: hidden;
+}
+.sessions :deep(.el-table) {
+  background: transparent;
+  --el-table-bg-color: transparent;
+  --el-table-tr-bg-color: transparent;
+  --el-table-header-bg-color: transparent;
+  --el-table-row-hover-bg-color: var(--soft);
+}
+.sessions :deep(.el-table th.el-table__cell) {
+  padding-top: 12px;
+  padding-bottom: 10px;
+  background: transparent;
+}
+.sessions :deep(.el-table td.el-table__cell) {
+  padding-top: 15px;
+  padding-bottom: 15px;
+  background: transparent;
+}
+.sessions :deep(.el-table__empty-block) {
+  min-height: 170px;
+}
+.sessions :deep(.el-table__empty-text) {
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.7;
+}
+.sessions :deep(.el-table .el-table__row:last-child td.el-table__cell) {
+  border-bottom: none;
+}
+.sessions :deep(.el-button.is-link) {
+  min-height: 34px;
+  padding-inline: 6px;
 }
 
 .mono {
-  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-  font-size: 12px;
+  font-family: var(--mono);
+  font-size: 12.5px;
+  letter-spacing: -0.01em;
   color: var(--ink);
 }
 
 .corr {
   margin-left: 8px;
   color: var(--muted);
-  font-size: 12px;
+  font-size: 12.5px;
 }
 
 .dim {
   margin-left: 6px;
   color: var(--muted);
-  font-size: 12px;
+  font-size: 12.5px;
 }
 
 .url {
@@ -510,44 +593,67 @@ const compact = useCompactTable(1340)
   text-overflow: ellipsis;
   white-space: nowrap;
   color: var(--muted);
-  font-size: 12px;
+  font-size: 12.5px;
   vertical-align: bottom;
 }
 
 /* 只有 READY 的才给主色和手型：否则等于在承诺一个点下去没结果的动作 */
 .url-live {
-  color: var(--el-color-primary);
+  color: var(--action-text);
   cursor: pointer;
 }
 
 .url-live:hover {
   text-decoration: underline;
+  text-underline-offset: 3px;
 }
 
 .src {
-  margin-top: 2px;
+  margin-top: 4px;
   line-height: 18px;
 }
 
 .m2-help {
-  margin-top: 14px;
-  padding: 0 18px;
+  margin: 14px 0 0;
+  padding: 2px 20px 4px;
   overflow: hidden;
   --el-collapse-border-color: transparent;
-  margin-bottom: 10px;
   border-top: none;
+  border-radius: var(--radius-lg);
+}
+.m2-help :deep(.el-collapse-item__header) {
+  height: auto;
+  min-height: 52px;
+  padding: 12px 0;
+  font-size: 13.5px;
+  font-weight: 500;
+  line-height: 1.5;
+  color: var(--ink);
+  background: transparent;
+  border-bottom: none;
+}
+.m2-help :deep(.el-collapse-item__arrow) {
+  color: var(--muted);
+  margin-right: 2px;
+}
+.m2-help :deep(.el-collapse-item__wrap) {
+  background: transparent;
+  border-bottom: none;
+}
+.m2-help :deep(.el-collapse-item__content) {
+  padding-bottom: 16px;
 }
 
 .glossary {
   margin: 0;
-  padding: 0 4px;
-  font-size: 12px;
-  line-height: 1.8;
+  padding: 0 2px;
+  font-size: 12.5px;
+  line-height: 1.85;
   color: var(--muted);
 }
 
 .glossary dt {
-  margin-top: 8px;
+  margin-top: 10px;
   font-weight: 600;
   color: var(--ink);
 }
@@ -557,7 +663,7 @@ const compact = useCompactTable(1340)
 }
 
 .glossary dd {
-  margin: 2px 0 0;
+  margin: 3px 0 0;
 }
 
 .idle {
@@ -568,43 +674,74 @@ const compact = useCompactTable(1340)
 .pager {
   display: flex;
   justify-content: flex-end;
-  margin-top: 12px;
+  margin-top: 2px;
+  padding-top: 10px;
+  border-top: 1px solid var(--line);
+}
+.pager :deep(.el-pagination) {
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  row-gap: 8px;
 }
 
-.tip {
-  margin: 14px 0 0;
-  color: var(--muted);
-  font-size: 12px;
-  line-height: 1.7;
-}
-.m2-list {
-  padding: 0;
-}
-.page-header {
-  flex-wrap: wrap;
+.session-label {
+  display: flex;
   align-items: center;
-}
-
-.header-actions {
+  gap: 9px;
   flex-wrap: wrap;
-  gap: 8px;
 }
-.header-actions .el-button {
-  margin-left: 0;
+.session-label .studio-icon {
+  color: var(--el-color-primary);
 }
-@media (max-width: 640px) {
+.sessions :deep(.el-table .cell) {
+  overflow-wrap: anywhere;
+}
+@media (max-width: 700px) {
+  .page-header {
+    margin-bottom: 18px;
+    gap: 12px;
+  }
   .header-actions {
     width: 100%;
+    gap: 8px;
   }
   .status-filter {
-    flex: 1;
-    min-width: 100px;
+    flex: 1 1 120px;
+    min-width: 0;
+    width: auto;
+  }
+  .header-actions :deep(.el-select) {
+    flex: 1 1 120px;
+  }
+  .header-actions :deep(.el-select__wrapper) {
+    min-height: 44px;
   }
   .header-actions :deep(.el-button) {
+    min-height: 44px;
+    padding-inline: 14px;
+  }
+  .sessions.surface {
+    padding: 2px 12px 12px;
+  }
+  .sessions :deep(.el-button.is-link) {
+    min-height: 44px;
     padding-inline: 10px;
+  }
+  .m2-help {
+    padding: 2px 16px 4px;
+  }
+  .m2-help :deep(.el-collapse-item__header) {
+    min-height: 52px;
+    font-size: 13px;
   }
   .glossary {
     overflow-wrap: anywhere;
+  }
+  .pager {
+    justify-content: center;
+  }
+  .pager :deep(.el-pagination) {
+    justify-content: center;
   }
 }
 </style>

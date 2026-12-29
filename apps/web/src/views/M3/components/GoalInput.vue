@@ -80,37 +80,123 @@ function onSubmit(): void {
 </script>
 
 <style scoped>
+/* 目标输入是表单里最需要专注的控件：给它最大的呼吸空间与明确的焦点环，
+   示例与快捷键提示退到次级层级。 */
 .goal-input {
   display: flex;
   flex-direction: column;
   gap: 10px;
+  min-width: 0;
+}
+.goal-input :deep(.el-textarea__inner) {
+  min-height: 118px;
+  padding: 13px 14px 34px;
+  border-radius: 16px;
+  background: var(--alt);
+  box-shadow: 0 0 0 1px var(--line) inset;
+  color: var(--ink);
+  font-size: 14px;
+  line-height: 1.7;
+  letter-spacing: -0.005em;
+  resize: none;
+  transition:
+    background-color 0.18s ease,
+    box-shadow 0.18s ease;
+}
+.goal-input :deep(.el-textarea__inner::placeholder) {
+  color: var(--muted);
+}
+.goal-input :deep(.el-textarea__inner:hover) {
+  box-shadow: 0 0 0 1px var(--line-strong, var(--muted)) inset;
+}
+.goal-input :deep(.el-textarea__inner:focus) {
+  background: var(--paper);
+  box-shadow:
+    0 0 0 1px var(--action) inset,
+    var(--focus-ring);
+}
+.goal-input :deep(.el-textarea .el-input__count) {
+  right: 12px;
+  bottom: 9px;
+  padding: 1px 6px;
+  border-radius: var(--radius-pill);
+  background: color-mix(in srgb, var(--soft) 82%, var(--paper));
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.5;
+  font-variant-numeric: tabular-nums;
 }
 .goal-examples {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 4px 8px;
-  font-size: 13px;
+  gap: 6px;
   color: var(--muted);
+  font-size: 12.5px;
 }
 .goal-examples-label {
+  margin-right: 1px;
   color: var(--muted);
+  font-size: 12.5px;
+}
+.goal-examples .el-button {
+  margin: 0;
+  min-height: 30px;
+  padding: 4px 10px;
+  border-radius: var(--radius-pill);
+  background: var(--soft);
+  color: var(--ink);
+  font-size: 12.5px;
+  font-weight: 500;
+}
+.goal-examples .el-button:hover:not(.is-disabled) {
+  background: var(--hover);
+  color: var(--ink);
 }
 .goal-footer {
   display: flex;
   align-items: center;
   justify-content: space-between;
   flex-wrap: wrap;
-  gap: 10px;
+  gap: 8px 10px;
 }
 .goal-tip {
-  font-size: 12px;
   color: var(--muted);
+  font-size: 12px;
+  line-height: 1.4;
+  letter-spacing: 0;
 }
 .goal-actions {
   display: flex;
   align-items: center;
   gap: 10px;
   margin-left: auto;
+}
+.goal-actions :deep(.el-button) {
+  min-height: 38px;
+  margin: 0;
+}
+@media (max-width: 700px) {
+  .goal-input :deep(.el-textarea__inner) {
+    min-height: 132px;
+    padding: 13px 14px 36px;
+    font-size: 16px;
+  }
+  .goal-examples .el-button {
+    min-height: 36px;
+  }
+  .goal-actions {
+    width: 100%;
+  }
+  .goal-actions :deep(.el-button) {
+    width: 100%;
+    min-height: 44px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .goal-input :deep(.el-textarea__inner),
+  .goal-examples .el-button {
+    transition: none;
+  }
 }
 </style>

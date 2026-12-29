@@ -5,7 +5,7 @@
     <template v-else>
       <!-- 终态 / 失败 / 停止原因 -->
       <el-alert
-        v-if="outcome && run.status !== 'SUCCEEDED'"
+        v-if="outcome && !profileIssue"
         :type="outcome.type"
         :title="outcome.title"
         :description="outcome.description"
@@ -15,37 +15,49 @@
       />
 
       <!-- 运行未结束时的提示 -->
-      <div v-if="!terminal && !run.result" class="result-running">
+      <div v-if="!terminal && !profileIssue && !run.result" class="result-running">
         运行尚未结束。结束后这里会展示结构化结果、失败原因与证据截图。
       </div>
 
       <!-- 成功或有结果 -->
-      <div v-if="hasResult" class="result-block">
-        <h2>任务结果</h2>
-        <p v-if="summary" class="result-summary">{{ summary }}</p>
-        <div v-if="records.length" class="data-wrap">
-          <table>
+      <div v-if="saved.present || saved.partial" class="result-block">
+        <h2>{{ saved.partial ? saved.summary : '任务结果' }}</h2>
+        <div v-if="saved.partial" class="answer">
+          <p>结果保存时已截断<span v-if="saved.length">，原始长度为 {{ saved.length.toLocaleString() }} 个字符</span>。</p>
+          <ResultValue v-if="saved.preview" name="已保存预览" :value="saved.preview" />
+          <p v-else>没有可用的预览，请结合运行证据核对。</p>
+        </div>
+        <div v-else class="answer">
+          <ResultValue v-for="[name, value] of layout.fields" :key="name" :name="name" :value="value" />
+          <ResultValue v-if="!layout.fields.length && !layout.rows.length" name="" :value="run.result" />
+          <table v-if="layout.columns.length" aria-label="任务结果">
             <thead>
               <tr>
-                <th v-for="key in columns" :key="key">{{ key }}</th>
+                <th v-for="key in layout.columns" :key="key" scope="col">{{ key }}</th>
               </tr>
             </thead>
             <tbody>
-              <tr v-for="(row, index) in records.slice(0, 100)" :key="index">
-                <td v-for="key in columns" :key="key">{{ row[key] ?? '—' }}</td>
+              <tr v-for="(row, index) in layout.rows" :key="index">
+                <td v-for="key in layout.columns" :key="key" :data-label="key">{{ row[key] ?? '—' }}</td>
               </tr>
             </tbody>
           </table>
-          <small v-if="records.length > 100">展示前 100 条，完整数据见下方。</small>
+          <template v-else>
+            <section v-for="(row, index) in layout.rows" :key="index" class="answer-row">
+              <strong v-if="layout.rows.length > 1">第 {{ index + 1 }} 条</strong>
+              <ResultValue v-for="(value, name) in row" :key="name" :name="name" :value="value" />
+            </section>
+          </template>
+          <small v-if="layout.total > layout.rows.length && layout.rows.length">当前仅展示前 100 条，可展开下方数据查看其余记录。</small>
         </div>
-        <details class="result-json" :open="!summary && !records.length">
-          <summary>查看完整结果数据</summary>
+        <details v-if="saved.present" class="result-json">
+          <summary>查看已保存数据</summary>
           <pre class="result-pre">{{ prettyJson(run.result) }}</pre>
         </details>
       </div>
       <div v-else-if="terminal && run.status === 'SUCCEEDED'" class="result-block">
         <div class="result-block-title">结果</div>
-        <div class="result-running">运行成功，但没有返回结构化结果数据。</div>
+        <div class="result-running">本次运行未返回结果，可查看证据截图或回放。</div>
       </div>
 
       <!-- 指标 -->
@@ -145,20 +157,21 @@
 
 <script setup lang="ts">
 import { computed } from 'vue'
-import type { RunArtifact, RunDetail, TaskDetail } from '@contracts/types'
+import type { RunArtifact, RunDetail } from '@contracts/types'
+import { resultLayout, savedResult } from '../resultLayout'
+import ResultValue from './ResultValue.vue'
 import EvidenceScreenshot from './EvidenceScreenshot.vue'
 import {
   formatDateTime,
   formatTokens,
   isTerminalStatus,
-  pickResultSummary,
   prettyJson,
 } from '../presentation'
 import { runFailMessage } from '../errorMessages'
 
 const props = withDefaults(
   defineProps<{
-    task: TaskDetail | null
+    profileIssue: boolean
     run: RunDetail | null
     artifacts: RunArtifact[]
     artifactsLoading?: boolean
@@ -173,30 +186,9 @@ const emit = defineEmits<{
 
 const terminal = computed(() => isTerminalStatus(props.run?.status))
 
-const hasResult = computed(() => props.run !== null && props.run.result !== null && props.run.result !== undefined)
+const saved = computed(() => savedResult(props.run?.result, props.run?.resultTruncated))
 
-// 只将平坦记录表格化，保留原始返回值以便核对嵌套数据。
-const records = computed<Record<string, unknown>[]>(() => {
-  const data = props.run?.result
-  if (!data) return []
-  const flat = (row: unknown): row is Record<string, unknown> =>
-    typeof row === 'object' && row !== null && !Array.isArray(row) &&
-    Object.values(row).every(v => v == null || typeof v !== 'object')
-  const items = [data.items, data.data, data.list, data.extracted].find(Array.isArray)
-  if (items?.length && items.every(flat)) return items
-  return flat(data) && Object.keys(data).length > 1 ? [data] : []
-})
-const columns = computed(() => [...new Set(records.value.slice(0, 100).flatMap(row => Object.keys(row)))])
-const summary = computed(() => {
-  const result = props.run?.result
-  if (!result) return ''
-  if (!records.value.length) return pickResultSummary(result)
-  // 表格已展示数据本身，仅补充响应中独立的文字说明。
-  if (records.value[0] === result) return ''
-  const text = [result.summary, result.resultSummary, result.result, result.answer, result.output, result.text, result.message]
-    .find((v) => typeof v === 'string' && v.trim())
-  return typeof text === 'string' ? text : ''
-})
+const layout = computed(() => resultLayout(props.run?.result))
 
 const screenshots = computed(() => {
   const list = Array.isArray(props.artifacts) ? props.artifacts : []
@@ -215,7 +207,7 @@ const tokenDetail = computed(() => {
 })
 
 interface Outcome {
-  type: 'success' | 'warning' | 'error' | 'info'
+  type: 'error' | 'info'
   title: string
   description: string
 }
@@ -223,9 +215,6 @@ interface Outcome {
 const outcome = computed<Outcome | null>(() => {
   const r = props.run
   if (!r) return null
-  if (r.status === 'SUCCEEDED') {
-    return { type: 'success', title: '任务成功完成', description: 'Agent 已结束执行并产出结果。' }
-  }
   if (r.status === 'FAILED') {
     const reason = r.errorCode ? runFailMessage(r.errorCode) : ''
     const title = reason ? `任务失败：${reason}` : '任务执行失败'
@@ -238,13 +227,6 @@ const outcome = computed<Outcome | null>(() => {
       type: 'info',
       title: reason ? `任务已停止：${reason}` : '任务已停止',
       description: r.errorMessage || '任务被手动停止或按配置停止。',
-    }
-  }
-  if (r.status === 'WAITING_CONFIG') {
-    return {
-      type: 'warning',
-      title: '运行配置不可用，请重选后重新发起 run',
-      description: '当前 run 无法继续，也不会自动更新配置；请到 Profile 页处理登录态，再重新提交一个新任务。',
     }
   }
   return null
@@ -260,95 +242,94 @@ function shotLabel(shot: RunArtifact): string {
 .result-panel {
   display: flex;
   flex-direction: column;
-  gap: 14px;
-}
-.result-head {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  flex-wrap: wrap;
-  gap: 4px 12px;
-}
-.result-title {
-  font-size: 15px;
-  font-weight: 600;
-  color: var(--ink);
-}
-.result-sub {
-  font-size: 12px;
-  color: var(--muted);
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  gap: 18px;
 }
 .result-empty {
-  padding: 18px 12px;
+  padding: 22px 16px;
   text-align: center;
   font-size: 13px;
+  line-height: 1.7;
   color: var(--muted);
-  background: var(--alt);
-  border: 1px dashed var(--line);
-  border-radius: 8px;
+  background: var(--soft);
+  border: 1px dashed var(--line-strong, var(--line));
+  border-radius: 14px;
 }
 .result-running {
+  padding: 12px 14px;
   font-size: 13px;
-  line-height: 1.6;
+  line-height: 1.7;
   color: var(--muted);
+  background: var(--soft);
+  border-radius: 12px;
 }
 .result-alert {
-  margin-bottom: 2px;
+  margin-bottom: 0;
 }
 .result-block {
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 10px;
 }
 .result-block-title {
-  font-size: 14px;
-  font-weight: 600;
+  font-size: 15px;
+  font-weight: 650;
+  letter-spacing: -0.01em;
   color: var(--ink);
 }
-.result-summary {
-  margin: 0;
-  padding: 10px 12px;
-  font-size: 14px;
-  line-height: 1.65;
-  color: var(--ink);
-  white-space: pre-wrap;
-  word-break: break-word;
-  background: var(--picked);
-  border: 1px solid var(--picked);
-  border-radius: 8px;
+.answer, .answer-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 20px;
+}
+.answer {
+  container-type: inline-size;
+  margin-bottom: 10px;
+}
+.answer-row + .answer-row {
+  padding-top: 18px;
+  border-top: 1px solid var(--line);
+}
+.answer-row > strong {
+  color: var(--muted);
+  font-size: 13px;
 }
 .result-json {
-  font-size: 12px;
+  font-size: 13px;
   color: var(--muted);
 }
 .result-json summary {
   cursor: pointer;
-  color: var(--el-color-primary);
+  color: var(--action-text);
+  font-weight: 500;
   user-select: none;
 }
+.result-json summary:hover {
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
 .result-pre {
-  margin: 8px 0 0;
-  padding: 10px 12px;
+  margin: 10px 0 0;
+  padding: 12px 14px;
   max-height: 260px;
   overflow: auto;
-  font-size: 12px;
-  line-height: 1.55;
+  font-size: 12.5px;
+  line-height: 1.65;
   color: var(--ink);
-  background: var(--alt);
+  background: var(--soft);
   border: 1px solid var(--line);
-  border-radius: 6px;
+  border-radius: 12px;
   white-space: pre-wrap;
   word-break: break-word;
+  font-family: var(--mono);
 }
 .result-metrics {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
-  gap: 10px 16px;
-  padding: 12px 14px;
-  background: var(--alt);
-  border: 1px solid var(--line);
-  border-radius: 8px;
+  grid-template-columns: repeat(auto-fill, minmax(min(180px, 100%), 1fr));
+  gap: 12px 18px;
+  padding: 14px 16px;
+  background: var(--soft);
+  border: 1px solid transparent;
+  border-radius: 14px;
 }
 .metric {
   display: flex;
@@ -357,12 +338,7 @@ function shotLabel(shot: RunArtifact): string {
   min-width: 0;
 }
 .metric-wide {
-  grid-column: span 2;
-}
-@media (max-width: 640px) {
-  .metric-wide {
-    grid-column: span 1;
-  }
+  grid-column: 1 / -1;
 }
 .metric-label {
   font-size: 12px;
@@ -385,18 +361,30 @@ function shotLabel(shot: RunArtifact): string {
   gap: 8px;
 }
 .evidence-count {
-  margin-left: 6px;
-  padding: 1px 8px;
-  font-size: 12px;
-  font-weight: 400;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 22px;
+  margin-left: 2px;
+  padding: 1px 7px;
+  font-size: 11px;
+  font-weight: 600;
   color: var(--muted);
   background: var(--soft);
-  border-radius: 10px;
+  border-radius: 999px;
+  font-variant-numeric: tabular-nums;
+  vertical-align: 1px;
 }
 .evidence-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
-  gap: 12px;
+  grid-template-columns: repeat(auto-fit, minmax(min(260px, 100%), 1fr));
+  gap: 14px;
+  align-items: start;
+}
+.evidence-head .el-button {
+  min-height: 36px;
+  font-weight: 550;
+  color: var(--action-text);
 }
 .evidence-tip {
   font-size: 12px;
@@ -404,20 +392,21 @@ function shotLabel(shot: RunArtifact): string {
   color: var(--el-color-warning);
 }
 h2 {
-  margin: 0 0 10px;
-  font-size: 18px;
-}
-.data-wrap {
-  overflow-x: auto;
+  margin: 0 0 4px;
+  font-size: 16px;
+  font-weight: 650;
+  letter-spacing: -0.01em;
+  color: var(--ink);
 }
 table {
   width: 100%;
   text-align: left;
   border-collapse: collapse;
+  table-layout: fixed;
 }
 th,
 td {
-  min-width: 110px;
+  vertical-align: top;
   padding: 12px;
   border-bottom: 1px solid var(--line);
   white-space: pre-wrap;
@@ -426,7 +415,42 @@ td {
 th {
   background: var(--soft);
   color: var(--muted);
-  font-weight: 500;
+  font-size: 13px;
+  font-weight: 550;
+}
+td {
+  color: var(--ink);
+  font-size: 14px;
+}
+tbody tr:last-child td {
+  border-bottom: 0;
+}
+@container (max-width: 520px) {
+  table, tbody, tr {
+    display: block;
+  }
+  thead {
+    position: absolute;
+    clip-path: inset(50%);
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+  }
+  tr {
+    padding-block: 8px;
+    border-block-end: 1px solid var(--line);
+  }
+  td {
+    display: grid;
+    grid-template-columns: 30% 1fr;
+    gap: 12px;
+    border: none;
+    padding: 4px 0;
+  }
+  td::before {
+    content: attr(data-label);
+    color: var(--muted);
+  }
 }
 .run-data summary {
   cursor: pointer;
@@ -435,8 +459,5 @@ th {
 }
 .run-data[open] summary {
   margin-bottom: 10px;
-}
-.result-metrics {
-  background: var(--soft);
 }
 </style>

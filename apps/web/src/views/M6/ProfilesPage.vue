@@ -1,11 +1,19 @@
 <template>
   <div class="profiles-page">
     <header class="console-heading">
-      <h1>登录档案</h1>
+      <div>
+        <h1>登录档案</h1>
+        <p v-if="items.length">
+          当前列表 {{ items.length }} 份档案 · {{ items.filter((item) => item.status === 'VALID').length }} 份有效
+        </p>
+      </div>
       <div class="console-actions">
         <el-button v-if="!hasProject" @click="goSettings">选择项目</el-button>
         <el-button :disabled="!hasProject" :loading="loading" @click="load">刷新</el-button>
-        <el-button type="primary" :disabled="!hasProject" @click="openCreate">新建档案</el-button>
+        <el-button type="primary" :disabled="!hasProject" @click="openCreate">
+          <StudioIcon class="plus" name="plus" />
+          新建档案
+        </el-button>
       </div>
     </header>
     <el-alert
@@ -19,12 +27,20 @@
     <el-alert v-if="errorText" :title="errorText" type="error" :closable="false" show-icon class="notice" />
 
     <el-table
+      class="profiles-table"
       :show-header="!compact"
       v-loading="loading"
       :data="items"
       row-key="profileId"
       :empty-text="emptyText"
     >
+      <template #empty>
+        <div class="empty-state">
+          <span class="empty-icon" aria-hidden="true"><StudioIcon name="user" /></span>
+          <p class="empty-title">{{ emptyText }}</p>
+          <p v-if="hasProject" class="empty-sub">点击「新建档案」创建第一份登录档案。</p>
+        </div>
+      </template>
       <template v-if="!compact">
         <el-table-column prop="name" label="名称" min-width="160" show-overflow-tooltip />
         <el-table-column label="站点" min-width="140" show-overflow-tooltip>
@@ -44,43 +60,91 @@
           <template #default="{ row }">{{ formatTime(row.updatedAt) }}</template>
         </el-table-column>
       </template>
-      <el-table-column label="操作" :width="compact ? undefined : 380" :fixed="compact ? false : 'right'">
+      <el-table-column label="操作" :width="compact ? undefined : 160" :fixed="compact ? false : 'right'">
         <template #default="{ row }">
           <div v-if="compact" class="row-summary">
-            <strong>{{ row.name }} · v{{ row.currentVersion }}</strong>
-            <span>
-              {{ row.site }}　
+            <div class="summary-head">
+              <strong class="profile-label">
+                <span class="profile-avatar" aria-hidden="true"><StudioIcon name="user" /></span>
+                <span class="profile-name">{{ row.name }}</span>
+                <small>v{{ row.currentVersion }}</small>
+              </strong>
               <el-tag :type="statusInfo(row.status).type" size="small">{{ statusInfo(row.status).label }}</el-tag>
-            </span>
-            <span>更新于 {{ formatTime(row.updatedAt) }}</span>
+            </div>
+            <div class="summary-meta">
+              <span class="meta-site">{{ row.site || '-' }}</span>
+              <span class="meta-dot" aria-hidden="true">·</span>
+              <span>更新于 {{ formatTime(row.updatedAt) }}</span>
+            </div>
           </div>
           <div class="row-actions">
-            <el-button link @click="openDetail(row)">详情</el-button>
-            <el-tooltip content="通过临时浏览器会话检查登录状态，约需 5–15 秒" placement="top">
-              <el-button link type="primary" :loading="verifyingId === row.profileId" @click="verifyRow(row)">
-                {{ row.status === 'VALID' ? '重新验证' : '验证' }}
-              </el-button>
-            </el-tooltip>
-            <el-tooltip
-              :content="canLoad(row) ? '' : '登录态已失效，请先点击「页面登录」或「手工更新」'"
-              :disabled="canLoad(row)"
-              placement="top"
-            >
-              <span class="action-tooltip-wrap">
-                <el-button link :disabled="!canLoad(row)" @click="openLoad(row)">加载</el-button>
-              </span>
-            </el-tooltip>
-            <el-button size="small" type="primary" plain @click="openLogin(row)">页面登录</el-button>
-            <el-button link @click="openStorage(row)">手工更新</el-button>
-            <el-button link type="danger" :loading="deletingId === row.profileId" @click="removeProfile(row)">
-              删除
+            <el-button class="primary-action" size="small" type="primary" plain @click="openLogin(row)">
+              页面登录
             </el-button>
+            <el-dropdown
+              trigger="click"
+              placement="bottom-end"
+              popper-class="profiles-more-menu"
+              @visible-change="(visible: boolean) => handleMenuVisible(visible, row.profileId)"
+              @command="handleRowCommand"
+            >
+              <el-button
+                class="more-button"
+                size="small"
+                aria-haspopup="menu"
+                :aria-expanded="openMenuId === row.profileId ? 'true' : 'false'"
+                :data-profile-id="row.profileId"
+                :disabled="verifyingId === row.profileId || deletingId === row.profileId"
+              >
+                更多
+              </el-button>
+              <template #dropdown>
+                <el-dropdown-menu>
+                  <el-dropdown-item :command="{ action: 'detail', row }">详情</el-dropdown-item>
+                  <el-dropdown-item
+                    :command="{ action: 'verify', row }"
+                    :disabled="verifyingId === row.profileId"
+                    title="通过临时浏览器会话检查登录状态，约需 5–15 秒"
+                  >
+                    {{ verifyingId === row.profileId ? '验证中…' : (row.status === 'VALID' ? '重新验证' : '验证') }}
+                  </el-dropdown-item>
+                  <el-dropdown-item
+                    :command="{ action: 'load', row }"
+                    class="menu-load"
+                    :class="{ 'menu-unavailable': !canLoad(row) }"
+                    :aria-label="
+                      !canLoad(row) ? '加载当前不可用：登录态已失效，请先点击页面登录或手工更新' : undefined
+                    "
+                  >
+                    <span class="menu-item">
+                      <span class="menu-item-main">加载</span>
+                      <span v-if="!canLoad(row)" class="menu-item-hint">
+                        登录态已失效，请先点击「页面登录」或「手工更新」
+                      </span>
+                    </span>
+                  </el-dropdown-item>
+                  <el-dropdown-item :command="{ action: 'storage', row }">手工更新</el-dropdown-item>
+                  <el-dropdown-item
+                    class="menu-danger"
+                    divided
+                    :command="{ action: 'remove', row }"
+                    :disabled="deletingId === row.profileId"
+                  >
+                    删除
+                  </el-dropdown-item>
+                </el-dropdown-menu>
+              </template>
+            </el-dropdown>
           </div>
+          <p v-if="verifyingId === row.profileId" class="row-busy" role="status" aria-live="polite">
+            <span class="busy-dot" aria-hidden="true" />
+            验证中…
+          </p>
         </template>
       </el-table-column>
     </el-table>
 
-    <el-dialog v-model="createVisible" title="新建登录档案" width="480px" :close-on-click-modal="false">
+    <el-dialog class="form-dialog" v-model="createVisible" title="新建登录档案" width="480px" :close-on-click-modal="false">
       <el-form :model="createForm" label-width="64px" @submit.prevent="submitCreate">
         <el-form-item label="名称" required>
           <el-input
@@ -102,7 +166,7 @@
       </template>
     </el-dialog>
 
-    <el-dialog v-model="detailVisible" title="Profile 详情" width="680px" :close-on-click-modal="false">
+    <el-dialog v-model="detailVisible" class="detail-dialog" title="登录档案详情" width="680px" :close-on-click-modal="false">
       <div v-loading="detailLoading" class="dialog-body">
         <el-alert
           v-if="detailError"
@@ -153,6 +217,7 @@
     </el-dialog>
 
     <el-dialog
+      class="form-dialog"
       v-model="storageVisible"
       title="更新登录态密文（storage-ref）"
       width="640px"
@@ -199,6 +264,7 @@
     </el-dialog>
 
     <el-dialog
+      class="form-dialog"
       v-model="loadVisible"
       title="加载登录态（load / storageRef）"
       width="620px"
@@ -253,9 +319,10 @@
 </template>
 
 <script setup lang="ts">
+import StudioIcon from '@/components/StudioIcon.vue'
 import { useCompactTable } from '@/composables/useCompactTable'
 
-import { computed, onMounted, reactive, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import type {
@@ -314,6 +381,7 @@ const createVisible = ref(false)
 const saving = ref(false)
 const deletingId = ref('')
 const verifyingId = ref('')
+const openMenuId = ref('')
 const createForm = reactive({ name: '', site: '' })
 
 const detailVisible = ref(false)
@@ -608,7 +676,7 @@ function newSessionId(): string {
 
 function openLoad(row: ProfileMeta) {
   if (!canLoad(row)) {
-    ElMessage.warning('登录态已过期或已登出，请先点击「更新登录态」')
+    ElMessage.warning('登录态已过期或已登出，请先点击「页面登录」或「手工更新」')
     return
   }
   loadTarget.value = row
@@ -695,11 +763,13 @@ async function submitCreate() {
 async function removeProfile(row: ProfileMeta) {
   try {
     await ElMessageBox.confirm(
-      `确定删除 Profile「${row.name}」吗？删除后不可恢复。`,
-      '删除 Profile',
+      `登录档案「${row.name}」删除后无法恢复。`,
+      '删除登录档案？',
       {
         type: 'warning',
         confirmButtonText: '删除',
+        confirmButtonType: 'danger',
+        autofocus: false,
         cancelButtonText: '取消',
       },
     )
@@ -723,10 +793,62 @@ async function removeProfile(row: ProfileMeta) {
   }
 }
 
+function handleMenuVisible(visible: boolean, profileId: string) {
+  if (visible) {
+    openMenuId.value = profileId
+  } else if (openMenuId.value === profileId) {
+    openMenuId.value = ''
+  }
+}
+
+function focusMoreButton(profileId: string) {
+  if (!profileId) return
+  const escaped =
+    typeof CSS !== 'undefined' && typeof CSS.escape === 'function'
+      ? CSS.escape(profileId)
+      : profileId.replace(/["\\]/g, '\\$&')
+  const button = document.querySelector<HTMLButtonElement>(
+    `.profiles-page .more-button[data-profile-id="${escaped}"]`,
+  )
+  button?.focus({ preventScroll: true })
+}
+
+/** Element Plus 关闭浮层时会把焦点交给 body；Esc 关闭菜单后把焦点还给触发的「更多」按钮。 */
+function handleMenuEscape(event: KeyboardEvent) {
+  if (event.key !== 'Escape' && event.key !== 'Esc') return
+  const profileId = openMenuId.value
+  if (!profileId) return
+  window.setTimeout(() => {
+    const active = document.activeElement as HTMLElement | null
+    if (active && active !== document.body && !active.closest?.('.profiles-more-menu')) return
+    focusMoreButton(profileId)
+  }, 0)
+}
+
 onMounted(() => {
   projectId.value = (getProjectId() ?? '').trim()
   if (projectId.value) void load()
+  window.addEventListener('keydown', handleMenuEscape, true)
 })
+
+onBeforeUnmount(() => {
+  window.removeEventListener('keydown', handleMenuEscape, true)
+})
+
+type RowCommandAction = 'detail' | 'verify' | 'load' | 'storage' | 'remove'
+
+/** 行内「更多」菜单：主操作之外的管理动作统一从这里分发，可用条件与原按钮保持一致。 */
+function handleRowCommand(command: unknown) {
+  if (!command || typeof command !== 'object') return
+  const { action, row } = command as { action?: RowCommandAction; row?: ProfileMeta }
+  if (!row) return
+  if (action === 'detail') openDetail(row)
+  else if (action === 'verify') void verifyRow(row)
+  else if (action === 'load') openLoad(row)
+  else if (action === 'storage') openStorage(row)
+  else if (action === 'remove') void removeProfile(row)
+}
+
 const compact = useCompactTable(1340)
 </script>
 
@@ -751,18 +873,238 @@ const compact = useCompactTable(1340)
 }
 
 .row-actions {
-  align-items: center;
   display: flex;
+  align-items: center;
   flex-wrap: wrap;
-  gap: 5px 8px;
+  gap: 6px 8px;
 }
 
 .row-actions .el-button {
   margin-left: 0;
 }
 
-.action-tooltip-wrap {
+.row-actions .el-button.is-link {
+  padding-inline: 8px;
+}
+
+.profiles-page .row-actions {
+  flex-wrap: nowrap;
+  gap: 6px;
+}
+
+.profiles-page .row-actions :deep(.el-button) {
+  padding-inline: 10px;
+}
+
+.profiles-page .row-actions .more-button {
+  flex: none;
+}
+
+/* 「更多」菜单挂载在 body：基础密度 + 危险项单独着色（带分隔线） */
+:global(.profiles-more-menu .el-dropdown-menu__item) {
+  min-height: 40px;
+  line-height: 1.4;
+}
+
+:global(.profiles-more-menu .el-dropdown-menu__item.menu-danger:not(.is-disabled)) {
+  color: var(--el-color-danger);
+}
+
+:global(.profiles-more-menu .el-dropdown-menu__item.menu-danger:not(.is-disabled):hover),
+:global(.profiles-more-menu .el-dropdown-menu__item.menu-danger:not(.is-disabled):focus-visible) {
+  color: var(--el-color-danger);
+  background: color-mix(in srgb, var(--el-color-danger) 8%, transparent);
+}
+
+.more-button::after {
+  content: '';
+  width: 5px;
+  height: 5px;
+  margin-left: 6px;
+  margin-top: -2px;
+  border-right: 1.5px solid currentColor;
+  border-bottom: 1.5px solid currentColor;
+  transform: rotate(45deg);
+  opacity: 0.65;
+}
+
+.menu-item {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  max-width: 220px;
+  line-height: 1.4;
+  white-space: normal;
+}
+
+.menu-item-main {
+  font-weight: 500;
+}
+
+.menu-item-hint {
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.45;
+  white-space: normal;
+}
+
+/* 不可加载的菜单项：保持禁用外观，但仍可被方向键聚焦，读屏可读到原因 */
+:global(.profiles-more-menu .el-dropdown-menu__item.menu-unavailable) {
+  color: var(--muted);
+  cursor: not-allowed;
+}
+
+:global(.profiles-more-menu .el-dropdown-menu__item.menu-unavailable:hover) {
+  background: transparent;
+  color: var(--muted);
+}
+
+:global(.profiles-more-menu .el-dropdown-menu__item.menu-unavailable:focus-visible) {
+  background: var(--soft);
+  color: var(--muted);
+  outline: 2px solid var(--action);
+  outline-offset: -2px;
+}
+
+/* 验证中的行内状态（替代原来挂在「更多」按钮上的 loading） */
+.row-busy {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 6px 0 0;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.4;
+}
+
+.busy-dot {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  box-sizing: border-box;
+  border: 2px solid color-mix(in srgb, var(--action) 30%, transparent);
+  border-top-color: var(--action);
+  border-radius: 50%;
+  animation: profiles-busy-spin 0.8s linear infinite;
+}
+
+@keyframes profiles-busy-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .busy-dot {
+    animation: none;
+  }
+}
+
+/* ── compact 行摘要 ─────────────────────────────────── */
+.profiles-table .row-summary {
+  gap: 5px;
+}
+
+.summary-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+  min-width: 0;
+}
+
+.summary-head .el-tag {
+  flex: none;
+}
+
+.profile-label {
   display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
+.profile-avatar {
+  flex: none;
+  width: 28px;
+  height: 28px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 50%;
+  background: var(--action-soft);
+  color: var(--action-text);
+}
+
+.profile-avatar .studio-icon {
+  width: 15px;
+  height: 15px;
+}
+
+.profile-label small {
+  font-size: 12px;
+  color: var(--muted);
+  font-weight: 400;
+}
+
+.summary-meta {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 2px 7px;
+  color: var(--muted);
+  font-size: 12.5px;
+  line-height: 1.55;
+}
+
+.meta-site {
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+
+.meta-dot {
+  color: var(--dim);
+}
+
+/* ── 空态 ───────────────────────────────────────────── */
+.empty-state {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  padding: 28px 12px;
+  line-height: 1.5;
+}
+
+.empty-icon {
+  width: 44px;
+  height: 44px;
+  margin-bottom: 4px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 50%;
+  background: var(--soft);
+  color: var(--dim);
+}
+
+.empty-icon .studio-icon {
+  width: 20px;
+  height: 20px;
+}
+
+.empty-title {
+  margin: 0;
+  color: var(--muted);
+  font-size: 14px;
+}
+
+.empty-sub {
+  margin: 0;
+  color: var(--dim);
+  font-size: 12.5px;
 }
 
 .dialog-body {
@@ -798,39 +1140,53 @@ const compact = useCompactTable(1340)
 .load-result {
   margin-top: 12px;
 }
+
+.plus {
+  width: 17px;
+  margin-right: 5px;
+}
+
 @media (max-width: 760px) {
   .console-heading {
     gap: 12px;
   }
+
   .console-actions {
     gap: 6px;
   }
+
   .console-actions .el-button {
-    padding: 0 9px;
-  }
-  .row-actions {
-    gap: 4px 7px;
-  }
-  .row-actions .el-button {
-    min-height: 35px;
-    margin-left: 0;
-  }
-  .report-grid {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
+    padding-inline: 10px;
   }
 }
-@media (max-width: 540px) {
-  .row-actions {
-    display: grid;
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-    padding-top: 6px;
-    gap: 6px;
+
+@media (max-width: 820px) {
+  .profiles-page .row-actions {
+    gap: 8px;
+    padding-top: 4px;
   }
-  .row-actions .action-tooltip-wrap {
-    justify-content: center;
+
+  .profiles-page .row-actions :deep(.el-button) {
+    min-height: 44px;
   }
-  .row-actions .el-button {
-    font-size: 13px;
+
+  .profiles-page .row-actions :deep(.el-button.is-link) {
+    padding-inline: 10px;
+  }
+
+  .profiles-page .row-actions .primary-action {
+    flex: 1 1 auto;
+    min-width: 112px;
+  }
+
+  .profiles-page .row-actions .more-button {
+    flex: 0 0 auto;
+    padding-inline: 12px;
+  }
+
+  /* 触控端「更多」菜单项 ≥ 44px（菜单挂载在 body，用 popper-class 限定作用域） */
+  :global(.profiles-more-menu .el-dropdown-menu__item) {
+    min-height: 44px;
   }
 }
 </style>

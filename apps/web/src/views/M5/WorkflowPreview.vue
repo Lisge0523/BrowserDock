@@ -1,9 +1,11 @@
 <template>
-  <section class="workflow-preview">
+  <section class="workflow-preview" aria-label="目标预览">
     <h3>目标预览</h3>
-    <p>{{ render(goal) || '填写任务目标后，这里会显示替换结果。' }}</p>
-    <span class="addr" v-if="url">{{ render(url) }}</span>
-    <small v-if="missing.length">还需填写 {{ missing.join('、') }}</small>
+    <p class="goal" :class="{ placeholder: !renderedGoal }">
+      {{ renderedGoal || '填写任务目标后，这里会显示替换结果。' }}
+    </p>
+    <span v-if="url" class="addr">{{ render(url) }}</span>
+    <small v-if="missing.length" class="missing">还需填写 {{ missing.join('、') }}</small>
   </section>
 </template>
 
@@ -29,6 +31,7 @@ const replacements = computed(() =>
     }),
 )
 const missing = computed(() => replacements.value.filter((p) => p.required && !p.value).map((p) => p.name))
+const renderedGoal = computed(() => render(props.goal))
 
 function render(template: string) {
   let out = template
@@ -53,29 +56,48 @@ function render(template: string) {
 
 <style scoped>
 .workflow-preview {
-  padding: 16px 18px;
-  margin-bottom: 18px;
-  border-radius: 15px;
-  background: var(--picked);
+  padding: 14px 16px 15px;
+  border-radius: 14px;
+  background: var(--soft);
   overflow-wrap: anywhere;
 }
 h3 {
-  font-size: 14px;
-  margin: 0 0 7px;
+  margin: 0 0 8px;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.4;
+  letter-spacing: 0;
 }
-p {
-  line-height: 1.7;
+.goal {
   margin: 0;
+  color: var(--ink);
+  font-size: 14px;
+  line-height: 1.7;
   white-space: pre-wrap;
 }
-.addr,
-small {
-  display: block;
-  font-size: 12px;
+.goal.placeholder {
   color: var(--muted);
-  margin-top: 8px;
 }
-small {
+.addr {
+  display: block;
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px solid var(--line);
+  color: var(--muted);
+  font-family: var(--mono);
+  font-size: 12px;
+  line-height: 1.6;
+}
+.missing {
+  display: inline-block;
+  margin-top: 10px;
+  padding: 3px 10px;
+  border-radius: var(--radius-pill);
+  background: color-mix(in srgb, var(--el-color-warning) 12%, var(--paper));
   color: var(--el-color-warning);
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.5;
 }
 </style>

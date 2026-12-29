@@ -4,8 +4,12 @@
       <span>
         <el-icon><Camera /></el-icon>
         {{ label }}
+        <time v-if="ts" :title="formatDateTime(ts)">{{ formatClock(ts) }}</time>
       </span>
-      <span v-if="previewUrl" class="address" :title="'起始网址 · ' + previewUrl">{{ previewUrl }}</span>
+      <span v-if="site" class="address" :title="'起始站点 · ' + site">
+        <el-icon><Location /></el-icon>
+        <bdi>{{ site }}</bdi>
+      </span>
       <div v-if="objectUrl" class="shot-controls">
         <a :href="objectUrl" :download="downloadName" title="下载截图" aria-label="下载截图">
           <el-icon><Download /></el-icon>
@@ -45,12 +49,12 @@
 </template>
 
 <script setup lang="ts">
-import {Camera,Download,FullScreen} from '@element-plus/icons-vue'
+import { Camera, Download, FullScreen, Location } from '@element-plus/icons-vue'
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { isAbortError } from '@/api/m3/http'
 import { fetchArtifactBlob } from '@/api/m3/artifacts'
 import { apiErrorMessage } from '../errorMessages'
-import { formatDateTime } from '../presentation'
+import { formatClock, formatDateTime } from '../presentation'
 
 const props = withDefaults(
   defineProps<{
@@ -77,6 +81,14 @@ const props = withDefaults(
   },
 )
 
+// 截图可能已跳转到其他网址，只标注任务的起始站点，避免展示查询参数。
+const site = computed(() => {
+  try {
+    return props.previewUrl ? new URL(props.previewUrl).host : ''
+  } catch {
+    return ''
+  }
+})
 const objectUrl = ref<string | null>(null)
 const loading = ref(false)
 const errorText = ref('')
@@ -97,7 +109,9 @@ const sizeText = computed(() => {
   return `${(props.sizeBytes / 1024 / 1024).toFixed(2)} MB`
 })
 
-const dimensionText = computed(() => (props.width > 0 && props.height > 0 ? `${props.width} × ${props.height}` : ''))
+const dimensionText = computed(() =>
+  props.width > 0 && props.height > 0 ? `${props.width} × ${props.height}` : '',
+)
 
 const downloadName = computed(() => props.fileName || `step-${props.seq}.jpg`)
 
@@ -174,8 +188,8 @@ defineExpose({ reload: load })
 .evidence-shot {
   display: flex;
   flex-direction: column;
-  box-shadow: var(--shadow);
-  border-radius: 17px;
+  box-shadow: var(--rim);
+  border-radius: 16px;
   overflow: hidden;
   background: var(--paper);
 }
@@ -214,7 +228,7 @@ defineExpose({ reload: load })
   display: flex;
   flex-direction: column;
   gap: 4px;
-  padding: 10px 12px;
+  padding: 12px 12px 10px;
 }
 .shot-title-line {
   display: flex;
@@ -230,21 +244,33 @@ defineExpose({ reload: load })
 .shot-size {
   font-size: 12px;
   color: var(--muted);
+  font-variant-numeric: tabular-nums;
 }
 .shot-sub {
   font-size: 12px;
   color: var(--muted);
+  font-variant-numeric: tabular-nums;
 }
 .shot-actions {
   display: flex;
   align-items: center;
-  gap: 10px;
-  margin-top: 2px;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  margin-top: 4px;
+  font-size: 12px;
+}
+.shot-actions .el-button {
+  min-height: 34px;
+  padding-inline: 8px;
+  color: var(--action-text);
+  font-weight: 550;
   font-size: 12px;
 }
 .shot-download {
-  color: var(--el-color-primary);
+  color: var(--action-text);
+  font-weight: 550;
   text-decoration: none;
+  padding: 8px 2px;
 }
 .shot-download:hover {
   text-decoration: underline;
@@ -259,10 +285,10 @@ defineExpose({ reload: load })
   gap: 6px;
 }
 .shot-bar {
-  background: var(--soft);
+  background: var(--alt);
   color: var(--muted);
-  padding: 8px 12px;
-  min-height: 45px;
+  padding: 7px 10px 7px 12px;
+  min-height: 44px;
   border-bottom: 1px solid var(--line);
   justify-content: space-between;
   font-size: 12px;
@@ -271,14 +297,18 @@ defineExpose({ reload: load })
   font-size: 15px;
 }
 .shot-bar .address {
-  display: block;
-  max-width: 51%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-width: 0;
+  max-width: 45%;
   flex: 1;
   background: var(--paper);
-  border-radius: 18px;
-  padding: 3px 13px;
-  box-shadow: 0 0 0 0.6px var(--line);
-  color: var(--el-text-color-regular);
+  border-radius: 999px;
+  padding: 4px 10px;
+  box-shadow: 0 0 0 1px var(--line);
+  color: var(--muted);
   text-align: center;
   text-overflow: ellipsis;
   overflow: hidden;
@@ -291,16 +321,20 @@ defineExpose({ reload: load })
   background: none;
   color: inherit;
   border: none;
-  padding: 6px;
+  padding: 8px;
   cursor: pointer;
-  border-radius: 7px;
+  border-radius: 999px;
 }
 .shot-controls > *:hover {
   background: var(--hover);
-  color: var(--el-color-primary);
+  color: var(--ink);
+}
+.shot-controls > *:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
 }
 .shot-bar + .shot-stage {
-  max-height: 42dvh;
+  max-height: min(52dvh, max(210px, 100dvh - 417px));
 }
 @media (max-height: 790px) {
   .shot-bar {
@@ -308,7 +342,67 @@ defineExpose({ reload: load })
     min-height: 39px;
   }
   .shot-bar + .shot-stage {
-    max-height: 38dvh;
+    max-height: max(195px, 100dvh - 355px);
+  }
+}
+.shot-bar .address {
+  font-size: 12px;
+  direction: ltr;
+}
+.shot-controls > * {
+  transition: background 0.14s ease;
+}
+.shot-bar .address bdi {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.shot-bar .address .el-icon {
+  flex: none;
+  color: var(--muted);
+  font-size: 13px;
+}
+.shot-bar time {
+  margin-left: 2px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+.shot-controls > * {
+  min-width: 34px;
+  min-height: 34px;
+  justify-content: center;
+}
+.shot-bar {
+  background: var(--alt);
+}
+@container (width < 520px) {
+  .shot-bar time {
+    display: none;
+  }
+  .shot-bar {
+    gap: 6px;
+    padding-inline: 9px;
+  }
+}
+@media (max-width: 700px) {
+  .shot-controls > * {
+    min-width: 44px;
+    min-height: 44px;
+  }
+  .shot-actions .el-button {
+    min-height: 44px;
+    padding-inline: 10px;
+    font-size: 13px;
+  }
+  .shot-download {
+    display: inline-flex;
+    align-items: center;
+    min-height: 44px;
+    padding-inline: 6px;
+    font-size: 13px;
+  }
+  .shot-bar {
+    min-height: 46px;
   }
 }
 </style>

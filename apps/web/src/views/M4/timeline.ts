@@ -270,3 +270,17 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 function isSafeInteger(value: unknown): value is number {
   return typeof value === 'number' && Number.isSafeInteger(value)
 }
+
+/** 用时间格合并命中区，不更改事件的播放偏移。没有录像区间时按序号均分。 */
+export function timelineBins(markers: readonly TimelineMarker[], width: number, target: number, timed: boolean) {
+  const slots = Math.max(1, Math.floor(width / target))
+  const bySlot = new Map<number, TaskEvent[]>()
+  markers.forEach(({ event, positionPercent }, i) => {
+    const ratio = timed ? positionPercent / 100 : (i + 0.5) / markers.length
+    const slot = Math.min(slots - 1, Math.max(0, Math.floor(ratio * slots)))
+    const events = bySlot.get(slot) ?? []
+    events.push(event)
+    bySlot.set(slot, events)
+  })
+  return { slots, bins: [...bySlot].sort(([a], [b]) => a - b).map(([slot, events]) => ({ slot, events })) }
+}

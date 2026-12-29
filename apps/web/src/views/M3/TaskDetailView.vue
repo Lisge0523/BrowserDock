@@ -1,11 +1,17 @@
 <template>
-  <div class="task-detail-page">
+  <div class="task-detail-page" :class="{ 'theater-view': theater }">
     <header class="run-header">
       <div class="run-title">
         <router-link :to="{ name: 'tasks' }" aria-label="返回任务列表">
           <el-icon><ArrowLeft /></el-icon>
         </router-link>
-        <h1 :title="task?.title">{{ task?.title || '任务详情' }}</h1>
+        <h1 :title="task?.title">
+          <button v-if="screenWidth <= 700 && task && task.title.length > 7" type="button"
+            class="expand-title" :aria-expanded="titleExpanded" @click="titleExpanded = !titleExpanded">
+            {{ task.title }}
+          </button>
+          <template v-else>{{ task?.title || '任务详情' }}</template>
+        </h1>
         <RunStatusTag v-if="run" :status="run.status" />
       </div>
       <div class="console-actions">
@@ -18,7 +24,17 @@
           :disabled="loading"
           @click="manualRefresh"
         />
-        <el-button v-if="runId" :icon="VideoPlay" :loading="checkingReplay" @click="goReplay">查看回放</el-button>
+        <el-button
+          v-if="runId"
+          class="replay-button"
+          :icon="VideoPlay"
+          aria-label="查看回放"
+          title="查看回放"
+          :loading="checkingReplay"
+          @click="goReplay"
+        >
+          <span class="replay-label">查看回放</span>
+        </el-button>
         <ControlBar
           v-if="run"
           :status="run.status"
@@ -101,10 +117,14 @@
         @close="actionError = ''"
       />
 
-      <div class="run-layout">
+      <div
+        class="run-layout"
+        :class="{ 'stage-wide': (focusStage || theater) && canFocus }"
+        :style="{ '--inspect-width': panelWidth + 'px' }"
+      >
         <section v-if="(runStatus && isTerminalStatus(runStatus)) || needsProfile" class="result-wrap surface">
           <ResultPanel
-            :task="task"
+            :profile-issue="needsProfile"
             :run="run"
             :artifacts="artifacts"
             :artifacts-loading="artifactsLoading"
@@ -113,8 +133,40 @@
           />
         </section>
         <section v-else class="frame-panel">
-          <div class="frame-container">
-            <div class="address" :title="task.startUrl">起始网址　{{ task.startUrl }}</div>
+          <div class="frame-container" :class="{ 'in-control': runStatus === 'WAITING_HUMAN' && sessionId }">
+            <header class="browser-tools">
+              <div class="stage-role">
+                <StudioIcon :name="runStatus === 'WAITING_HUMAN' ? 'cursor' : 'monitor'" />
+                {{ runStatus === 'WAITING_HUMAN' ? '人工接管' : '浏览器画面' }}
+              </div>
+              <div class="address" :title="'起始网址 · ' + startAddress">
+                <span>起始网址</span>
+                {{ startAddress }}
+              </div>
+              <div class="stage-actions">
+                <button
+                  v-if="!theater"
+                  class="stage-zoom"
+                  :aria-pressed="focusStage"
+                  :title="focusStage ? '恢复分栏' : '放大画面'"
+                  :aria-label="focusStage ? '恢复分栏' : '放大画面'"
+                  @click="focusStage = !focusStage"
+                >
+                  <el-icon><component :is="focusStage ? Expand : Fold" /></el-icon>
+                </button>
+                <button
+                  type="button"
+                  class="theater-button"
+                  :aria-pressed="theater"
+                  :title="theater ? '退出沉浸模式' : '沉浸模式'"
+                  :aria-label="theater ? '退出沉浸模式' : '沉浸模式'"
+                  @click="theater = !theater"
+                >
+                  <el-icon><component :is="theater ? Close : FullScreen" /></el-icon>
+                  <span v-if="theater">退出</span>
+                </button>
+              </div>
+            </header>
             <SessionStage
               v-if="runStatus === 'WAITING_HUMAN' && sessionId"
               :key="sessionId"
@@ -143,20 +195,41 @@
               @failed="frameStream.markFailed()"
               @refresh="onRefreshFrame"
             />
-            <div v-if="runStatus === 'WAITING_HUMAN'" class="human-hint">
-              你在操作 · 点击画面输入，完成后归还控制
+            <div v-if="runStatus === 'WAITING_HUMAN' && sessionId" class="human-hint">
+              <StudioIcon name="cursor" />
+              连接后点击画面输入，完成后请归还控制
             </div>
           </div>
         </section>
-        <aside class="inspect surface">
+        <PaneDivider
+          v-if="!theater && !(focusStage && canFocus)"
+          v-model="preferredWidth"
+          reverse
+          controls="run-inspector"
+          class="inspect-divider"
+          label="运行记录宽度"
+          :min="292"
+          :max="maxPanel"
+          :initial="panelWidth"
+        />
+        <aside id="run-inspector" class="inspect surface">
           <el-tabs v-model="activeTab">
             <el-tab-pane label="步骤" name="steps">
+              <StepBudget
+                v-if="run && events.length"
+                class="step-heading"
+                title="执行记录"
+                :used="run.stepsUsed"
+                :max="run.maxSteps"
+              />
               <p v-if="eventsErrorText" role="alert">{{ eventsErrorText }}</p>
               <p v-if="!run || !events.length">{{ frameSubtitle }}</p>
-              <StepList v-else :events="events" />
+              <StepList v-else :events="events" :status="runStatus" :shots="artifacts" />
               <dl v-if="run">
-                <dt>已执行</dt>
-                <dd>{{ formatSteps(run.stepsUsed, run.maxSteps) }}</dd>
+                <template v-if="!events.length">
+                  <dt>已执行</dt>
+                  <dd>{{ formatSteps(run.stepsUsed, run.maxSteps) }}</dd>
+                </template>
                 <dt>耗时</dt>
                 <dd>{{ formatDuration(run.durationMs) }}</dd>
                 <dt>来源</dt>
@@ -231,7 +304,10 @@
 
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import { ArrowLeft, Refresh, VideoPlay } from '@element-plus/icons-vue'
+import StudioIcon from '@/components/StudioIcon.vue'
+import StepBudget from './components/StepBudget.vue'
+import PaneDivider from '@/components/PaneDivider.vue'
+import { ArrowLeft, Close, Expand, Fold, FullScreen, Refresh, VideoPlay } from '@element-plus/icons-vue'
 import EvidenceScreenshot from './components/EvidenceScreenshot.vue'
 import StepList from './components/StepList.vue'
 import { useRoute, useRouter } from 'vue-router'
@@ -258,6 +334,44 @@ const route = useRoute()
 const router = useRouter()
 
 const taskId = computed<string>(() => String(route.params.id ?? '').trim())
+const titleExpanded = ref(false)
+const focusStage = ref(false)
+const theater = ref(false)
+const preferredWidth = ref<number>()
+const screenWidth = ref(window.innerWidth)
+const maxPanel = computed(() => Math.min(520, Math.max(326, screenWidth.value - 795)))
+const panelWidth = computed(() =>
+  Math.min(
+    maxPanel.value,
+    preferredWidth.value ?? Math.round(Math.max(313, Math.min(401, screenWidth.value * 0.24))),
+  ),
+)
+function measureWidth() {
+  screenWidth.value = window.innerWidth
+}
+function leaveTheater(event: KeyboardEvent) {
+  if (
+    !theater.value ||
+    event.key !== 'Escape' ||
+    event.defaultPrevented ||
+    Array.from(document.querySelectorAll('.el-overlay')).some((el) => el.getClientRects().length)
+  )
+    return
+  if (runStatus.value !== 'WAITING_HUMAN') theater.value = false
+}
+onMounted(() => {
+  window.addEventListener('resize', measureWidth)
+  window.addEventListener('keydown', leaveTheater)
+})
+onBeforeUnmount(() => {
+  window.removeEventListener('resize', measureWidth)
+  window.removeEventListener('keydown', leaveTheater)
+})
+watch(taskId, () => {
+  titleExpanded.value = false
+  focusStage.value = false
+  theater.value = false
+})
 
 // 控制动作（takeover / return / stop 的 pending 状态，供按钮禁用与画面刷新按钮复用）
 const actions = useRunActions()
@@ -284,6 +398,16 @@ const activeTab = ref('steps')
 watch(taskId, () => { activeTab.value = 'steps' })
 const runStatus = computed<RunStatus | null>(() => run.value?.status ?? null)
 const sessionId = computed<string | null>(() => run.value?.sessionId ?? null)
+
+
+const startAddress = computed(() => {
+  try {
+    const url = new URL(task.value?.startUrl ?? '')
+    return url.host ? url.host + (url.pathname === '/' ? '' : url.pathname) : '—'
+  } catch {
+    return '—'
+  }
+})
 
 const profileSnapshotText = computed<string>(() => {
   const t = task.value
@@ -442,6 +566,7 @@ const needsProfile = computed(() =>
   (runStatus.value === 'STOPPED' && events.value.some(e => e.type === 'run.waiting_config')),
 )
 
+const canFocus = computed(() => !!runStatus.value && !isTerminalStatus(runStatus.value) && !needsProfile.value)
 const eventsErrorText = computed<string>(() =>
   eventsError.value ? apiErrorMessage(eventsError.value, '事件流拉取失败，正在自动重试') : '',
 )
@@ -598,7 +723,7 @@ const frameOverlay = computed<{ text: string; tone: 'info' | 'success' | 'warnin
     case 'WAITING_CONFIG':
       return { text: '登录态不可用，本次运行不会自动继续；请重选后重新发起 run', tone: 'warning' }
     case 'SUCCEEDED':
-      return { text: '任务已完成，实时画面已停止，可在下方查看证据截图', tone: 'success' }
+      return { text: '运行已结束，可查看结果与证据截图', tone: 'info' }
     case 'FAILED':
       return { text: '任务失败，实时画面已停止，可在下方查看失败原因与证据截图', tone: 'danger' }
     case 'STOPPED':
@@ -625,7 +750,7 @@ const frameSubtitle = computed<string>(() => {
     case 'WAITING_CONFIRM':
       return '等待人工确认，自动刷新已暂停'
     case 'SUCCEEDED':
-      return '任务已完成'
+      return '运行已结束'
     case 'FAILED':
       return '任务失败'
     case 'STOPPED':
@@ -661,10 +786,12 @@ async function onStop(): Promise<void> {
   if (!r || pending.stop || isTerminalStatus(r.status)) return
   try {
     await ElMessageBox.confirm(
-      '停止后无法恢复本次运行，已产生的记录会保留。确认停止？',
-      '确认停止任务',
+      '停止后本次运行无法恢复，已有记录会保留。',
+      '停止任务？',
       {
         confirmButtonText: '确认停止',
+        confirmButtonType: 'danger',
+        autofocus: false,
         cancelButtonText: '取消',
         type: 'warning',
       },
@@ -811,83 +938,278 @@ onBeforeUnmount(() => {
   artifactsController?.abort()
   artifactsController = null
 })
+watch(canFocus, (allowed) => {
+  if (!allowed) {
+    theater.value = false
+    focusStage.value = false
+  }
+})
 </script>
 
 <style scoped>
+.banner-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 8px;
+}
+.banner-actions .el-button {
+  margin: 0;
+}
+.banner-text {
+  margin: 4px 0 0;
+  line-height: 1.7;
+}
+
 .run-layout {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) clamp(330px, 27vw, 430px);
+  position: relative;
+  --gap: clamp(16px, 1.8vw, 28px);
+  gap: var(--gap);
+  grid-template-columns: minmax(0, 1fr) var(--inspect-width);
 }
 .frame-panel {
   min-width: 0;
 }
 .frame-container {
   margin: auto;
-  max-width: max(600px, calc(177.78dvh - 510px));
+  max-width: min(100%, max(600px, calc((100dvh - 250px) * 1.778)));
   background: var(--paper);
-  box-shadow: var(--shadow);
+  border-radius: 18px;
+  box-shadow: var(--rim), 0 14px 36px rgba(0, 0, 0, 0.06);
   overflow: hidden;
-  border-radius: 17px;
+}
+
+.browser-tools,
+.stage-role,
+.stage-zoom,
+.human-hint,
+.step-heading {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.browser-tools {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  gap: 10px;
+  min-height: 48px;
+  padding: 9px 10px 9px 14px;
+  border-bottom: 1px solid var(--line);
+  background: var(--paper);
+}
+.stage-role {
+  font-size: 13px;
+  font-weight: 600;
+  letter-spacing: -0.005em;
+  color: var(--ink);
+  white-space: nowrap;
+}
+.stage-role svg {
+  width: 17px;
+  height: 17px;
+  flex: none;
+  color: var(--action-text);
 }
 .address {
+  width: fit-content;
+  max-width: 100%;
+  min-width: 0;
+  justify-self: center;
+  padding: 5px 12px;
+  border-radius: 999px;
+  background: var(--soft);
+  box-shadow: none;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.5;
+  text-align: center;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  padding: 9px 14px;
-  font-size: 13px;
+}
+.address span {
+  margin-right: 6px;
+  color: var(--dim);
+}
+.stage-actions {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+.stage-zoom,
+.theater-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  min-width: 34px;
+  min-height: 34px;
+  padding: 7px;
+  border: none;
+  border-radius: 999px;
+  background: none;
+  font-size: 16px;
+  color: var(--muted);
+  cursor: pointer;
+  transition: background 0.16s ease, color 0.16s ease;
+}
+.stage-zoom:hover,
+.theater-button:hover {
+  background: var(--hover);
   color: var(--ink);
-  background: var(--soft);
-  border-bottom: 1px solid var(--line);
+}
+.stage-zoom:focus-visible,
+.theater-button:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
+.stage-zoom svg {
+  width: 17px;
+}
+.theater-button span {
+  font-size: 13px;
+}
+
+.in-control {
+  box-shadow:
+    0 0 0 1px color-mix(in srgb, var(--el-color-warning) 42%, transparent),
+    var(--rim),
+    0 14px 36px rgba(0, 0, 0, 0.06);
+}
+.in-control .stage-role,
+.in-control .stage-role svg {
+  color: var(--el-color-warning);
 }
 .human-hint {
-  color: var(--el-color-warning);
-  padding: 10px 14px;
-  background: var(--el-color-warning-light-9);
+  justify-content: center;
+  padding: 11px 16px;
+  border-top: 1px solid color-mix(in srgb, var(--el-color-warning) 14%, var(--line));
+  background: color-mix(in srgb, var(--el-color-warning) 7%, var(--paper));
+  color: var(--ink);
+  font-size: 13px;
+  line-height: 1.55;
 }
+.human-hint :deep(svg) {
+  width: 16px;
+  height: 16px;
+  flex: none;
+  color: var(--el-color-warning);
+}
+.in-control :deep(.session-stage) {
+  box-shadow: none;
+  border-radius: 0;
+}
+.in-control :deep(.stage-bar) {
+  padding-inline: 4px;
+}
+.step-heading {
+  margin: 6px 2px 13px;
+}
+
 .inspect {
   min-width: 0;
-  padding: 10px 23px 28px;
-
+  padding: 14px 16px 18px;
+  container-type: inline-size;
   overflow-wrap: anywhere;
 }
 .inspect p {
+  margin: 0;
   color: var(--muted);
-  white-space: pre-wrap;
+  font-size: 13px;
   line-height: 1.75;
+  white-space: pre-wrap;
 }
 .inspect dl {
   display: grid;
   grid-template-columns: 1fr 1fr;
-  margin: 22px 0;
+  margin: 14px 0;
+  padding: 12px 0;
   border-block: 1px solid var(--line);
-  padding: 14px 0;
-  line-height: 2.3;
   font-size: 13px;
+  line-height: 2.15;
 }
 .inspect dt,
 .meta-label {
   color: var(--muted);
 }
 .inspect dd {
-  text-align: right;
   margin: 0;
+  text-align: right;
   font-weight: 500;
+  color: var(--ink);
+  overflow-wrap: anywhere;
 }
 .meta-label {
   display: block;
   font-size: 12px;
 }
-.meta-item,
-.evidence-shot {
-  margin-bottom: 13px;
+.meta-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(190px, 100%), 1fr));
+  gap: 12px 16px;
+  margin-bottom: 14px;
 }
+.meta-item {
+  min-width: 0;
+}
+.meta-wide {
+  grid-column: 1 / -1;
+}
+.meta-value {
+  display: block;
+  margin-top: 2px;
+  color: var(--ink);
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 1.65;
+  overflow-wrap: anywhere;
+}
+.meta-value.mono {
+  font-family: var(--mono);
+  font-size: 12px;
+}
+.inspect strong {
+  display: block;
+  margin: 4px 0 3px;
+  color: var(--ink);
+  font-size: 13px;
+  font-weight: 600;
+}
+.evidence-shot {
+  margin-bottom: 12px;
+}
+.meta-time,
+.meta-reason,
+.evidence-shot > span {
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.7;
+}
+.meta-time,
+.meta-reason {
+  margin: 0;
+}
+.meta-time {
+  font-variant-numeric: tabular-nums;
+}
+.evidence-shot a {
+  color: var(--action-text);
+  font-weight: 500;
+  text-decoration: none;
+}
+.evidence-shot a:hover {
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
 .result-wrap {
   min-width: 0;
   overflow-wrap: anywhere;
-  padding: 22px;
+  padding: clamp(18px, 2vw, 30px);
 }
 .frame-container :deep(.stage-canvas) {
-  max-height: max(220px, calc(100dvh - 300px));
+  max-height: max(220px, calc(100dvh - 296px));
 }
 .frame-container :deep(.el-card__body) {
   padding: 9px;
@@ -911,7 +1233,9 @@ onBeforeUnmount(() => {
   min-width: 0;
   padding: 0 !important;
   color: var(--muted);
-  height: 32px;
+  height: 34px;
+  font-size: 13px;
+  font-weight: 500;
 }
 .inspect :deep(.el-tabs__item.is-active) {
   background: var(--paper);
@@ -921,9 +1245,48 @@ onBeforeUnmount(() => {
   box-shadow: var(--rim);
 }
 .inspect.surface {
-  padding-top: 20px;
+  padding: 14px 16px 18px;
+}
+
+@media (min-width: 1051px) {
+  .stage-wide {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .stage-wide .inspect.surface {
+    display: none;
+  }
+  .stage-wide .frame-container {
+    max-width: min(100%, max(625px, calc((100dvh - 240px) * 1.778)));
+  }
+  .stage-wide .frame-container :deep(.stage-canvas) {
+    max-height: max(240px, calc(100dvh - 260px));
+  }
+  .result-wrap ~ .inspect.surface {
+    position: sticky;
+    top: calc(var(--nav-height) + 86px);
+    align-self: start;
+  }
+  .inspect.surface {
+    max-height: max(375px, calc(100dvh - 116px));
+    overflow-y: auto;
+    scrollbar-width: thin;
+  }
+  .inspect :deep(.el-tabs__header) {
+    position: sticky;
+    top: -14px;
+    background: var(--paper);
+    z-index: 2;
+    padding-block: 14px 10px;
+    margin-block: -12px 7px;
+  }
+  .inspect :deep(.el-tabs__content) {
+    overflow: visible;
+  }
 }
 @media (max-width: 1050px) {
+  .stage-zoom {
+    display: none;
+  }
   .run-layout {
     grid-template-columns: minmax(0, 1fr);
   }
@@ -932,6 +1295,113 @@ onBeforeUnmount(() => {
   }
   .inspect.surface {
     padding: 16px;
+  }
+  .inspect-divider {
+    display: none;
+  }
+  .address {
+    max-width: 100%;
+  }
+}
+.inspect-divider {
+  right: calc(var(--inspect-width) + var(--gap) / 2 - 5px);
+}
+.theater-view {
+  position: fixed;
+  inset: 0;
+  z-index: 35;
+  overflow: auto;
+  background: var(--canvas);
+  --nav-height: 0px;
+  overscroll-behavior: contain;
+}
+.theater-view .run-header {
+  min-height: 60px;
+  padding-block: 8px;
+  margin-bottom: 0;
+  background: color-mix(in srgb, var(--canvas) 90%, transparent);
+}
+.theater-view .run-layout {
+  margin: 10px 12px 8px;
+  display: block;
+}
+.theater-view .inspect {
+  display: none;
+}
+.theater-view .frame-container {
+  max-width: min(100%, max(440px, calc((100dvh - 210px) * 1.7778)));
+}
+.theater-view .frame-container :deep(.stage-canvas) {
+  max-height: max(200px, calc(100dvh - 245px));
+}
+.theater-view .browser-tools {
+  padding-block: 6px;
+}
+
+@media (max-width: 700px) {
+  .browser-tools {
+    gap: 8px;
+    min-height: 46px;
+    padding: 7px 8px 7px 11px;
+  }
+  .stage-role {
+    gap: 5px;
+    font-size: 12px;
+  }
+  .address {
+    padding: 5px 10px;
+  }
+  .address span {
+    display: none;
+  }
+  .stage-zoom,
+  .theater-button {
+    min-width: 44px;
+    min-height: 44px;
+    padding: 10px;
+  }
+  .human-hint {
+    justify-content: flex-start;
+    gap: 6px;
+    align-items: flex-start;
+    padding: 10px 12px;
+    font-size: 12px;
+    line-height: 1.6;
+  }
+  .human-hint :deep(svg) {
+    margin-top: 1px;
+    width: 15px;
+    height: 15px;
+  }
+  .result-wrap {
+    padding: 18px 16px;
+  }
+  .replay-button {
+    padding-inline: 0;
+    min-width: 44px;
+  }
+  .replay-button .replay-label {
+    display: none;
+  }
+  .inspect.surface {
+    padding: 14px;
+  }
+}
+@media (max-width: 410px) {
+  .browser-tools {
+    gap: 6px;
+    padding: 6px 6px 6px 10px;
+  }
+  .stage-role {
+    font-size: 12px;
+  }
+  .theater-button {
+    min-width: 44px;
+    min-height: 44px;
+    padding: 10px;
+  }
+  .theater-button span {
+    display: none;
   }
 }
 </style>

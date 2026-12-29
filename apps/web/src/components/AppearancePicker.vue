@@ -27,16 +27,21 @@ const choices = [
 
 <style scoped>
 .appearance {
-  border-radius: 24px;
+  border-radius: var(--radius-md);
 }
 .appearance button {
   font-size: 12px;
+  font-weight: 500;
   gap: 4px;
-  border-radius: 24px;
-  padding-inline: 3px;
+  border-radius: var(--radius-xs);
+  padding: 3px 4px;
+  min-height: 28px;
+  color: var(--muted);
+}
+.appearance button[aria-pressed='true'] {
   color: var(--ink);
 }
 .appearance .el-icon {
-  font-size: 15px;
+  font-size: 14px;
 }
 </style>

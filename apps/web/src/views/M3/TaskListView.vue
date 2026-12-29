@@ -1,59 +1,71 @@
 <template>
-  <div class="desk" :class="{ divided: !compact && !collapsed && selected }">
-    <section class="task-list-page">
-      <div class="queue-head">
+  <div
+    class="desk"
+    :class="{ divided: !compact && !collapsed && selected }"
+    :style="{ '--list-width': listWidth + 'px' }"
+  >
+    <section id="task-list" class="task-list-page">
+      <div class="queue-head" :class="{ 'is-first': isFirstVisit }">
         <header class="console-heading">
-          <div class="console-actions">
-            <SidebarToggle />
+          <div class="heading-copy">
             <h1>任务</h1>
+            <p v-if="isFirstVisit" class="heading-sub">从案例开始，或直接描述目标，让浏览器替你完成。</p>
           </div>
-          <div class="console-actions">
-            <el-button v-if="!isFirstVisit" link type="primary" :icon="Notebook" @click="showCases = true">
+          <div v-if="!isFirstVisit" class="console-actions heading-actions">
+            <el-button class="cases-btn" text @click="showCases = true">
+              <StudioIcon name="book" class="book-icon" />
               案例库
             </el-button>
             <el-button
               type="primary"
-              circle
+              class="create-task"
               :icon="Plus"
               title="新建任务"
               aria-label="新建任务"
               @click="goCreate"
-            />
+            >
+              <span class="create-label">新建任务</span>
+            </el-button>
           </div>
         </header>
         <div v-if="!isFirstVisit" class="tools">
-          <div class="search">
-            <el-input
-              v-model="keywordInput"
-              clearable
-              aria-label="搜索标题或目标"
-              placeholder="搜索标题或目标"
-              @keyup.enter="applyFilters"
-              @clear="onKeywordClear"
-              @focus="filterPopover?.hide()"
-            >
-              <template #prefix>
-                <button aria-label="搜索" @click="applyFilters">
-                  <el-icon><Search /></el-icon>
-                </button>
+          <div class="toolbar">
+            <div class="search">
+              <el-input
+                v-model="keywordInput"
+                clearable
+                aria-label="搜索标题或目标"
+                placeholder="搜索标题或目标"
+                @keyup.enter="applyFilters"
+                @clear="onKeywordClear"
+                @focus="filterPopover?.hide()"
+              >
+                <template #prefix>
+                  <button type="button" aria-label="搜索" @click="applyFilters">
+                    <el-icon><Search /></el-icon>
+                  </button>
+                </template>
+              </el-input>
+            </div>
+            <el-popover ref="filterPopover" trigger="click" width="225" placement="bottom-end">
+              <template #reference>
+                <el-button
+                  class="filter-btn"
+                  :class="{ active: statusFilter.length > 0 }"
+                  title="筛选状态"
+                  aria-label="筛选状态"
+                >
+                  <StudioIcon name="tune" />
+                  <span v-if="statusFilter.length" class="filter-count">{{ statusFilter.length }}</span>
+                </el-button>
               </template>
-
-              <template #suffix>
-                <el-popover ref="filterPopover" trigger="click" width="225" placement="bottom-end">
-                  <template #reference>
-                    <el-button :icon="Filter" title="筛选状态" aria-label="筛选状态">
-                      <span v-if="statusFilter.length">{{ statusFilter.length }}</span>
-                    </el-button>
-                  </template>
-                  <el-checkbox-group v-model="statusFilter" class="status-checks" @change="applyFilters">
-                    <el-checkbox v-for="opt in RUN_STATUS_OPTIONS" :key="opt.value" :value="opt.value">
-                      {{ opt.label }}
-                    </el-checkbox>
-                  </el-checkbox-group>
-                  <el-button text type="primary" @click="resetFilters">重置筛选</el-button>
-                </el-popover>
-              </template>
-            </el-input>
+              <el-checkbox-group v-model="statusFilter" class="status-checks" @change="applyFilters">
+                <el-checkbox v-for="opt in RUN_STATUS_OPTIONS" :key="opt.value" :value="opt.value">
+                  {{ opt.label }}
+                </el-checkbox>
+              </el-checkbox-group>
+              <el-button text type="primary" class="filter-reset" @click="resetFilters">重置筛选</el-button>
+            </el-popover>
           </div>
           <div class="tabs segmented">
             <button
@@ -71,60 +83,75 @@
         </div>
       </div>
       <div v-if="isFirstVisit" class="first">
-        <h2>新建你的第一个任务</h2>
-        <CaseLibrary />
+        <section class="welcome">
+          <div class="welcome-copy">
+            <h2>新建你的第一个任务</h2>
+            <p>选择下方案例，或填写自己的任务目标。</p>
+            <el-button type="primary" class="welcome-cta" :icon="Plus" @click="goCreate">新建任务</el-button>
+          </div>
+          <WindowSketch mode="login" class="welcome-art" />
+        </section>
+        <CaseLibrary class="first-library" />
       </div>
       <template v-else>
         <el-alert v-if="loadError" type="error" :title="loadError" :closable="false">
           <el-button text @click="reload">重试</el-button>
         </el-alert>
-        <div v-else v-loading="loading" class="records">
-          <div
-            v-for="row in tasks"
-            :key="row.taskId"
-            class="record"
-            :class="{ active: !collapsed && selected?.taskId === row.taskId }"
-            @click="onRowClick(row)"
-          >
-            <span class="origin" :class="row.source">
-              <el-icon>
-                <component
-                  :is="row.source === 'WORKFLOW' ? Files : row.source === 'EVAL' ? DataAnalysis : EditPen"
-                />
-              </el-icon>
-            </span>
-            <div class="info">
-              <button
-                class="row-title"
-                :aria-pressed="!compact && !collapsed ? selected?.taskId === row.taskId : undefined"
-                :title="row.title"
-                @click.stop="onRowClick(row)"
-              >
-                {{ row.title }}
-              </button>
-              <span class="details" :title="formatSteps(row.stepsUsed, row.maxSteps) + ' 步'">
-                {{ taskSourceLabel(row.source) }} · {{ row.stepsUsed ?? '—' }} 步 ·
-                {{ formatDuration(row.durationMs) }}
+        <div v-else v-loading="loading && !!tasks.length" class="records">
+          <div v-if="loading && !tasks.length" class="skeletons" aria-label="正在加载任务">
+            <el-skeleton v-for="i in 5" :key="i" animated :rows="1" />
+          </div>
+          <template v-for="(row, index) in tasks" :key="row.taskId">
+            <h2 v-if="!index || dates[index] !== dates[index - 1]" class="date-label">{{ dates[index] }}</h2>
+            <div
+              class="record"
+              :class="{ active: !compact && !collapsed && selected?.taskId === row.taskId }"
+              @click="onRowClick(row)"
+            >
+              <span class="origin" :class="row.source">
+                <StudioIcon :name="row.source === 'WORKFLOW' ? 'flow' : row.source === 'EVAL' ? 'chart' : 'pen'" />
               </span>
-            </div>
-            <span v-if="collapsed && !compact" class="summary" :title="row.resultSummary || ''">
-              {{ truncateText(row.resultSummary || '—', 120) }}
-            </span>
-            <div class="meta">
+              <div class="info">
+                <button
+                  class="row-title"
+                  :aria-pressed="!compact && !collapsed ? selected?.taskId === row.taskId : undefined"
+                  :title="row.title"
+                  @keydown.up.prevent="focusRow($event, -1)"
+                  @keydown.down.prevent="focusRow($event, 1)"
+                  @click.stop="onRowClick(row)"
+                >
+                  {{ row.title }}
+                </button>
+                <span class="details" :title="formatSteps(row.stepsUsed, row.maxSteps) + ' 步'">
+                  {{ taskSourceLabel(row.source) }} · {{ row.stepsUsed ?? '—' }} 步 ·
+                  {{ formatDuration(row.durationMs) }}
+                </span>
+              </div>
+              <span v-if="collapsed && !compact" class="summary" :title="row.resultSummary || ''">
+                {{ truncateText(row.resultSummary || '—', 120) }}
+              </span>
+              <div class="meta">
+                <time class="row-time" :title="'创建于 ' + formatDateTime(row.createdAt)">{{ createdTime(row.createdAt) }}</time>
+                <RunStatusTag :status="row.status" />
+              </div>
               <button
+                v-if="!compact"
                 class="open-detail"
                 :aria-label="'打开详情 ' + row.title"
                 :title="'打开详情 · ' + formatDateTime(row.createdAt)"
                 @click.stop="goDetail(row)"
               >
-                <time>{{ createdTime(row.createdAt) }}</time>
+                <el-icon><ArrowRight /></el-icon>
               </button>
-              <RunStatusTag :status="row.status" />
             </div>
-          </div>
+          </template>
           <div v-if="!loading && !tasks.length" class="empty">
-            没有符合条件的任务
-            <el-button text type="primary" @click="resetFilters">重置筛选</el-button>
+            <WindowSketch mode="search" />
+            <div class="empty-copy">
+              <strong>没有符合条件的任务</strong>
+              <span>换个关键词，或重置筛选条件再试试。</span>
+            </div>
+            <el-button @click="resetFilters">重置筛选</el-button>
           </div>
         </div>
 
@@ -156,13 +183,23 @@
         </div>
       </template>
     </section>
+    <PaneDivider
+      v-if="selected && !collapsed && !compact && maxWidth > 326"
+      v-model="customWidth"
+      controls="task-list"
+      label="任务列表宽度"
+      class="list-divider"
+      :initial="listWidth"
+      :min="326"
+      :max="maxWidth"
+    />
     <TaskPreview
       v-if="selected && !collapsed && !compact"
       :row="selected"
       @collapse="collapsed = true"
       @refresh="reload"
     />
-    <el-dialog v-model="showCases" width="520px" title="案例库" destroy-on-close>
+    <el-dialog class="form-dialog" v-model="showCases" width="min(520px, 92vw)" title="案例库" destroy-on-close>
       <CaseLibrary />
     </el-dialog>
   </div>
@@ -174,19 +211,11 @@ import { useRouter } from 'vue-router'
 import type { RunStatus, TaskSummary } from '@contracts/types'
 import { isAbortError } from '@/api/m3/http'
 import { listTasks } from '@/api/m3/tasks'
-import {
-  DataAnalysis,
-  EditPen,
-  Files,
-  Expand,
-  Filter,
-  Notebook,
-  Plus,
-  Refresh,
-  Search,
-} from '@element-plus/icons-vue'
-import SidebarToggle from '@/components/SidebarToggle.vue'
-import { taskCount } from '@/composables/workspace'
+import { ArrowRight, Expand, Plus, Refresh, Search } from '@element-plus/icons-vue'
+import WindowSketch from '@/components/WindowSketch.vue'
+import PaneDivider from '@/components/PaneDivider.vue'
+import StudioIcon from '@/components/StudioIcon.vue'
+import { sidebarCollapsed, taskCount } from '@/composables/workspace'
 import CaseLibrary from './components/CaseLibrary.vue'
 import TaskPreview from './components/TaskPreview.vue'
 import RunStatusTag from './components/RunStatusTag.vue'
@@ -223,6 +252,47 @@ const showCases = ref(false)
 const collapsed = ref(false)
 const narrow = window.matchMedia('(max-width: 980px)')
 const compact = ref(narrow.matches)
+const viewportWidth = ref(window.innerWidth)
+const customWidth = ref<number>()
+const maxWidth = computed(() =>
+  Math.max(
+    326,
+    Math.min(
+      540,
+      viewportWidth.value - (sidebarCollapsed.value ? 78 : viewportWidth.value <= 1220 ? 193 : 230) - 442,
+    ),
+  ),
+)
+const listWidth = computed(() =>
+  Math.min(
+    maxWidth.value,
+    customWidth.value ?? Math.round(Math.min(480, Math.max(350, viewportWidth.value * 0.285))),
+  ),
+)
+function focusRow(event: KeyboardEvent, delta: number) {
+  const button = event.currentTarget as HTMLButtonElement
+  const rows = Array.from(button.closest('.records')?.querySelectorAll<HTMLButtonElement>('.row-title') ?? [])
+  const next = rows[rows.indexOf(button) + delta]
+  if (!next) return
+  next.focus()
+  next.closest('.record')?.scrollIntoView({ block: 'nearest' })
+  if (!compact.value && !collapsed.value) next.click()
+}
+// 只给服务端返回的当前页加日期标题，不改变搜索、分页或排序。
+const dates = computed(() => {
+  const now = new Date()
+  const today = formatDateTime(now.getTime()).slice(0, 10)
+  now.setDate(now.getDate() - 1)
+  const yesterday = formatDateTime(now.getTime()).slice(0, 10)
+  return tasks.value.map((t) => {
+    const date = formatDateTime(t.createdAt).slice(0, 10)
+    if (date === '—') return '时间未知'
+    if (date === today) return '今天'
+    if (date === yesterday) return '昨天'
+    if (date.slice(0, 4) !== today.slice(0, 4)) return date
+    return Number(date.slice(5, 7)) + ' 月 ' + Number(date.slice(8, 10)) + ' 日'
+  })
+})
 const selectedId = ref('')
 const selected = computed(() => tasks.value.find((t) => t.taskId === selectedId.value) ?? tasks.value[0])
 const filters: { label: string; values: RunStatus[] }[] = [
@@ -243,7 +313,7 @@ const isFirstVisit = computed(
 function createdTime(ts?: number | null) {
   const date = formatDateTime(ts)
   if (date === '—') return date
-  return date.slice(date.slice(0, 10) === formatDateTime(Date.now()).slice(0, 10) ? 11 : 5, 16)
+  return date.slice(11, 16)
 }
 function setFilter(values: RunStatus[]) {
   statusFilter.value = [...values]
@@ -251,6 +321,7 @@ function setFilter(values: RunStatus[]) {
 }
 function resize() {
   compact.value = narrow.matches
+  viewportWidth.value = window.innerWidth
 }
 
 async function fetchTasks(): Promise<void> {
@@ -353,306 +424,975 @@ function goCreate(): void {
 onBeforeUnmount(() => {
   document.removeEventListener('keydown', dismissFilter)
   taskCount.value = null
-  narrow.removeEventListener('change', resize)
+  window.removeEventListener('resize', resize)
   loadSeq++
   controller?.abort()
 })
 onMounted(() => {
   document.addEventListener('keydown', dismissFilter)
-  narrow.addEventListener('change', resize)
+  window.addEventListener('resize', resize)
   void fetchTasks()
 })
 </script>
 
 <style scoped>
+/* ==========================================================================
+   M3 · 任务工作台 — Quiet Light
+   页头、空态、案例入口与列表共用同一条左对齐基线；列表在宽页为白色分组卡，
+   在分栏工作台收为发丝分隔的行，在手机端回落为独立卡片。
+   ========================================================================== */
 .desk {
-  background: var(--alt);
+  --page-bg: var(--canvas);
+  --head-bg: color-mix(in srgb, var(--canvas) 88%, transparent);
+  background: var(--page-bg);
   min-height: calc(100dvh - var(--nav-height));
 }
-.divided {
+.desk.divided {
+  --page-bg: var(--alt);
+  --head-bg: color-mix(in srgb, var(--alt) 88%, transparent);
   display: grid;
-  grid-template-columns: clamp(357px, 30vw, 495px) minmax(0, 1fr);
+  position: relative;
+  grid-template-columns: var(--list-width) minmax(0, 1fr);
   height: 100dvh;
 }
 .task-list-page {
   --gap: 20px;
-  max-width: 970px;
+  width: 100%;
+  max-width: 940px;
   margin: 0 auto;
   min-width: 0;
 }
 .divided .task-list-page {
+  display: flex;
+  flex-direction: column;
+  max-width: none;
   margin: 0;
   overflow-y: auto;
   border-right: 1px solid var(--line);
   scrollbar-width: thin;
 }
+.divided .task-list-page > * {
+  flex: none;
+}
+.task-list-page > .el-alert {
+  margin: 14px var(--gap) 0;
+  border-radius: 16px;
+}
+
+/* ---- 页头 ---- */
 .queue-head {
   position: sticky;
   z-index: 9;
   top: var(--nav-height);
-  background: var(--alt);
-  padding: 21px var(--gap) 10px;
+  padding: 32px var(--gap) 14px;
+  background: var(--head-bg);
+  -webkit-backdrop-filter: saturate(150%) blur(18px);
+  backdrop-filter: saturate(150%) blur(18px);
+  border-bottom: 1px solid transparent;
+}
+@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  .queue-head {
+    background: var(--page-bg);
+  }
+}
+.queue-head:not(.is-first) {
+  border-bottom-color: var(--line);
 }
 .console-heading {
-  margin: 0 0 16px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px 16px;
+  margin: 0 0 18px;
 }
-.console-heading .el-button.is-circle {
-  min-height: 34px;
-  width: 34px;
-  height: 34px;
-  font-size: 18px;
+.heading-copy {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
 }
-.console-heading .el-button.is-link {
-  margin-right: 4px;
+.console-heading h1 {
+  margin: 0;
+  line-height: 1.1;
 }
+.heading-sub {
+  margin: 0 !important;
+  max-width: 40ch;
+  color: var(--muted);
+  font-size: 15px;
+  line-height: 1.55;
+  letter-spacing: -0.01em;
+}
+.heading-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex: none;
+}
+.heading-actions .cases-btn.el-button {
+  height: 40px;
+  min-height: 40px;
+  margin: 0;
+  padding: 0 12px;
+  border-radius: var(--radius-pill);
+  color: var(--ink);
+  font-size: 14px;
+  font-weight: 550;
+}
+.heading-actions .cases-btn.el-button:hover {
+  background: var(--hover);
+  color: var(--ink);
+}
+.book-icon {
+  width: 17px;
+  height: 17px;
+  margin-right: 6px;
+}
+.heading-actions .create-task.el-button {
+  height: 40px;
+  min-height: 40px;
+  margin: 0;
+  padding: 0 17px;
+  font-size: 14px;
+  font-weight: 550;
+  letter-spacing: -0.01em;
+}
+.create-task :deep(.el-icon) {
+  font-size: 15px;
+}
+.create-task :deep(.el-icon + span) {
+  margin-left: 5px;
+}
+
+/* ---- 搜索 / 筛选 / 分段 ---- */
 .tools {
   display: grid;
-  gap: 11px;
+  gap: 10px;
+}
+.toolbar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.search {
+  flex: 1;
+  min-width: 0;
 }
 .search :deep(.el-input__wrapper) {
+  min-height: 40px;
+  padding: 0 8px 0 10px;
+  border: 1px solid transparent;
+  border-radius: 12px;
+  background: var(--soft);
   box-shadow: none;
-  background: var(--hover);
-  padding-inline: 9px 3px;
+  transition:
+    background-color 0.16s ease,
+    border-color 0.16s ease,
+    box-shadow 0.16s ease;
 }
-.search :deep(.is-focus) {
-  box-shadow: 0 0 0 2px var(--el-color-primary);
+[data-theme='dark'] .search :deep(.el-input__wrapper),
+.dark .search :deep(.el-input__wrapper) {
+  background: var(--paper);
 }
-.search :deep(.el-input__prefix-inner button) {
-  display: flex;
-  border: none;
-  background: none;
-  color: var(--dim);
-  font-size: 17px;
-  cursor: pointer;
-  padding: 4px 0;
+.search :deep(.el-input__wrapper:hover) {
+  background: color-mix(in srgb, var(--soft) 62%, var(--paper));
 }
-.search :deep(.el-input__suffix-inner .el-button),
-.pager .el-button {
-  background: transparent;
-  border: none;
-  min-height: 32px;
-  padding: 0 8px;
-  margin: 0;
-  font-size: 16px;
+.search :deep(.el-input__wrapper.is-focus) {
+  background: var(--paper);
+  border-color: color-mix(in srgb, var(--action) 70%, transparent);
+  box-shadow: var(--focus-ring);
+}
+.search :deep(.el-input__inner) {
+  height: 38px;
+  line-height: 38px;
+  color: var(--ink);
+  font-size: 14px;
+}
+.search :deep(.el-input__inner::placeholder) {
   color: var(--muted);
 }
-.search :deep(.el-input__suffix-inner .el-button span) {
-  font-size: 12px;
+.search :deep(.el-input__prefix-inner button) {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 32px;
+  margin-right: 1px;
+  padding: 0;
+  border: 0;
+  border-radius: 8px;
+  background: none;
+  color: var(--muted);
+  cursor: pointer;
+}
+.search :deep(.el-input__prefix-inner button:hover) {
+  color: var(--ink);
+}
+.search :deep(.el-input__prefix-inner button .el-icon) {
+  font-size: 16px;
+}
+.search :deep(.el-input__suffix-inner) {
+  gap: 2px;
+}
+.toolbar .filter-btn.el-button {
+  position: relative;
+  flex: none;
+  width: 40px;
+  height: 40px;
+  min-height: 40px;
+  margin: 0;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: 12px;
+  background: var(--soft);
+  color: var(--ink);
+  box-shadow: none;
+}
+[data-theme='dark'] .toolbar .filter-btn.el-button,
+.dark .toolbar .filter-btn.el-button {
+  background: var(--paper);
+}
+.toolbar .filter-btn.el-button:hover {
+  background: var(--hover);
+  color: var(--ink);
+}
+.toolbar .filter-btn.el-button.active {
+  background: var(--action-soft);
+  color: var(--action-text);
+  border-color: color-mix(in srgb, var(--action) 14%, transparent);
+}
+.toolbar .filter-btn.el-button .studio-icon,
+.toolbar .filter-btn.el-button svg {
+  width: 18px;
+  height: 18px;
+}
+.filter-count {
+  display: inline-block;
+  margin-left: 3px;
+  min-width: 15px;
+  height: 15px;
+  padding: 0 4px;
+  border-radius: var(--radius-pill);
+  background: var(--action);
+  color: #fff;
+  font-size: 10px;
+  font-weight: 650;
+  line-height: 15px;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
 }
 .status-checks {
   display: grid;
+  gap: 2px;
+  margin-bottom: 6px;
+}
+.filter-reset {
+  margin-top: 2px;
+}
+.tabs.segmented {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  width: 100%;
+  padding: 3px;
+  border-radius: 13px;
+  background: var(--soft);
+}
+[data-theme='dark'] .tabs.segmented,
+.dark .tabs.segmented {
+  background: var(--paper);
+}
+.tabs.segmented button {
+  flex: 1 1 0;
+  min-width: 0;
+  min-height: 34px;
+  padding: 0 6px;
+  border: 0;
+  border-radius: 10px;
+  background: transparent;
+  color: var(--muted);
+  font-size: 13px;
+  font-weight: 550;
+  letter-spacing: -0.005em;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  white-space: nowrap;
+  cursor: pointer;
+  transition:
+    background-color 0.18s ease,
+    color 0.18s ease,
+    box-shadow 0.18s ease;
+}
+.tabs.segmented button:hover {
+  color: var(--ink);
+}
+.tabs.segmented button[aria-pressed='true'] {
+  background: var(--paper);
+  color: var(--ink);
+  font-weight: 600;
+  box-shadow:
+    0 1px 2px rgba(0, 0, 0, 0.08),
+    0 0 0 0.5px rgba(0, 0, 0, 0.04);
 }
 .count {
-  background: var(--el-color-warning-light-9);
-  color: var(--el-color-warning);
   min-width: 17px;
-  border-radius: 99px;
+  height: 17px;
+  padding: 0 5px;
+  border-radius: var(--radius-pill);
+  background: var(--action-soft);
+  color: var(--action-text);
   font-size: 11px;
+  font-weight: 600;
+  line-height: 17px;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
 }
+.tabs.segmented button[aria-pressed='true'] .count {
+  background: var(--action);
+  color: #fff;
+}
+
+/* ---- 记录列表 ---- */
 .records {
-  padding: 3px calc(var(--gap) - 9px) 0;
+  margin: 16px var(--gap) 0;
+  padding: 6px;
   min-height: 100px;
+  background: var(--paper);
+  border: 1px solid var(--line);
+  border-radius: 24px;
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.03);
+}
+.divided .records {
+  margin: 0;
+  padding: 0 10px;
+  background: transparent;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+}
+.records :deep(.el-loading-mask) {
+  border-radius: inherit;
+}
+.records > :first-child {
+  margin-top: 0;
 }
 .record {
   position: relative;
   display: flex;
   align-items: center;
-  min-height: 84px;
-  gap: 11px;
-  padding: 12px;
+  gap: 12px;
+  min-height: 68px;
+  padding: 10px 10px 10px 12px;
+  border-radius: 16px;
   cursor: pointer;
-  border-radius: 14px;
+  transition:
+    background-color 0.16s ease,
+    box-shadow 0.16s ease;
 }
-.record:not(:last-child)::after {
+.record::after {
   content: '';
-  height: 1px;
   position: absolute;
+  left: 62px;
+  right: 12px;
   bottom: 0;
-  left: 60px;
-  right: 13px;
+  height: 1px;
   background: var(--line);
+  opacity: 0.8;
+  pointer-events: none;
+  transition: opacity 0.16s ease;
 }
+.record:last-child::after,
+.record:has(+ .date-label)::after,
 .record.active::after,
-.record:has(+ .active)::after {
-  display: none;
+.record:has(+ .active)::after,
+.record:hover::after,
+.record:hover + .record::after,
+.record:focus-within::after {
+  opacity: 0;
 }
-.record:hover {
+.record:hover,
+.record:focus-within {
   background: var(--hover);
 }
 .record.active {
   background: var(--picked);
-  box-shadow: inset 0 0 0 1px var(--el-color-primary-light-8);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--action) 13%, transparent);
+}
+.record.active:hover,
+.record.active:focus-within {
+  background: var(--picked);
 }
 .origin {
   display: grid;
   place-items: center;
   flex: none;
-  width: 36px;
-  height: 36px;
-  border-radius: 50%;
-  color: var(--el-color-primary);
-  font-size: 18px;
-  background: color-mix(in srgb, currentColor 8%, transparent);
+  width: 38px;
+  height: 38px;
+  border-radius: 12px;
+  background: var(--soft);
+  color: var(--muted);
+  font-size: 17px;
+  transition:
+    background-color 0.16s ease,
+    color 0.16s ease;
 }
-.origin.WORKFLOW {
-  color: #8056df;
+.origin .studio-icon,
+.origin svg {
+  width: 18px;
+  height: 18px;
 }
-.origin.EVAL {
-  color: var(--el-color-warning);
+.record:hover .origin {
+  background: color-mix(in srgb, var(--paper) 78%, transparent);
+  color: var(--ink);
 }
-:global(.dark .origin.WORKFLOW) {
-  color: #bb9eff;
-}
-.active .origin {
-  background: var(--paper);
-  box-shadow: 0 1px 4px #182c4610;
-}
-.info,
-.meta {
-  display: grid;
-  gap: 5px;
-  min-width: 0;
+.record.active .origin {
+  background: color-mix(in srgb, var(--paper) 72%, transparent);
+  color: var(--action-text);
 }
 .info {
   flex: 1;
-}
-.meta {
-  text-align: right;
-  justify-items: end;
-  flex: none;
-  font-size: 12px;
-  color: var(--muted);
+  display: grid;
+  gap: 4px;
+  min-width: 0;
 }
 .row-title,
 .open-detail {
   padding: 0;
   border: 0;
   background: none;
-  color: inherit;
   font: inherit;
   cursor: pointer;
 }
 .row-title {
   text-align: left;
-  font-size: 15px;
+  color: var(--ink);
+  font-size: 14.5px;
   font-weight: 600;
-}
-.row-title,
-.details,
-.summary {
+  line-height: 1.42;
+  letter-spacing: -0.01em;
   text-overflow: ellipsis;
   overflow: hidden;
   white-space: nowrap;
 }
-.summary {
-  flex: 1;
+.row-title:hover {
+  color: var(--action-text);
 }
-.open-detail:hover {
-  color: var(--el-color-primary);
-  text-decoration: underline;
+.row-title:focus-visible {
+  outline-offset: 3px;
+  border-radius: 4px;
 }
 .details,
-.summary,
-.pager {
+.summary {
   color: var(--muted);
+  font-size: 12.5px;
+  line-height: 1.4;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-variant-numeric: tabular-nums;
+}
+.summary {
+  flex: 1 1 180px;
+  min-width: 0;
+  padding-left: 4px;
+  border-left: 1px solid var(--line);
   font-size: 13px;
 }
-.meta :deep(.status-tag) {
-  background: none;
-  padding: 0;
+.meta {
+  display: grid;
+  justify-items: end;
+  gap: 5px;
+  flex: none;
+  text-align: right;
+  color: var(--muted);
   font-size: 12px;
 }
-.meta :deep(.el-icon) {
+.row-time {
+  line-height: 1.3;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+.meta :deep(.status-tag) {
+  padding: 3px 8px;
+  border-radius: var(--radius-pill);
+  font-size: 11.5px;
+  font-weight: 550;
+  gap: 4px;
+  line-height: 1.35;
+}
+.meta :deep(.status-tag .el-icon) {
   font-size: 13px;
+}
+.open-detail {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 30px;
+  height: 30px;
+  margin-right: -2px;
+  border-radius: var(--radius-pill);
+  color: var(--muted);
+  opacity: 0.55;
+  transition:
+    opacity 0.16s ease,
+    background-color 0.16s ease,
+    color 0.16s ease;
+}
+.open-detail .el-icon {
+  font-size: 15px;
+}
+.record:hover .open-detail,
+.open-detail:focus-visible {
+  opacity: 1;
+}
+.open-detail:hover {
+  background: color-mix(in srgb, var(--ink) 6%, transparent);
+  color: var(--ink);
+}
+.date-label {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 14px 12px 6px;
+  margin: 0;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+}
+.date-label::after {
+  content: '';
+  flex: 1;
+  height: 1px;
+  background: var(--line);
+  opacity: 0.7;
+}
+.record + .date-label {
+  margin-top: 4px;
+  padding-top: 18px;
+}
+.skeletons {
+  display: grid;
+  gap: 22px;
+  padding: 22px 16px;
+}
+.skeletons :deep(.el-skeleton__item) {
+  border-radius: 8px;
+}
+
+/* ---- 空结果 / 分页 ---- */
+.empty {
+  display: grid;
+  justify-items: center;
+  gap: 12px;
+  padding: 56px 20px 64px;
+  color: var(--muted);
+  font-size: 14px;
+  text-align: center;
+}
+.empty :deep(.empty-sketch),
+.empty :deep(.illustration),
+.empty :deep(.window-sketch) {
+  width: 104px;
+  max-width: 100%;
+  height: auto;
+  margin-bottom: 2px;
+  color: var(--muted);
+}
+.empty-copy {
+  display: grid;
+  gap: 4px;
+  max-width: 28ch;
+}
+.empty-copy strong {
+  color: var(--ink);
+  font-size: 15px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+.empty-copy span {
+  font-size: 13px;
+  line-height: 1.55;
+}
+.empty .el-button {
+  margin-top: 4px;
 }
 .pager {
   display: flex;
   align-items: center;
   justify-content: space-between;
   flex-wrap: wrap;
-  padding: 10px var(--gap) 24px;
-  gap: 6px;
+  gap: 8px 12px;
+  padding: 14px var(--gap) 36px;
+  color: var(--muted);
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+.pager > span {
+  padding-left: 4px;
+}
+.pager .console-actions {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  margin-left: auto;
+}
+.pager .el-button {
+  width: 36px;
+  height: 36px;
+  min-height: 36px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-pill);
+  background: transparent;
+  color: var(--muted);
+  box-shadow: none;
+}
+.pager .el-button:hover {
+  background: var(--hover);
+  color: var(--ink);
 }
 .pager .el-pagination {
   width: 100%;
   justify-content: center;
 }
-.first,
-.empty {
-  padding: 20px var(--gap);
-  text-align: center;
+.divided .pager {
+  position: sticky;
+  bottom: 0;
+  z-index: 4;
+  margin-top: auto;
+  padding: 8px 16px 10px;
+  background: var(--head-bg);
+  -webkit-backdrop-filter: saturate(150%) blur(16px);
+  backdrop-filter: saturate(150%) blur(16px);
+  box-shadow: 0 -1px var(--line);
+  row-gap: 4px;
+  font-size: 12px;
 }
+
+/* ---- 首次访问：欢迎卡 + 案例库 ---- */
 .first {
-  max-width: 650px;
-  text-align: left;
-  margin: auto;
+  display: grid;
+  gap: 18px;
+  width: 100%;
+  padding: 4px var(--gap) 48px;
 }
-@media (max-height: 810px) {
-  .record {
-    min-height: 75px;
-  }
-  .queue-head {
-    padding-top: 15px;
-  }
-  .console-heading {
-    margin-bottom: 11px;
-  }
+.welcome {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 24px;
+  min-height: 228px;
+  padding: 36px 40px;
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: 28px;
+  background:
+    radial-gradient(120% 160% at 92% 0%, rgba(0, 113, 227, 0.075), transparent 56%),
+    var(--paper);
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.03);
 }
-@media (min-width: 981px) and (max-height: 754px) {
-  .record {
-    min-height: 69px;
-    padding-block: 9px;
-  }
-  .pager {
-    padding-block: 6px 13px;
+.welcome-copy {
+  display: grid;
+  justify-items: start;
+  max-width: 480px;
+  min-width: 0;
+}
+.welcome h2 {
+  margin: 0;
+  color: var(--ink);
+  font-size: clamp(24px, 2.2vw, 30px);
+  font-weight: 650;
+  line-height: 1.18;
+  letter-spacing: -0.035em;
+  text-wrap: balance;
+}
+.welcome p {
+  margin: 12px 0 24px;
+  color: var(--muted);
+  font-size: 15px;
+  line-height: 1.6;
+  letter-spacing: -0.005em;
+}
+.welcome-cta.el-button {
+  height: 44px;
+  min-height: 44px;
+  padding: 0 22px;
+  font-size: 15px;
+  font-weight: 550;
+  letter-spacing: -0.01em;
+}
+.welcome-cta :deep(.el-icon) {
+  font-size: 16px;
+}
+.welcome-cta :deep(.el-icon + span) {
+  margin-left: 6px;
+}
+.welcome :deep(.welcome-art),
+.welcome :deep(.illustration) {
+  flex: none;
+  width: clamp(170px, 26%, 260px);
+  max-width: 260px;
+  height: auto;
+}
+
+/* ---- 分栏工作台 ---- */
+.divided .queue-head {
+  padding: 22px 16px 12px;
+}
+.divided .console-heading {
+  margin-bottom: 14px;
+}
+.divided .heading-actions .cases-btn.el-button {
+  padding-inline: 9px;
+}
+.divided .heading-actions .create-task.el-button {
+  padding-inline: 14px;
+}
+.divided .tabs.segmented button {
+  font-size: 12.5px;
+}
+.divided .record {
+  scroll-margin-block: 175px 86px;
+}
+.divided .date-label {
+  padding-inline: 12px;
+}
+.list-divider {
+  left: calc(var(--list-width) - 5px);
+}
+
+/* ---- 响应式 ---- */
+@media (max-width: 900px) {
+  .summary {
+    display: none;
   }
 }
 @media (max-width: 700px) {
-  .desk,
-  .queue-head {
-    background: var(--paper);
-  }
   .task-list-page {
-    --gap: 17px;
+    --gap: 16px;
   }
   .queue-head {
-    padding-block: 15px 7px;
-  }
-  .console-heading h1 {
-    font-size: 25px;
+    padding: 20px var(--gap) 12px;
   }
   .console-heading {
-    margin-bottom: 12px;
+    align-items: center;
+    margin-bottom: 14px;
+    gap: 8px 10px;
+  }
+  .heading-copy {
+    gap: 6px;
+  }
+  .heading-sub {
+    font-size: 13.5px;
+  }
+  .heading-actions {
+    gap: 0;
+  }
+  .heading-actions .cases-btn.el-button {
+    height: 44px;
+    min-height: 44px;
+    padding: 0 8px;
+  }
+  .heading-actions .create-task.el-button {
+    height: 44px;
+    min-height: 44px;
+    padding: 0 16px;
+  }
+  .search :deep(.el-input__wrapper) {
+    min-height: 44px;
+    padding-inline: 10px 6px;
+  }
+  .search :deep(.el-input__inner) {
+    height: 42px;
+    line-height: 42px;
+    font-size: 16px;
+  }
+  .toolbar .filter-btn.el-button {
+    width: 44px;
+    height: 44px;
+    min-height: 44px;
+  }
+  .tabs.segmented {
+    border-radius: 14px;
+  }
+  .tabs.segmented button {
+    min-height: 42px;
+    font-size: 13.5px;
+  }
+  .records {
+    margin: 12px var(--gap) 0;
+    padding: 0;
+    background: transparent;
+    border: 0;
+    border-radius: 0;
+    box-shadow: none;
+  }
+  .skeletons {
+    padding: 18px 14px;
+    background: var(--paper);
+    border: 1px solid var(--line);
+    border-radius: 18px;
+  }
+  .date-label {
+    padding: 14px 4px 8px;
+  }
+  .date-label::after {
+    opacity: 0.55;
   }
   .record {
-    min-height: 73px;
-    gap: 10px;
-    padding: 9px 10px;
+    min-height: 76px;
+    gap: 11px;
+    margin-bottom: 8px;
+    padding: 12px;
+    background: var(--paper);
+    border: 1px solid var(--line);
+    border-radius: 18px;
+    box-shadow: 0 1px 2px rgba(15, 23, 42, 0.025);
+  }
+  .record:last-child {
+    margin-bottom: 0;
+  }
+  .record::after {
+    display: none;
+  }
+  .record:hover,
+  .record:focus-within {
+    background: var(--paper);
+  }
+  .record.active {
+    background: var(--picked);
+    border-color: color-mix(in srgb, var(--action) 16%, transparent);
+    box-shadow: none;
+  }
+  .record:hover .origin {
+    background: var(--soft);
+    color: var(--muted);
+  }
+  .record.active .origin {
+    background: var(--action-soft);
+    color: var(--action-text);
+  }
+  .origin {
+    width: 36px;
+    height: 36px;
+    border-radius: 11px;
+  }
+  .row-title {
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+    white-space: normal;
+    overflow-wrap: anywhere;
+    font-size: 15px;
   }
   .details {
     font-size: 12px;
   }
-  .origin {
-    width: 34px;
-    height: 34px;
+  .meta :deep(.status-tag) {
+    padding: 3px 7px;
+    font-size: 11px;
   }
-  .pager {
-    padding-bottom: 6px;
-  }
-}
-@media (max-width: 370px) {
-  .task-list-page {
-    --gap: 13px;
-  }
-  .origin {
+  .open-detail {
     display: none;
   }
-  .record::after {
-    left: 11px;
+  .pager {
+    padding: 14px var(--gap) 28px;
   }
-  .tabs button {
-    font-size: 12px;
-    gap: 2px;
+  .empty {
+    padding: 44px 16px 48px;
+    background: var(--paper);
+    border: 1px solid var(--line);
+    border-radius: 20px;
+  }
+  .first {
+    gap: 14px;
+    padding: 0 var(--gap) 36px;
+  }
+  .welcome {
+    min-height: 0;
+    gap: 12px;
+    padding: 26px 20px 24px;
+    border-radius: 24px;
+  }
+  .welcome h2 {
+    font-size: 24px;
+  }
+  .welcome p {
+    margin: 10px 0 20px;
+    font-size: 14px;
+  }
+  .welcome-cta.el-button {
+    width: 100%;
+  }
+  .welcome :deep(.welcome-art),
+  .welcome :deep(.illustration) {
+    display: none;
+  }
+}
+@media (max-width: 380px) {
+  .task-list-page {
+    --gap: 14px;
+  }
+  .tabs.segmented button {
+    font-size: 12.5px;
+    gap: 3px;
+    padding: 0 3px;
+  }
+  .heading-actions .cases-btn.el-button {
+    padding-inline: 6px;
+  }
+  .heading-actions .create-task.el-button {
+    padding-inline: 13px;
+  }
+  .book-icon {
+    margin-right: 3px;
+  }
+  .origin {
+    width: 32px;
+    height: 32px;
+    border-radius: 10px;
+  }
+  .record {
+    gap: 9px;
+    padding: 11px 10px;
+  }
+}
+@media (max-height: 760px) {
+  .queue-head {
+    padding-top: 22px;
+  }
+  .divided .queue-head {
+    padding-top: 16px;
+  }
+  .record {
+    min-height: 62px;
+    padding-block: 8px;
+  }
+  .date-label {
+    padding-top: 10px;
+  }
+  .welcome {
+    min-height: 196px;
+    padding-block: 28px;
+  }
+}
+@media (max-height: 560px) {
+  .divided .pager,
+  .queue-head {
+    position: static;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .record,
+  .origin,
+  .open-detail,
+  .tabs.segmented button {
+    transition: none;
   }
 }
 </style>

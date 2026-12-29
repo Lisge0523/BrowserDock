@@ -1,178 +1,237 @@
 <template>
   <div class="task-create-page">
-    <header class="console-heading">
-      <div class="console-actions">
-        <el-button :icon="ArrowLeft" text aria-label="返回任务列表" @click="goBack" />
-        <h1>新建任务</h1>
-      </div>
-      <el-button :disabled="submitting" :icon="Notebook" @click="openCases">从案例填入</el-button>
-    </header>
-    <el-dialog v-model="casePicker" title="案例库" width="520px">
-      <el-skeleton v-if="casesLoading" :rows="3" animated />
-      <el-alert v-else-if="casesError" :title="casesError" type="warning" :closable="false" />
-      <p v-else-if="!cases.length">暂无可用案例，可关闭此窗口后自由填写。</p>
-      <CaseCard v-for="c in cases" :key="c.caseId" :case-item="c" @select="chooseCase" />
-    </el-dialog>
-    <div v-if="casesLoading && !casePicker" class="case-banner case-banner--loading">正在加载案例信息…</div>
-    <el-alert
-      v-else-if="casesError && !casePicker"
-      type="error"
-      :closable="false"
-      show-icon
-      :title="`案例信息加载失败：${casesError}`"
-      class="case-banner-alert"
-    >
-      <template #default>
-        <div class="alert-actions">
-          <el-button size="small" @click="loadCases(Boolean(queryCaseId))">重试</el-button>
-          <span class="alert-tip">也可以不依赖案例，直接填写目标与起始网址。</span>
-        </div>
-      </template>
-    </el-alert>
-    <el-alert
-      v-else-if="caseNotFound"
-      type="warning"
-      :closable="false"
-      show-icon
-      :title="`未找到案例「${queryCaseId}」（可能已停用或被删除），已按自由创建处理`"
-      class="case-banner-alert"
-    />
-
-    <div class="edit-layout">
-      <section class="surface">
-        <div class="form-item">
-          <label class="form-label" for="m3-create-title">
-            任务名称
-            <span class="optional">（可选）</span>
-          </label>
-          <el-input
-            id="m3-create-title"
-            v-model="form.title"
-            placeholder="留空时取目标前 40 字"
-            maxlength="100"
-            show-word-limit
-            clearable
-            :disabled="submitting"
+    <div class="create-scroll">
+      <header class="console-heading create-heading">
+        <div class="heading-left">
+          <el-button
+            class="back-btn"
+            :icon="ArrowLeft"
+            text
+            aria-label="返回任务列表"
+            @click="goBack"
           />
-          <div v-if="titleError" class="field-error">{{ titleError }}</div>
-        </div>
-
-        <div class="form-item">
-          <label class="form-label" for="m3-create-url">
-            起始网址
-            <span class="required">*</span>
-          </label>
-          <el-input
-            id="m3-create-url"
-            v-model="form.startUrl"
-            placeholder="https://example.com"
-            clearable
-            :disabled="submitting"
-            @keyup.enter="submit"
-          />
-          <div v-if="startUrlError" class="field-error" role="alert">{{ startUrlError }}</div>
-        </div>
-        <!-- 案例参数 -->
-        <div v-if="activeCase && activeCase.params && activeCase.params.length > 0" class="form-item">
-          <CaseParamForm
-            :model-value="paramValues"
-            :params="activeCase.params"
-            :disabled="submitting"
-            @update:model-value="onParamValuesChange"
-          />
-          <div v-if="paramError" class="field-error">{{ paramError }}</div>
-          <div v-if="templateDirtyHint" class="template-hint">
-            <span>当前目标文案与按参数默认生成的结果不同，未自动覆盖。</span>
-            <el-button size="small" text type="primary" :disabled="submitting" @click="regenerateGoal">
-              用当前参数重新生成目标
-            </el-button>
+          <div class="heading-title">
+            <h1>新建任务</h1>
+            <p class="heading-sub">填写任务内容与运行设置，提交后立即开始运行。</p>
           </div>
         </div>
+        <el-button class="cases-entry" :disabled="submitting" :icon="Notebook" @click="openCases">
+          从案例填入
+        </el-button>
+      </header>
 
-        <div class="form-item">
-          <label class="form-label" for="m3-create-goal">
-            任务目标
-            <span class="required">*</span>
-          </label>
-          <div id="m3-create-goal">
-            <GoalInput
-              v-model="form.goal"
-              placeholder="说明希望浏览器完成的操作和返回的结果"
-              :rows="4"
-              :maxlength="GOAL_MAX_LENGTH"
-              :disabled="submitting"
-              @submit="submit"
-            />
-          </div>
-          <div v-if="goalError" class="field-error">{{ goalError }}</div>
+      <el-dialog class="form-dialog" v-model="casePicker" title="案例库" width="min(520px, 92vw)">
+        <el-skeleton v-if="casesLoading" :rows="3" animated />
+        <el-alert v-else-if="casesError" :title="casesError" type="warning" :closable="false" />
+        <p v-else-if="!cases.length" class="case-picker-empty">暂无可用案例，可关闭此窗口后自由填写。</p>
+        <div v-else class="case-picker-list">
+          <CaseCard v-for="c in cases" :key="c.caseId" :case-item="c" @select="chooseCase" />
         </div>
-      </section>
-      <aside class="surface">
-        <h2>运行设置</h2>
-        <div class="form-label">登录档案</div>
-        <el-alert
-          v-if="profileNotice"
-          type="warning"
-          :closable="false"
-          show-icon
-          :title="profileNotice"
-          class="profile-prefill-alert"
-        />
-        <ProfileSelector
-          v-model="profileChoice"
-          :profiles="profiles"
-          :loading="profilesLoading"
-          :load-error="profilesError"
-          :disabled="submitting"
-          :external-errors="profileErrors"
-          @refresh="loadProfiles"
-        />
+      </el-dialog>
 
-        <LimitForm v-model="limits" :disabled="submitting" :external-errors="limitErrors" />
-        <section class="submit-bar">
-          <el-alert
-            v-if="submitError"
-            type="error"
-            :closable="false"
-            show-icon
-            :title="submitError"
-            class="submit-alert"
-          >
-            <template v-if="submitErrorHint" #default>
-              <div class="submit-alert-hint">{{ submitErrorHint }}</div>
-            </template>
-          </el-alert>
-          <el-alert
-            v-else-if="attempted && hasErrors"
-            type="warning"
-            :closable="false"
-            show-icon
-            title="请先修正表单中标红的问题，再提交任务"
-            class="submit-alert"
-          />
-          <div class="submit-actions">
-            <div class="submit-buttons">
-              <el-button :disabled="submitting" @click="goBack">取消</el-button>
-              <el-button
-                type="primary"
-                :icon="VideoPlay"
-                :loading="submitting"
+      <div v-if="casesLoading && !casePicker" class="case-banner case-banner--loading">正在加载案例信息…</div>
+      <el-alert
+        v-else-if="casesError && !casePicker"
+        type="error"
+        :closable="false"
+        show-icon
+        :title="`案例信息加载失败：${casesError}`"
+        class="case-banner-alert"
+      >
+        <template #default>
+          <div class="alert-actions">
+            <el-button size="small" @click="loadCases(Boolean(queryCaseId))">重试</el-button>
+            <span class="alert-tip">也可以不依赖案例，直接填写目标与起始网址。</span>
+          </div>
+        </template>
+      </el-alert>
+      <el-alert
+        v-else-if="caseNotFound"
+        type="warning"
+        :closable="false"
+        show-icon
+        :title="`未找到案例「${queryCaseId}」（可能已停用或被删除），已按自由创建处理`"
+        class="case-banner-alert"
+      />
+
+      <div class="edit-layout">
+        <section class="surface form-card">
+          <div class="form-section-head">
+            <h2>
+              <StudioIcon name="pen" />
+              任务内容
+            </h2>
+            <span v-if="activeCase" class="case-name" :title="activeCase.title">
+              <StudioIcon name="book" />
+              <span class="case-name-text">{{ activeCase.title }}</span>
+            </span>
+          </div>
+
+          <div class="form-group">
+            <div class="form-item">
+              <label class="form-label" for="m3-create-title">
+                任务名称
+                <span class="optional">（可选）</span>
+              </label>
+              <el-input
+                id="m3-create-title"
+                v-model="form.title"
+                placeholder="留空时取目标前 40 字"
+                maxlength="100"
+                show-word-limit
+                clearable
                 :disabled="submitting"
-                @click="submit"
-              >
-                {{ submitting ? '正在提交…' : '开始运行' }}
-              </el-button>
+              />
+              <div v-if="titleError" class="field-error">{{ titleError }}</div>
+            </div>
+
+            <div class="form-item">
+              <label class="form-label" for="m3-create-url">
+                起始网址
+                <span class="required">*</span>
+              </label>
+              <el-input
+                id="m3-create-url"
+                v-model="form.startUrl"
+                :title="form.startUrl || '起始网址'"
+                :prefix-icon="Link"
+                placeholder="https://example.com"
+                clearable
+                :disabled="submitting"
+                @keyup.enter="submit"
+              />
+              <div v-if="startUrlError" class="field-error" role="alert">{{ startUrlError }}</div>
+              <div v-if="showFullStartUrl" class="url-full">
+                <span class="url-full-value">{{ form.startUrl.trim() }}</span>
+                <el-button
+                  size="small"
+                  text
+                  type="primary"
+                  :disabled="submitting"
+                  @click="copyStartUrl"
+                >
+                  复制完整网址
+                </el-button>
+              </div>
+            </div>
+          </div>
+
+          <div class="form-group">
+            <!-- 案例参数 -->
+            <div v-if="activeCase && activeCase.params && activeCase.params.length > 0" class="form-item">
+              <CaseParamForm
+                :model-value="paramValues"
+                :params="activeCase.params"
+                :disabled="submitting"
+                @update:model-value="onParamValuesChange"
+              />
+              <div v-if="paramError" class="field-error">{{ paramError }}</div>
+              <div v-if="templateDirtyHint" class="template-hint">
+                <span>当前目标文案与按参数默认生成的结果不同，未自动覆盖。</span>
+                <el-button size="small" text type="primary" :disabled="submitting" @click="regenerateGoal">
+                  用当前参数重新生成目标
+                </el-button>
+              </div>
+            </div>
+
+            <div class="form-item">
+              <label class="form-label" for="m3-create-goal">
+                任务目标
+                <span class="required">*</span>
+              </label>
+              <div id="m3-create-goal">
+                <GoalInput
+                  v-model="form.goal"
+                  placeholder="说明希望浏览器完成的操作和返回的结果"
+                  :rows="4"
+                  :maxlength="GOAL_MAX_LENGTH"
+                  :disabled="submitting"
+                  @submit="submit"
+                />
+              </div>
+              <div v-if="goalError" class="field-error">{{ goalError }}</div>
             </div>
           </div>
         </section>
-      </aside>
+
+        <aside class="surface settings-card">
+          <div class="form-section-head">
+            <h2>
+              <StudioIcon name="tune" />
+              运行设置
+            </h2>
+          </div>
+          <div class="form-item settings-group">
+            <div class="form-label">登录档案</div>
+            <el-alert
+              v-if="profileNotice"
+              type="warning"
+              :closable="false"
+              show-icon
+              :title="profileNotice"
+              class="profile-prefill-alert"
+            />
+            <ProfileSelector
+              v-model="profileChoice"
+              :profiles="profiles"
+              :loading="profilesLoading"
+              :load-error="profilesError"
+              :disabled="submitting"
+              :external-errors="profileErrors"
+              @refresh="loadProfiles"
+            />
+          </div>
+
+          <LimitForm v-model="limits" :disabled="submitting" :external-errors="limitErrors" />
+        </aside>
+      </div>
+
     </div>
+    <section class="submit-bar">
+      <div v-if="submitError || (attempted && hasErrors)" class="submit-status">
+        <el-alert
+          v-if="submitError"
+          type="error"
+          :closable="false"
+          show-icon
+          :title="submitError"
+          class="submit-alert"
+        >
+          <template v-if="submitErrorHint" #default>
+            <div class="submit-alert-hint">{{ submitErrorHint }}</div>
+          </template>
+        </el-alert>
+        <el-alert
+          v-else-if="attempted && hasErrors"
+          type="warning"
+          :closable="false"
+          show-icon
+          title="请先修正表单中标红的问题，再提交任务"
+          class="submit-alert"
+        />
+      </div>
+      <div class="submit-actions">
+        <div class="submit-buttons">
+          <el-button :disabled="submitting" @click="goBack">取消</el-button>
+          <el-button
+            type="primary"
+            :icon="VideoPlay"
+            :loading="submitting"
+            :disabled="submitting"
+            @click="submit"
+          >
+            {{ submitting ? '提交中…' : '提交任务' }}
+          </el-button>
+        </div>
+      </div>
+    </section>
   </div>
 </template>
 
 <script setup lang="ts">
-import { ElMessageBox } from 'element-plus'
-import { ArrowLeft, Notebook, VideoPlay } from '@element-plus/icons-vue'
+import { ElMessage, ElMessageBox } from 'element-plus'
+import StudioIcon from '@/components/StudioIcon.vue'
+import { ArrowLeft, Link, Notebook, VideoPlay } from '@element-plus/icons-vue'
 import CaseCard from './components/CaseCard.vue'
 import { nextTick, computed, onBeforeUnmount, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
@@ -515,6 +574,21 @@ const startUrlError = computed(() => {
   return ''
 })
 
+// 长网址在单行输入框里只能横向滚动查看；给出全文与一键复制，避免移动端“盲滚”核对。
+const showFullStartUrl = computed(() => form.startUrl.trim().length > 48)
+
+async function copyStartUrl(): Promise<void> {
+  const value = form.startUrl.trim()
+  if (!value) return
+  try {
+    if (!navigator.clipboard?.writeText) throw new Error('clipboard unavailable')
+    await navigator.clipboard.writeText(value)
+    ElMessage.success('已复制完整网址')
+  } catch {
+    ElMessage.warning('无法自动复制，请在输入框内全选网址后手动复制')
+  }
+}
+
 const paramError = computed(() => {
   if (!attempted.value) return ''
   const c = activeCase.value
@@ -708,111 +782,575 @@ onBeforeUnmount(() => {
 })
 </script>
 
+
 <style scoped>
+/* 新建任务：一张内容卡 + 一张设置卡，页头与任务列表同一条左对齐基线。
+   操作条独立为底部胶囊浮层，长表单里始终可达，错误就地提示。 */
 .task-create-page {
-  max-width: 1150px;
-  margin: auto;
-  padding: 0 var(--gutter);
+  width: 100%;
+  max-width: 1140px;
+  min-width: 0;
+  margin: 0 auto;
+  padding: 28px var(--gutter) 22px;
 }
-.console-heading {
-  min-height: 76px;
-  margin-bottom: 10px;
+.create-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px 16px;
+  min-height: 0;
+  margin: 0 0 24px;
 }
+.heading-left {
+  display: flex;
+  align-items: center;
+  flex: 1 1 auto;
+  gap: 12px;
+  min-width: 0;
+}
+.back-btn.el-button {
+  flex: none;
+  width: 40px;
+  height: 40px;
+  min-height: 40px;
+  margin: 0;
+  padding: 0;
+  border-radius: var(--radius-pill);
+  background: var(--soft);
+  color: var(--ink);
+  box-shadow: none;
+}
+.back-btn.el-button:hover {
+  background: var(--hover);
+  color: var(--ink);
+}
+.back-btn :deep(.el-icon) {
+  font-size: 17px;
+}
+.heading-title {
+  display: grid;
+  gap: 5px;
+  min-width: 0;
+}
+.heading-title h1 {
+  margin: 0;
+  color: var(--ink);
+  font-size: clamp(28px, 2.6vw, 36px);
+  font-weight: 650;
+  line-height: 1.12;
+  letter-spacing: -0.04em;
+}
+.heading-sub {
+  margin: 0 !important;
+  color: var(--muted);
+  font-size: 13.5px;
+  line-height: 1.5;
+  letter-spacing: 0;
+}
+.cases-entry.el-button {
+  flex: none;
+  margin: 0 0 0 auto;
+  min-height: 40px;
+  padding: 0 16px;
+  border-radius: var(--radius-pill);
+  font-size: 13.5px;
+  font-weight: 550;
+}
+
+/* ---- 案例加载 / 错误提示 ---- */
+.case-banner,
+.case-banner-alert {
+  margin: 0 0 16px;
+}
+.case-banner--loading {
+  padding: 12px 14px;
+  border-radius: 14px;
+  background: var(--soft);
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.5;
+}
+.case-banner-alert {
+  border-radius: 16px;
+}
+.alert-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 10px;
+  margin-top: 2px;
+}
+.alert-actions .el-button {
+  margin: 0;
+  min-height: 32px;
+  border-radius: var(--radius-pill);
+}
+.alert-tip {
+  color: var(--muted);
+  font-size: 12.5px;
+  line-height: 1.5;
+}
+
+/* ---- 两栏：内容卡 + 设置卡 ---- */
 .edit-layout {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 365px;
-  gap: 24px;
+  grid-template-columns: minmax(0, 1fr) 356px;
   align-items: start;
-  padding: 4px 0 32px;
+  gap: 20px;
+  padding: 0 0 18px;
 }
 .edit-layout > * {
   min-width: 0;
 }
+.form-card,
+.settings-card {
+  padding: 28px;
+  border-radius: 24px;
+}
+.form-card {
+  padding-bottom: 26px;
+}
+.settings-card {
+  padding: 24px;
+}
+@media (min-width: 1031px) {
+  .settings-card {
+    position: sticky;
+    top: calc(var(--nav-height, 0px) + 20px);
+    max-height: calc(100dvh - var(--nav-height, 0px) - 40px);
+    overflow-y: auto;
+    scrollbar-width: thin;
+    scrollbar-color: color-mix(in srgb, var(--muted) 28%, transparent) transparent;
+  }
+}
 
-h2 {
-  margin: 0 0 18px;
+/* ---- 卡片标题 ---- */
+.form-section-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  margin: 0 0 20px;
+}
+.form-section-head h2,
+.settings-card > h2 {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  color: var(--ink);
   font-size: 17px;
+  font-weight: 600;
+  line-height: 1.3;
+  letter-spacing: -0.02em;
 }
-.form-item {
-  margin-bottom: 19px;
-}
-.form-label {
-  display: block;
-  margin-bottom: 8px;
-  font-weight: 500;
-}
-.optional,
-.template-hint,
-.case-banner {
-  font-size: 13px;
+.form-section-head h2 .studio-icon,
+.settings-card > h2 .studio-icon {
+  flex: none;
+  width: 18px;
+  height: 18px;
   color: var(--muted);
 }
-.required,
-.field-error {
-  color: var(--el-color-danger);
+.case-name {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: min(100%, 300px);
+  margin: 0;
+  padding: 5px 10px;
+  border-radius: var(--radius-pill);
+  background: var(--soft);
+  color: var(--muted);
+  font-size: 12.5px;
+  font-weight: 500;
+  line-height: 1.35;
+}
+.case-name .studio-icon {
+  flex: none;
+  width: 14px;
+  height: 14px;
+}
+.case-name-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* ---- 表单字段 ---- */
+.form-group + .form-group {
+  margin-top: 22px;
+  padding-top: 22px;
+  border-top: 1px solid var(--line);
+}
+.form-item {
+  min-width: 0;
+  margin: 0 0 20px;
+}
+.form-group > .form-item:last-child {
+  margin-bottom: 0;
+}
+.form-label {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin: 0 0 8px;
+  color: var(--ink);
   font-size: 13px;
+  font-weight: 550;
+  line-height: 1.45;
+  letter-spacing: -0.005em;
+}
+.optional {
+  color: var(--muted);
+  font-size: 12.5px;
+  font-weight: 400;
+}
+.required {
+  color: var(--el-color-danger);
+  font-weight: 600;
+}
+.field-error {
+  margin-top: 6px;
+  color: var(--el-color-danger);
+  font-size: 12.5px;
+  line-height: 1.5;
+}
+.url-full {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 2px 8px;
+  margin-top: 8px;
+  padding: 8px 10px;
+  border-radius: 12px;
+  background: var(--soft);
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.55;
+}
+.url-full-value {
+  flex: 1 1 180px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  word-break: break-all;
+  user-select: all;
+}
+.url-full .el-button {
+  margin: 0;
+  padding: 0 6px;
+  font-size: 12px;
+}
+@media (max-width: 700px) {
+  .url-full .el-button {
+    min-height: 44px;
+    font-size: 13px;
+  }
+}
+.form-card :deep(.form-item > .el-input .el-input__wrapper) {
+  min-height: 42px;
+  padding-inline: 12px;
+  border-radius: 12px;
+}
+.form-card :deep(.form-item > .el-input .el-input__inner) {
+  font-size: 14px;
+}
+.template-hint {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  margin: 10px 0 0;
+  padding: 9px 12px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--alt);
+  color: var(--muted);
+  font-size: 12.5px;
+  line-height: 1.55;
+}
+.template-hint .el-button {
+  margin: 0;
+  min-height: 30px;
+  padding: 0 8px;
+  font-size: 12.5px;
+}
+
+/* ---- 设置卡：登录档案 + 运行限制 ---- */
+.settings-card .form-section-head {
+  margin-bottom: 16px;
+}
+.settings-group {
+  margin-bottom: 0;
+}
+.settings-group > .form-label,
+.settings-card > .form-label {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin: 0 0 8px;
+  color: var(--ink);
+  font-size: 13px;
+  font-weight: 550;
+  line-height: 1.45;
+  letter-spacing: -0.005em;
+}
+.profile-prefill-alert {
+  margin: 0 0 10px;
+  border-radius: 14px;
+}
+
+/* ---- 粘性操作条 ---- */
+.submit-bar {
+  position: sticky;
+  bottom: 12px;
+  z-index: 5;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px 14px;
+  margin: 8px 0 0;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 22px;
+  background: color-mix(in srgb, var(--paper) 88%, transparent);
+  -webkit-backdrop-filter: saturate(160%) blur(20px);
+  backdrop-filter: saturate(160%) blur(20px);
+  box-shadow:
+    0 8px 28px rgba(15, 23, 42, 0.08),
+    0 1px 2px rgba(15, 23, 42, 0.04);
+}
+@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  .submit-bar {
+    background: var(--paper);
+  }
+}
+.submit-status {
+  display: grid;
+  flex: 1 1 320px;
+  gap: 6px;
+  min-width: 0;
+  padding-left: 8px;
+}
+.submit-alert {
+  margin: 0;
+  border-radius: 14px;
+}
+.submit-alert :deep(.el-alert__content) {
+  padding-block: 0;
+}
+.submit-alert-hint {
+  font-size: 12.5px;
+  line-height: 1.5;
+}
+.submit-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex: 0 0 auto;
+  margin-left: auto;
 }
 .submit-buttons {
   display: flex;
+  align-items: center;
+  gap: 8px;
 }
-.submit-buttons button {
+.submit-buttons .el-button {
   height: 42px;
+  min-height: 42px;
+  margin: 0;
+  padding: 0 18px;
+  border-radius: var(--radius-pill);
+  font-size: 14px;
 }
 .submit-buttons .el-button--primary {
-  flex: 1;
+  min-width: 124px;
+  padding: 0 22px;
+  font-weight: 600;
+  letter-spacing: -0.005em;
 }
-.el-alert,
-.submit-bar {
-  margin: 12px 0;
+.submit-buttons .el-button--primary :deep(.el-icon + span) {
+  margin-left: 6px;
 }
-.submit-bar {
-  position: sticky;
-  bottom: 0;
+
+/* ---- 案例选择弹窗 ---- */
+.case-picker-empty {
+  margin: 0;
+  color: var(--muted);
+  font-size: 13.5px;
+  line-height: 1.6;
+}
+.case-picker-list {
+  display: grid;
+  padding: 5px;
+  border: 1px solid var(--line);
+  border-radius: 20px;
   background: var(--paper);
-  padding-block: 10px;
-  z-index: 3;
 }
-.task-create-page :deep(.case-param-grid) {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 14px;
+.case-picker-list :deep(.case-card + .case-card)::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  left: 48px;
+  right: 12px;
+  height: 1px;
+  background: var(--line);
+  opacity: 0.8;
+  pointer-events: none;
 }
-.task-create-page :deep(.case-param-item) {
-  display: flex;
-  align-items: center;
-  flex-direction: row;
-  gap: 12px;
-  margin: 0;
+.case-picker-list :deep(.case-card:hover)::before,
+.case-picker-list :deep(.case-card:hover + .case-card)::before {
+  opacity: 0;
 }
-.task-create-page :deep(.case-param-item .el-form-item__label) {
-  margin: 0;
+.case-picker-list :deep(.case-card:first-child .case-icon) {
+  background: var(--action-soft);
+  color: var(--action-text);
 }
-.task-create-page :deep(.case-param-item .el-form-item__content) {
-  min-width: 120px;
-}
-.task-create-page :deep(.param-key) {
-  display: none;
-}
-.task-create-page :deep(.el-input-number) {
-  max-width: 100%;
-}
+
+/* ---- 响应式 ---- */
 @media (max-width: 1030px) {
   .edit-layout {
     grid-template-columns: minmax(0, 1fr);
     gap: 16px;
-    padding-bottom: 8px;
   }
   .submit-bar {
-    position: static;
-    margin-bottom: 0;
-    padding-bottom: 0;
+    bottom: 10px;
   }
-  .task-create-page :deep(input),
-  .task-create-page :deep(textarea) {
-    scroll-margin-bottom: 110px;
+}
+@media (max-width: 700px) {
+  .task-create-page {
+    padding: 20px var(--gutter) 16px;
   }
-  .console-heading .el-button {
-    padding-inline: 8px;
+  .create-heading {
+    align-items: center;
+    flex-wrap: nowrap;
+    gap: 10px;
+    margin-bottom: 16px;
   }
+  .heading-left {
+    gap: 10px;
+  }
+  .back-btn.el-button {
+    width: 44px;
+    height: 44px;
+    min-height: 44px;
+  }
+  .heading-title {
+    gap: 3px;
+  }
+  .heading-title h1 {
+    font-size: 26px;
+    letter-spacing: -0.035em;
+  }
+  .heading-sub {
+    font-size: 12.5px;
+    line-height: 1.45;
+  }
+  .cases-entry.el-button {
+    min-height: 44px;
+    padding: 0 13px;
+    font-size: 13px;
+  }
+  .edit-layout {
+    gap: 14px;
+    padding-bottom: 12px;
+  }
+  .form-card,
+  .settings-card {
+    padding: 20px 18px;
+    border-radius: 22px;
+  }
+  .form-card {
+    padding-bottom: 20px;
+  }
+  .form-section-head {
+    margin-bottom: 16px;
+  }
+  .form-section-head h2 {
+    font-size: 16px;
+  }
+  .form-group + .form-group {
+    margin-top: 18px;
+    padding-top: 18px;
+  }
+  .form-item {
+    margin-bottom: 18px;
+  }
+  .form-label {
+    font-size: 13.5px;
+  }
+  .form-card :deep(.form-item > .el-input .el-input__wrapper) {
+    min-height: 44px;
+  }
+  .form-card :deep(.form-item > .el-input .el-input__inner) {
+    font-size: 16px;
+  }
+  .submit-bar {
+    bottom: 8px;
+    gap: 8px;
+    padding: 10px;
+    border-radius: 20px;
+  }
+  .submit-status {
+    flex: 1 1 100%;
+    padding-left: 0;
+  }
+  .submit-actions {
+    flex: 1 1 100%;
+  }
+  .submit-buttons {
+    width: 100%;
+    gap: 8px;
+  }
+  .submit-buttons .el-button {
+    height: 44px;
+    min-height: 44px;
+    padding-inline: 14px;
+  }
+  .submit-buttons .el-button--primary {
+    flex: 1;
+    min-width: 0;
+    padding-inline: 18px;
+  }
+  .submit-buttons .el-button:not(.el-button--primary) {
+    flex: 0 0 auto;
+    min-width: 68px;
+  }
+}
+@media (max-width: 360px) {
+  .task-create-page {
+    padding-inline: 14px;
+  }
+  .form-card,
+  .settings-card {
+    padding: 18px 14px;
+    border-radius: 20px;
+  }
+  .heading-title h1 {
+    font-size: 24px;
+  }
+  .back-btn.el-button {
+    width: 42px;
+    height: 42px;
+    min-height: 42px;
+  }
+  .cases-entry.el-button {
+    padding-inline: 11px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .submit-bar {
+    scroll-behavior: auto;
+  }
+}
+.create-scroll { display: contents; }
+@media (max-width: 700px) {
+  .task-create-page { display: flex; flex-direction: column; height: 100%; padding-block: 0 env(safe-area-inset-bottom); }
+  .create-scroll { display: block; overflow: auto; scroll-padding-block: 24px; padding: 16px 2px; }
+  .submit-bar { position: static; flex: none; margin: 6px 0; border-radius: 16px; }
+  .submit-status { max-height: 20dvh; overflow: auto; }
 }
 </style>
