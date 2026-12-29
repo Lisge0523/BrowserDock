@@ -36,7 +36,11 @@ public final class M3Dtos {
 
     public record TakeoverResponse(String runId, RunStatus status, int controlVersion, String sessionId, String frameWsUrl) {}
 
-    public record ConfirmRequest(String decision, String note, Integer controlVersion) {}
+    public record ConfirmRequest(String decision, String note, Integer controlVersion, Integer expectedConfirmSeq) {
+        public ConfirmRequest(String decision, String note, Integer controlVersion) {
+            this(decision, note, controlVersion, null);
+        }
+    }
 
     public record ConfirmResponse(String runId, RunStatus status, Integer rejectCount) {}
 
@@ -76,6 +80,8 @@ public final class M3Dtos {
             int outputTokens,
             Integer durationMs,
             Map<String, Object> result,
+            boolean resultTruncated,
+            Integer pendingConfirmSeq,
             String errorCode,
             String errorMessage,
             Integer failureSeq,

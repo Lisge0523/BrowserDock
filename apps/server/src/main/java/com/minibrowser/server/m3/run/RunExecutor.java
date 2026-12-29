@@ -39,6 +39,8 @@ import com.minibrowser.server.m3.support.TextUtils;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import java.time.Duration;
 import java.time.Instant;
@@ -81,12 +83,15 @@ public class RunExecutor {
     private final RunEventWriter writer;
     private final ObservationReporter observationReporter;
     private final M3Properties properties;
+    private final TransactionTemplate transactions;
 
     public RunExecutor(AgentRunRepository runRepo, AgentTaskRepository taskRepo, RunFinisher finisher,
                        RunRegistry registry, RunCredentials credentials, SessionClient sessionClient,
                        ProfileClient profileClient, ModelClient modelClient, PromptBuilder promptBuilder,
                        ActionParser actionParser, ActionExecutor actionExecutor, RunEventWriter writer,
-                       ObservationReporter observationReporter, M3Properties properties) {
+                       ObservationReporter observationReporter, M3Properties properties,
+                       PlatformTransactionManager transactionManager) {
+        this.transactions = new TransactionTemplate(transactionManager);
         this.runRepo = runRepo;
         this.taskRepo = taskRepo;
         this.finisher = finisher;
@@ -752,24 +757,31 @@ public class RunExecutor {
         Integer newVersion = info == null ? null : info.version();
         int effectiveVersion = newVersion == null ? controlVersionBeforeTransfer : newVersion;
 
-        // 3) 本地状态与确认事件同序提交，stop 不得插入两者之间。
+        // 与确认消费方一样，先锁定运行行再写事件。网络调用均在事务外。
+        RuntimeException writeFailure = null;
         synchronized (registry.stateLock(runId)) {
-            int moved = runRepo.casControl(runId, RunStatus.RUNNING.name(), RunStatus.WAITING_CONFIRM.name(),
-                    controlVersionBeforeTransfer, effectiveVersion);
-            if (moved == 1) {
-                writer.append(runId, RunEventType.CONFIRM_REQUEST, Actor.AGENT, stepNo, "ask_human", RunStatus.WAITING_CONFIRM,
-                        null, null, evidenceKey, EventPayloads.confirmRequest(question, options, null));
-                writer.append(runId, RunEventType.AGENT_OBSERVE, Actor.AGENT, stepNo, "ask_human", RunStatus.RUNNING,
-                        null, null, null, EventPayloads.agentObserve(true, tempKey, null));
-                return;
+            try {
+                boolean opened = Boolean.TRUE.equals(transactions.execute(tx -> {
+                    if (runRepo.casControl(runId, RunStatus.RUNNING.name(), RunStatus.WAITING_CONFIRM.name(),
+                            controlVersionBeforeTransfer, effectiveVersion) != 1) return false;
+                    writer.append(runId, RunEventType.CONFIRM_REQUEST, Actor.AGENT, stepNo, "ask_human", RunStatus.WAITING_CONFIRM,
+                            null, null, evidenceKey, EventPayloads.confirmRequest(question, options, null));
+                    writer.append(runId, RunEventType.AGENT_OBSERVE, Actor.AGENT, stepNo, "ask_human", RunStatus.RUNNING,
+                            null, null, null, EventPayloads.agentObserve(true, tempKey, null));
+                    return true;
+                }));
+                if (opened) return;
+            } catch (RuntimeException failure) {
+                writeFailure = failure;
             }
         }
-        // 状态已变化，锁外尽力归还控制权。
+        // 状态变化或写入回滚，锁外尽力归还控制权。
         try {
             sessionClient.transferControl(sessionId, projectId, token, "AGENT", "user_release", effectiveVersion);
         } catch (RuntimeException ex) {
             log.debug("m3 ask_human revert transferControl failed runId={}: {}", runId, ex.toString());
         }
+        if (writeFailure != null) throw writeFailure;
     }
 
     // ------------------------------------------------------------------ helpers

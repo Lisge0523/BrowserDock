@@ -416,6 +416,10 @@ export interface RunDetail {
   sessionStatus?: SessionStatus
   /** 控制锁 CAS 版本，接管/确认/归还都拿它比对，不符 409 */
   controlVersion: number
+  /** 当前待确认的 confirm.request 事件序号，非待确认或无法匹配时为空 */
+  pendingConfirmSeq?: number | null
+  /** 结果是否在保存时被截断 */
+  resultTruncated?: boolean
   stepsUsed?: number
   maxSteps?: number
   budgetTokens?: number
@@ -483,6 +487,8 @@ export interface ConfirmRequest {
   note?: string
   /** 沿用 C2 的 session 控制权版本号（WAITING_CONFIRM 时由 ask_human 的 M2 transferControl(agent_handover) 下发并镜像到 run；确认门人工接管不递增版本），不是 run 自身的版本；本字段只用于防误点，不匹配返 409 session-version-conflict */
   controlVersion: number
+  /** 用户核对的 confirm.request 事件序号，过期返回 409。迁移期间兼容旧客户端 */
+  expectedConfirmSeq?: number
 }
 
 export interface ConfirmResponse {

@@ -131,6 +131,7 @@ class ConfirmGateTakeoverFlowTest {
                 RunEventType.CONFIRM_RESOLVED, RunEventType.RUN_FINISHED, RunEventType.ARTIFACT_SCREENSHOT);
 
         TaskEvent confirmRequest = only(atGate, RunEventType.CONFIRM_REQUEST);
+        assertThat(gateRun.pendingConfirmSeq()).isEqualTo(confirmRequest.seq());
         assertThat(confirmRequest.actor()).isEqualTo("AGENT");
         assertThat(confirmRequest.step()).isEqualTo(1);
         assertThat(confirmRequest.action()).isEqualTo("ask_human");
@@ -162,6 +163,7 @@ class ConfirmGateTakeoverFlowTest {
         assertThat(takeover.frameWsUrl()).isEqualTo("/ws/sessions/" + SESSION + "/frames");
 
         RunDetail humanRun = queries.getRun(PROJECT, TOKEN, id);
+        assertThat(humanRun.pendingConfirmSeq()).isNull();
         assertThat(humanRun.status()).isEqualTo(RunStatus.WAITING_HUMAN);
         // 方案 B 核心：确认门接管不再走 user_takeover，不递增本地镜像版本。
         assertThat(humanRun.controlVersion()).isEqualTo(2);

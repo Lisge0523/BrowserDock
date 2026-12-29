@@ -134,6 +134,8 @@ public class QueryService {
                 intVal(r.getOutputTokens()),
                 r.getDurationMs(),
                 parseResult(r.getResult()),
+                Boolean.TRUE.equals(r.getResultTruncated()),
+                RunStatus.WAITING_CONFIRM.name().equals(r.getStatus()) ? runRepository.pendingConfirmSeq(r.getId()) : null,
                 r.getErrorCode(),
                 r.getErrorMessage(),
                 r.getFailureSeq(),

@@ -10,6 +10,11 @@ import org.springframework.stereotype.Component;
 @Component
 @ConfigurationProperties(prefix = "app.m3")
 public class M3Properties {
+    // 等所有客户端都携带 expectedConfirmSeq 后开启 app.m3.require-confirm-seq。
+    private boolean requireConfirmSeq;
+    public boolean isRequireConfirmSeq() { return requireConfirmSeq; }
+    public void setRequireConfirmSeq(boolean value) { requireConfirmSeq = value; }
+
     private String contractBaseUrl = "http://localhost:8080/api";
     private int maxConcurrentRuns = 4;
     private int queueCapacity = 20;

@@ -337,6 +337,19 @@ public class ControlService {
             if (sessionId == null || sessionId.isBlank()) {
                 throw M3ApiException.conflict("session-state-conflict", "运行尚未建立浏览器会话，不能确认");
             }
+            Integer expected = request.expectedConfirmSeq();
+            if (expected == null) {
+                if (properties.isRequireConfirmSeq()) {
+                    throw M3ApiException.conflict("session-state-conflict", "缺少确认序号，请刷新后重新核对");
+                }
+                log.warn("m3 confirm legacy request without expectedConfirmSeq");
+                expected = runRepo.pendingConfirmSeq(runId);
+                if (expected == null) {
+                    throw M3ApiException.conflict("session-state-conflict", "无法匹配唯一的待确认请求，请刷新核对");
+                }
+            } else {
+                checkPending(runId, expected);
+            }
             // 确认门期间锁在 HUMAN 手里，先把控制权交回 AGENT 再推进本地状态
             ControlInfo info;
             try {
@@ -357,7 +370,7 @@ public class ControlService {
             }
             int newVer = info == null || info.version() == null ? mirror : info.version();
             try {
-                return applyConfirmLocally(runId, run, decision, note, mirror, newVer);
+                return applyConfirmLocally(runId, run, decision, note, mirror, newVer, expected);
             } catch (RuntimeException ex) {
                 // M2 已回到 AGENT/newVer 而本地提交失败：尽力拨回 HUMAN/user_takeover 并对齐本地镜像版本；
                 // 补偿异常只告警，保留原 409/异常语义；不唤醒循环、不写 confirm 备注。
@@ -366,6 +379,19 @@ public class ControlService {
                 throw ex;
             }
         }
+    }
+
+    private void checkPending(String runId, int seq) {
+        if (seq < 1 || !Integer.valueOf(seq).equals(runRepo.pendingConfirmSeq(runId))) {
+            throw M3ApiException.conflict("session-state-conflict", "确认内容已更新，请重新核对");
+        }
+    }
+
+    /** 先获取与开启确认门的 CAS 相同的行锁，再读取事件，直到 CAS 与 resolved 一起提交。 */
+    private void lockAndCheckPending(String runId, int seq) {
+        runRepo.findForUpdate(runId).orElseThrow(() ->
+                M3ApiException.conflict("session-state-conflict", "运行已变化，请刷新"));
+        checkPending(runId, seq);
     }
 
     // ------------------------------------------------------------------ local transaction & M2 compensation
@@ -382,9 +408,10 @@ public class ControlService {
      * 由外层补偿 M2 控制权并保留原错误语义，后续仍可正常 approve/stop。
      */
     private ConfirmResponse applyConfirmLocally(String runId, AgentRunEntity run, String decision, String note,
-                                                int mirror, int newVer) {
+                                                int mirror, int newVer, int expected) {
         if ("approve".equals(decision)) {
             inLocalTransaction(runId, () -> {
+                lockAndCheckPending(runId, expected);
                 if (runRepo.casControl(runId, RunStatus.WAITING_CONFIRM.name(), RunStatus.RUNNING.name(), mirror, newVer) == 0) {
                     log.warn("m3 confirm approve CAS failed after M2 success runId={} mirror={}", runId, mirror);
                     throw M3ApiException.conflict("session-state-conflict", "运行状态已变化，请刷新后重试");
@@ -404,6 +431,7 @@ public class ControlService {
         for (int attempt = 1; ; attempt++) {
             try {
                 AgentRunEntity fresh = inLocalTransaction(runId, () -> {
+                    lockAndCheckPending(runId, expected);
                     if (runRepo.casConfirmReject(runId, toStatus, mirror, newVer) == 0) {
                         log.warn("m3 confirm reject CAS failed after M2 success runId={} mirror={}", runId, mirror);
                         throw M3ApiException.conflict("session-state-conflict", "运行状态已变化，请刷新后重试");

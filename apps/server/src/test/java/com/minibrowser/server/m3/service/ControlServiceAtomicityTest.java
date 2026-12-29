@@ -95,6 +95,7 @@ class ControlServiceAtomicityTest {
         run.setResultTruncated(false);
         run.setCreatedAt(Instant.now());
         runRepo.saveAndFlush(run);
+        requestConfirmation();
 
         // 注册真实 handle：先丢弃可能残留的 pending cancel/wake（消费后立即 unregister），再注册本用例的干净句柄。
         registry.unregister(RUN);
@@ -109,6 +110,77 @@ class ControlServiceAtomicityTest {
                 .thenReturn(new ControlInfo("HUMAN", 4, 1L));
         when(sessions.transferControl(SESSION, PROJECT, TOKEN, "AGENT", "agent_handover", 4))
                 .thenReturn(new ControlInfo("AGENT", 5, 1L));
+    }
+
+    private int requestConfirmation() {
+        return writer.append(RUN, RunEventType.CONFIRM_REQUEST, null, 1, "ask_human",
+                RunStatus.WAITING_CONFIRM, null, null, null, null);
+    }
+
+    @Test
+    void staleDecisionsCannotTransferControlEvenWhenTheVersionMatches() {
+        int seq = runRepo.pendingConfirmSeq(RUN);
+        for (String decision : java.util.List.of("approve", "reject")) {
+            assertThatThrownBy(() -> control.confirm(PROJECT, TOKEN, RUN,
+                    new ConfirmRequest(decision, "redo", 2, seq + 1)))
+                    .isInstanceOfSatisfying(M3ApiException.class, e -> assertThat(e.getStatus()).isEqualTo(409));
+        }
+        verify(sessions, never()).transferControl(SESSION, PROJECT, TOKEN, "AGENT", "agent_handover", 2);
+        assertThat(control.confirm(PROJECT, TOKEN, RUN, new ConfirmRequest("approve", null, 2, seq)).status())
+                .isEqualTo(RunStatus.RUNNING);
+        assertThat(runRepo.pendingConfirmSeq(RUN)).isNull();
+    }
+
+    @Test
+    void changeDuringTransferPreventsRejectAndRestoresHumanControl() {
+        int seq = runRepo.pendingConfirmSeq(RUN);
+        when(sessions.transferControl(SESSION, PROJECT, TOKEN, "AGENT", "agent_handover", 2))
+                .thenAnswer(invocation -> {
+                    writer.append(RUN, RunEventType.CONFIRM_RESOLVED, null, 1, null, RunStatus.RUNNING,
+                            null, null, null, null);
+                    requestConfirmation();
+                    return new ControlInfo("AGENT", 3, 1L);
+                });
+        assertThatThrownBy(() -> control.confirm(PROJECT, TOKEN, RUN, new ConfirmRequest("reject", "redo", 2, seq)))
+                .isInstanceOfSatisfying(M3ApiException.class, e -> assertThat(e.getStatus()).isEqualTo(409));
+        assertThat(runRepo.pendingConfirmSeq(RUN)).isEqualTo(seq + 2);
+        assertThat(runRepo.findById(RUN).orElseThrow().getRejectCount()).isEqualTo(1);
+        verify(sessions).transferControl(SESSION, PROJECT, TOKEN, "HUMAN", "user_takeover", 3);
+    }
+
+    @Test
+    void ambiguousPendingRequestsCannotBeDecidedByLegacyClients() {
+        requestConfirmation();
+        assertThat(runRepo.pendingConfirmSeq(RUN)).isNull();
+        assertThatThrownBy(() -> control.confirm(PROJECT, TOKEN, RUN, new ConfirmRequest("approve", null, 2)))
+                .isInstanceOfSatisfying(M3ApiException.class, e -> assertThat(e.getStatus()).isEqualTo(409));
+        verify(sessions, never()).transferControl(SESSION, PROJECT, TOKEN, "AGENT", "agent_handover", 2);
+    }
+
+    @Test
+    void simultaneousApprovalsResolveOnlyOnce() throws Exception {
+        int seq = runRepo.pendingConfirmSeq(RUN);
+        var barrier = new java.util.concurrent.CyclicBarrier(2);
+        var pool = java.util.concurrent.Executors.newFixedThreadPool(2);
+        try {
+            java.util.concurrent.Callable<Integer> decide = () -> {
+                barrier.await(5, java.util.concurrent.TimeUnit.SECONDS);
+                try {
+                    control.confirm(PROJECT, TOKEN, RUN, new ConfirmRequest("approve", null, 2, seq));
+                    return 200;
+                } catch (M3ApiException ex) {
+                    return ex.getStatus();
+                }
+            };
+            var first = pool.submit(decide);
+            var second = pool.submit(decide);
+            assertThat(java.util.List.of(first.get(10, java.util.concurrent.TimeUnit.SECONDS),
+                    second.get(10, java.util.concurrent.TimeUnit.SECONDS))).containsExactlyInAnyOrder(200, 409);
+            assertThat(eventRepo.findByRunIdOrderBySeqAsc(RUN)).extracting(AgentRunEventEntity::getType)
+                    .containsExactly(RunEventType.CONFIRM_REQUEST.wire(), RunEventType.CONFIRM_RESOLVED.wire());
+        } finally {
+            pool.shutdownNow();
+        }
     }
 
     @AfterEach
@@ -153,7 +225,8 @@ class ControlServiceAtomicityTest {
         assertThat(refreshed.getStatus()).isEqualTo("WAITING_CONFIRM");
         assertThat(refreshed.getControlVersion()).isEqualTo(4);
         assertThat(refreshed.getRejectCount()).isEqualTo(1);
-        assertThat(eventRepo.findByRunIdOrderBySeqAsc(RUN)).isEmpty();
+        assertThat(eventRepo.findByRunIdOrderBySeqAsc(RUN)).extracting(AgentRunEventEntity::getType)
+                .containsExactly(RunEventType.CONFIRM_REQUEST.wire());
         verify(sessions, never()).transferControl(SESSION, PROJECT, TOKEN, "AGENT", "agent_handover", 4);
         assertThat(control.confirm(PROJECT, TOKEN, RUN, new ConfirmRequest("approve", null, 4)).status())
                 .isEqualTo(RunStatus.RUNNING);
@@ -171,10 +244,11 @@ class ControlServiceAtomicityTest {
         assertThatThrownBy(() -> control.returnControl(PROJECT, TOKEN, RUN))
                 .isInstanceOfSatisfying(M3ApiException.class, e -> assertThat(e.getStatus()).isEqualTo(409));
         assertThat(runRepo.findById(RUN).orElseThrow().getControlVersion()).isEqualTo(6);
-        assertThat(eventRepo.findByRunIdOrderBySeqAsc(RUN)).isEmpty();
+        assertThat(eventRepo.findByRunIdOrderBySeqAsc(RUN)).extracting(AgentRunEventEntity::getType)
+                .containsExactly(RunEventType.CONFIRM_REQUEST.wire());
         assertThat(control.returnControl(PROJECT, TOKEN, RUN).status()).isEqualTo(RunStatus.RUNNING);
         assertThat(runRepo.findById(RUN).orElseThrow().getControlVersion()).isEqualTo(7);
-        assertThat(eventRepo.findByRunIdOrderBySeqAsc(RUN)).hasSize(1);
+        assertThat(eventRepo.findByRunIdOrderBySeqAsc(RUN)).hasSize(2);
     }
 
     @Test
@@ -205,7 +279,8 @@ class ControlServiceAtomicityTest {
         assertThat(afterFailure.getStatus()).isEqualTo(RunStatus.WAITING_CONFIRM.name());
         assertThat(afterFailure.getRejectCount()).isEqualTo(0);
         assertThat(afterFailure.getControlVersion()).isEqualTo(4);
-        assertThat(eventRepo.findByRunIdOrderBySeqAsc(RUN)).isEmpty();
+        assertThat(eventRepo.findByRunIdOrderBySeqAsc(RUN)).extracting(AgentRunEventEntity::getType)
+                .containsExactly(RunEventType.CONFIRM_REQUEST.wire());
         verify(sessions, times(1)).transferControl(SESSION, PROJECT, TOKEN, "AGENT", "agent_handover", 2);
         verify(sessions, times(1)).transferControl(SESSION, PROJECT, TOKEN, "HUMAN", "user_takeover", 3);
 
@@ -222,10 +297,10 @@ class ControlServiceAtomicityTest {
         assertThat(running.getControlVersion()).isEqualTo(5);
         List<AgentRunEventEntity> events = eventRepo.findByRunIdOrderBySeqAsc(RUN);
         assertThat(events).extracting(AgentRunEventEntity::getType)
-                .containsExactly(RunEventType.CONFIRM_RESOLVED.wire());
-        assertThat(events.get(0).getSeq()).isEqualTo(1);
-        assertThat(events.get(0).getStatus()).isEqualTo(RunStatus.RUNNING.name());
-        assertThat(events.get(0).getPayload()).contains("\"decision\":\"reject\"").contains("\"rejectCount\":1");
+                .containsExactly(RunEventType.CONFIRM_REQUEST.wire(), RunEventType.CONFIRM_RESOLVED.wire());
+        assertThat(events.get(1).getSeq()).isEqualTo(2);
+        assertThat(events.get(1).getStatus()).isEqualTo(RunStatus.RUNNING.name());
+        assertThat(events.get(1).getPayload()).contains("\"decision\":\"reject\"").contains("\"rejectCount\":1");
         verify(sessions, times(1)).transferControl(SESSION, PROJECT, TOKEN, "AGENT", "agent_handover", 4);
     }
 
@@ -247,7 +322,8 @@ class ControlServiceAtomicityTest {
         assertThat(afterFailure.getControlVersion()).isEqualTo(4);
         assertThat(afterFailure.getErrorCode()).isNull();
         assertThat(afterFailure.getFinishedAt()).isNull();
-        assertThat(eventRepo.findByRunIdOrderBySeqAsc(RUN)).isEmpty();
+        assertThat(eventRepo.findByRunIdOrderBySeqAsc(RUN)).extracting(AgentRunEventEntity::getType)
+                .containsExactly(RunEventType.CONFIRM_REQUEST.wire());
 
         // Real CONFIRM_RESOLVED was written first inside the transaction (twice, one per retry) and rolled back.
         verify(writer, times(2)).append(eq(RUN), eq(RunEventType.CONFIRM_RESOLVED), any(), any(), any(), any(),
@@ -271,18 +347,18 @@ class ControlServiceAtomicityTest {
         assertThat(finished.getRejectCount()).isEqualTo(2);
         assertThat(finished.getControlVersion()).isEqualTo(5);
         assertThat(finished.getErrorCode()).isEqualTo(RunFailReason.REJECTED_TWICE.name());
-        assertThat(finished.getFailureSeq()).isEqualTo(1);
+        assertThat(finished.getFailureSeq()).isEqualTo(2);
         assertThat(finished.getFinishedAt()).isNotNull();
 
         List<AgentRunEventEntity> events = eventRepo.findByRunIdOrderBySeqAsc(RUN);
         assertThat(events).extracting(AgentRunEventEntity::getType)
-                .containsExactly(RunEventType.CONFIRM_RESOLVED.wire(), RunEventType.RUN_FINISHED.wire());
-        assertThat(events.get(0).getSeq()).isEqualTo(1);
+                .containsExactly(RunEventType.CONFIRM_REQUEST.wire(), RunEventType.CONFIRM_RESOLVED.wire(), RunEventType.RUN_FINISHED.wire());
         assertThat(events.get(1).getSeq()).isEqualTo(2);
-        assertThat(events.get(0).getPayload()).contains("\"decision\":\"reject\"").contains("\"rejectCount\":2");
-        assertThat(events.get(1).getStatus()).isEqualTo(RunStatus.FAILED.name());
-        assertThat(events.get(1).getErrorCode()).isEqualTo(RunFailReason.REJECTED_TWICE.name());
-        assertThat(events.get(1).getPayload()).contains("\"failureSeq\":1");
+        assertThat(events.get(2).getSeq()).isEqualTo(3);
+        assertThat(events.get(1).getPayload()).contains("\"decision\":\"reject\"").contains("\"rejectCount\":2");
+        assertThat(events.get(2).getStatus()).isEqualTo(RunStatus.FAILED.name());
+        assertThat(events.get(2).getErrorCode()).isEqualTo(RunFailReason.REJECTED_TWICE.name());
+        assertThat(events.get(2).getPayload()).contains("\"failureSeq\":2");
         // The successful attempt moved M2 once (4 -> 5); the failed attempts' transfer 2 -> 3 was earlier.
         verify(sessions, times(1)).transferControl(SESSION, PROJECT, TOKEN, "AGENT", "agent_handover", 4);
         // Committed terminal reject runs the deferred side effects exactly once after commit.
@@ -308,7 +384,8 @@ class ControlServiceAtomicityTest {
         assertThat(afterFailure.getControlVersion()).isEqualTo(4);
         assertThat(afterFailure.getErrorCode()).isNull();
         assertThat(afterFailure.getFinishedAt()).isNull();
-        assertThat(eventRepo.findByRunIdOrderBySeqAsc(RUN)).isEmpty();
+        assertThat(eventRepo.findByRunIdOrderBySeqAsc(RUN)).extracting(AgentRunEventEntity::getType)
+                .containsExactly(RunEventType.CONFIRM_REQUEST.wire());
 
         assertThat(handle.isActive()).isTrue();
         assertThat(handle.isCancelled()).isFalse();
@@ -334,10 +411,10 @@ class ControlServiceAtomicityTest {
         assertThat(running.getFinishedAt()).isNull();
         List<AgentRunEventEntity> events = eventRepo.findByRunIdOrderBySeqAsc(RUN);
         assertThat(events).extracting(AgentRunEventEntity::getType)
-                .containsExactly(RunEventType.CONFIRM_RESOLVED.wire());
-        assertThat(events.get(0).getSeq()).isEqualTo(1);
-        assertThat(events.get(0).getStatus()).isEqualTo(RunStatus.RUNNING.name());
-        assertThat(events.get(0).getPayload()).contains("\"decision\":\"approve\"");
+                .containsExactly(RunEventType.CONFIRM_REQUEST.wire(), RunEventType.CONFIRM_RESOLVED.wire());
+        assertThat(events.get(1).getSeq()).isEqualTo(2);
+        assertThat(events.get(1).getStatus()).isEqualTo(RunStatus.RUNNING.name());
+        assertThat(events.get(1).getPayload()).contains("\"decision\":\"approve\"");
 
         // The real handle survived the rolled-back terminal reject and immediately consumes approve's wake signal.
         assertThat(handle.isActive()).isTrue();

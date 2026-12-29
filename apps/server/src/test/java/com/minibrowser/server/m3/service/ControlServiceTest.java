@@ -128,6 +128,17 @@ class ControlServiceTest {
 
     private void givenRun(AgentRunEntity run) {
         when(runRepo.findByIdAndProjectId("r1", "p1")).thenReturn(Optional.of(run));
+        when(runRepo.findForUpdate("r1")).thenReturn(Optional.of(run));
+        when(runRepo.pendingConfirmSeq("r1")).thenReturn(9);
+    }
+
+    @Test
+    void strictModeRequiresAnExplicitSequenceBeforeTransfer() {
+        givenRun(run("WAITING_CONFIRM", "s1", 2, 0));
+        properties.setRequireConfirmSeq(true);
+        status409("session-state-conflict",
+                () -> service.confirm("p1", "bearer", "r1", new ConfirmRequest("approve", null, 2)));
+        org.mockito.Mockito.verifyNoInteractions(sessionClient);
     }
 
     private static M3ApiException status409(String code, Runnable call) {
