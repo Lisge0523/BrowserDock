@@ -118,6 +118,14 @@ services:
       DEEPSEEK_API_KEY: ${DEEPSEEK_API_KEY:-}
       DEEPSEEK_MODEL: ${DEEPSEEK_MODEL:-deepseek-v4.1-flash}
       DEEPSEEK_MAX_RETRIES: ${DEEPSEEK_MAX_RETRIES:-3}
+      # ---- 工作流 → M3 的接线方式（M5）----
+      # application.yml:172 的默认值是 mock：MockRunTaskGateway 会凭空造一个 taskId/runId
+      # 返回，而 M3 里并不存在这条记录。表现为「工作流点运行返回 202 带 runId，
+      # 紧接着跳任务详情就是 404」，且日志里只有一行 "M5(Mock M3) 受理运行"，很难归因。
+      # M3 的 POST /api/runs 早已实现，这里必须显式切 http，工作流才是真跑任务。
+      # 2026-12-29 实测：mock 下三个模板全部 404；切 http 后三个模板全部真跑成功。
+      M5_M3_MODE: ${M5_M3_MODE:-http}
+      M3_BASE_URL: ${M3_BASE_URL:-http://localhost:8080}
     volumes:
       # 截图存这里。不挂卷的话容器一重建，24h 生命周期内的图就全没了，
       # 而 M3 的事件轨迹里还留着 key——查历史时点开就是 404。

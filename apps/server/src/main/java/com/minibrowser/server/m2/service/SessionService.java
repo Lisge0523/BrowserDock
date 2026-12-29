@@ -654,7 +654,13 @@ public class SessionService {
             log.warn("M2 会话 {} 存证帧已落盘，但续期时状态已非 READY（可能正被回收），跳过续期", sessionId);
         }
 
-        return new SnapshotDtos.SnapshotRef(key, store.url(key), capturedAt);
+        // 尺寸顺手带上：字节数本来就有，宽高从 SOF 段读（见 JpegSize 的类注释）。
+        // 读不出来就给 null 让调用方跳过这两个字段——绝不写 0，0 会被前端当真渲染成 0 宽。
+        JpegSize.Size size = JpegSize.of(jpeg);
+        return new SnapshotDtos.SnapshotRef(key, store.url(key), capturedAt,
+                (long) jpeg.length,
+                size == null ? null : size.width(),
+                size == null ? null : size.height());
     }
 
     /**

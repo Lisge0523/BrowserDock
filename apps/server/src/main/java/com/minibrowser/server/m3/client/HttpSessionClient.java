@@ -198,7 +198,10 @@ public class HttpSessionClient implements SessionClient {
             throw ClientHttpSupport.invalidResponse(operation,
                     "上游 SnapshotRef 缺少必填字段（key/url/capturedAt）", response.body());
         }
-        return new SnapshotRefInfo(wire.key(), wire.url(), wire.capturedAt());
+        // 三个增量字段是可空的：M2 读不出尺寸时不下发，这里保持 null 透传，
+        // 不许补 0 —— 补 0 会让产物列表显示「0 字节 / 0×0」而不是「未知」。
+        return new SnapshotRefInfo(wire.key(), wire.url(), wire.capturedAt(),
+                wire.sizeBytes(), wire.width(), wire.height());
     }
 
     @Override
@@ -360,6 +363,7 @@ public class HttpSessionClient implements SessionClient {
     }
 
     @JsonIgnoreProperties(ignoreUnknown = true)
-    private record SnapshotRefWire(String key, String url, Long capturedAt) {
+    private record SnapshotRefWire(String key, String url, Long capturedAt,
+                                   Long sizeBytes, Integer width, Integer height) {
     }
 }
