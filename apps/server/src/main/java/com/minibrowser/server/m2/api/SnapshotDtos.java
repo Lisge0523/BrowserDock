@@ -27,12 +27,24 @@ public final class SnapshotDtos {
     }
 
     /**
-     * 契约 {@code SnapshotRef}。三个字段全必填，所以 {@code capturedAt} 用 {@code long}。
+     * 契约 {@code SnapshotRef}。{@code key / url / capturedAt} 三个必填，所以
+     * {@code capturedAt} 用 {@code long}。
      *
      * <p>{@code url} 是预签名地址（当前实现 5 分钟有效），{@code key} 才是永久的东西——
      * 写进 C3 事件轨迹的必须是 key。这里把 url 一起给，是为了让调用方**当场**就能看图，
      * 不必再拼一次地址。
+     *
+     * <p><b>后加的 {@code sizeBytes / width / height} 是可空的增量字段</b>：M3 的
+     * {@code RunArtifact} 契约要求 {@code sizeBytes}（且 {@code width/height} 可选），
+     * 而 v0.1 的这块只给了 key/url/capturedAt，M3 只能写 0 和 null，产物列表因此永远显示
+     * "0 字节 / 尺寸未知"。字节数本来就在 M2 手里（{@code jpeg.length}），宽高只在 JPEG 的
+     * SOF 段里，都是顺手就有的信息，缺了纯属没往下传。
+     *
+     * <p>用包装类型并标 {@code NON_NULL} 而不是给 0：{@code width=0} 会被前端当真渲染成
+     * 0 宽，{@code null} 才是"未知"。老调用方不认识这三个字段也不受影响（多字段忽略）。
      */
-    public record SnapshotRef(String key, String url, long capturedAt) {
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    public record SnapshotRef(String key, String url, long capturedAt,
+                              Long sizeBytes, Integer width, Integer height) {
     }
 }

@@ -3617,7 +3617,10 @@
         "properties": {
           "key": { "type": "string", "description": "永久对象 key，写进 C3 的 screenshotKey" },
           "url": { "type": "string", "description": "预签名 URL，默认 300 秒有效。**过期后不能续期**：存证帧调 POST /media/{key}/re-sign 换一条新地址；临时截图重新观察即可，不必换签" },
-          "capturedAt": { "type": "integer", "format": "int64" }
+          "capturedAt": { "type": "integer", "format": "int64" },
+          "sizeBytes": { "type": "integer", "format": "int64", "minimum": 0, "description": "**增量字段（可空）**。对象字节数，M2 落盘时就有，直接透出。M3 的 RunArtifact.sizeBytes 是必填项，v0.1 早期这里没给，导致 M3 只能写死 0、产物列表永远显示「0 字节」。老调用方不认识本字段也不受影响" },
+          "width": { "type": "integer", "minimum": 1, "description": "**增量字段（可空）**。从 JPEG 的 SOF 段读出，不解码像素。读不出时**整个字段不出现**，调用方按「未知」跳过，不要当 0 —— 0 会被前端当真渲染成 0 宽" },
+          "height": { "type": "integer", "minimum": 1, "description": "**增量字段（可空）**，语义同 width" }
         }
       },
       "WsTicket": {
