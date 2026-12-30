@@ -10,6 +10,7 @@ import com.minibrowser.server.m3.model.RunEventType;
 import com.minibrowser.server.m3.model.RunStatus;
 import com.minibrowser.server.m3.repo.AgentRunArtifactRepository;
 import com.minibrowser.server.m3.repo.AgentRunEventRepository;
+import com.minibrowser.server.m3.support.RunLocks;
 import com.minibrowser.server.m3.support.TextUtils;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -20,7 +21,6 @@ import org.springframework.transaction.support.TransactionTemplate;
 
 import java.sql.SQLException;
 import java.util.Map;
-import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.IntFunction;
 
 /**
@@ -51,7 +51,7 @@ public class RunEventWriter {
     private final ObjectMapper mapper;
 
     /** runId -> 锁对象（单写者/并发保护）。 */
-    private final ConcurrentHashMap<String, Object> locks = new ConcurrentHashMap<>();
+    private final RunLocks locks = new RunLocks();
 
     public RunEventWriter(AgentRunEventRepository repo, ObjectMapper mapper,
                           AgentRunArtifactRepository artifacts, PlatformTransactionManager transactions) {
@@ -61,17 +61,18 @@ public class RunEventWriter {
         this.transaction = new TransactionTemplate(transactions);
     }
 
+
     /** M2 的临时观测帧和短期签名地址都不能当作回放证据。 */
-    public void appendScreenshot(String runId, int step, SnapshotRefInfo snapshot) {
+    public void appendScreenshot(String runId, int step, SnapshotRefInfo snapshot, boolean duringDecision) {
         String key = snapshot.key();
         if (key == null || !key.startsWith("snap-") || key.length() > MAX_SCREENSHOT_KEY_CHARS
                 || key.contains("/") || key.contains("\\") || snapshot.capturedAt() <= 0) {
             throw new IllegalArgumentException("invalid permanent snapshot");
         }
-        synchronized (locks.computeIfAbsent(runId, k -> new Object())) {
+        synchronized (locks.forRun(runId)) {
             transaction.executeWithoutResult(tx -> {
                 int seq = append(runId, RunEventType.ARTIFACT_SCREENSHOT, Actor.AGENT, step,
-                        null, null, null, null, key, Map.of());
+                        null, null, null, null, key, duringDecision ? Map.of("captureReason", "decision") : Map.of());
                 AgentRunArtifactEntity frame = new AgentRunArtifactEntity();
                 frame.setRunId(runId);
                 frame.setSeq(seq);
@@ -147,7 +148,7 @@ public class RunEventWriter {
                                                IntFunction<Map<String, Object>> payloadFactory) {
         if (runId == null || runId.isBlank()) throw new IllegalArgumentException("runId is required");
         if (type == null) throw new IllegalArgumentException("event type is required");
-        Object lock = locks.computeIfAbsent(runId, k -> new Object());
+        Object lock = locks.forRun(runId);
         synchronized (lock) {
             int seq = repo.maxSeq(runId) + 1;
             RuntimeException last = null;

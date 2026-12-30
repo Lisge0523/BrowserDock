@@ -1,5 +1,6 @@
 package com.minibrowser.server.m3.run;
 
+import com.minibrowser.server.m3.support.RunLocks;
 import org.springframework.stereotype.Component;
 
 import java.util.LinkedHashMap;
@@ -24,14 +25,19 @@ public class RunRegistry {
     private static final int MAX_PENDING = 4096;
 
     private final ConcurrentHashMap<String, RunHandle> handles = new ConcurrentHashMap<>();
-    private final ConcurrentHashMap<String, Object> stateLocks = new ConcurrentHashMap<>();
+    private final RunLocks stateLocks = new RunLocks();
+    private volatile java.util.function.Consumer<String> dequeue = id -> {};
+
+    void onQueuedCancel(java.util.function.Consumer<String> listener) {
+        this.dequeue = listener;
+    }
     private final Object pendingLock = new Object();
     private final Map<String, Boolean> pendingCancels = boundedSet();
     private final Map<String, Boolean> pendingWakes = boundedSet();
 
     /** 交权确认、终态与截图登记共享同一把运行锁。等待安全点期间不持锁。 */
     public Object stateLock(String runId) {
-        return stateLocks.computeIfAbsent(runId, k -> new Object());
+        return stateLocks.forRun(runId);
     }
 
     private static Map<String, Boolean> boundedSet() {
@@ -46,15 +52,12 @@ public class RunRegistry {
     /** 执行循环线程在开始验证/循环之前注册；返回的 handle 用于 park/cancel 查询。 */
     public RunHandle register(String runId) {
         RunHandle fresh = new RunHandle(runId);
-        boolean cancelled;
-        boolean awakened;
+        RunHandle prev;
         synchronized (pendingLock) {
-            cancelled = pendingCancels.remove(runId) != null;
-            awakened = pendingWakes.remove(runId) != null;
+            if (pendingCancels.remove(runId) != null) fresh.cancel();
+            if (pendingWakes.remove(runId) != null) fresh.wake();
+            prev = handles.put(runId, fresh);
         }
-        if (cancelled) fresh.cancel();
-        if (awakened) fresh.wake();
-        RunHandle prev = handles.put(runId, fresh);
         if (prev != null) prev.retire();
         return fresh;
     }
@@ -67,27 +70,27 @@ public class RunRegistry {
 
     /** 线程安全；重置 parked 等待并通知循环重读 DB。未注册无害。 */
     public void wake(String runId) {
-        RunHandle h = handles.get(runId);
-        if (h != null) {
-            h.wake();
-        } else {
-            synchronized (pendingLock) {
-                pendingWakes.put(runId, Boolean.TRUE);
-            }
+        RunHandle h;
+        synchronized (pendingLock) {
+            h = handles.get(runId);
+            if (h == null) pendingWakes.put(runId, Boolean.TRUE);
         }
+        if (h != null) h.wake();
     }
 
     /** 线程安全；置 cancelled + 唤醒循环（用于 stop）。未注册时记 pending，随后 register 生效。 */
     public void cancel(String runId) {
-        RunHandle h = handles.get(runId);
-        if (h != null) {
-            h.cancel();
-        } else {
-            synchronized (pendingLock) {
+        RunHandle h;
+        synchronized (pendingLock) {
+            h = handles.get(runId);
+            if (h == null) {
                 pendingCancels.put(runId, Boolean.TRUE);
                 pendingWakes.put(runId, Boolean.TRUE);
             }
         }
+        // 不能持有 pendingLock 再申请调度锁。已出队的任务仍由 worker 释放执行槽。
+        if (h == null) dequeue.accept(runId);
+        else h.cancel();
     }
 
     public boolean isCancelled(String runId) {
@@ -152,6 +155,13 @@ public class RunRegistry {
         return h == null ? null : h.consumeConfirmNote();
     }
 
+    public record Approval(int seq, int version) {}
+
+    public void recordApproval(String runId, int seq, int version) {
+        RunHandle handle = handles.get(runId);
+        if (handle != null) handle.approval.set(new Approval(seq, version));
+    }
+
     /** 某个 run 的信号句柄。 */
     public static final class RunHandle {
         private final String runId;
@@ -164,6 +174,10 @@ public class RunRegistry {
         private volatile boolean takeoverPending;
         private boolean deciding;
         private boolean discardDecision;
+        private final java.util.concurrent.atomic.AtomicReference<Approval> approval =
+                new java.util.concurrent.atomic.AtomicReference<>();
+
+        Approval consumeApproval() { return approval.getAndSet(null); }
         private int signals;
         private String confirmNote;
 
@@ -275,6 +289,15 @@ public class RunRegistry {
                 deciding = true;
                 discardDecision = false;
                 return true;
+            } finally {
+                lock.unlock();
+            }
+        }
+
+        boolean decisionActive() {
+            lock.lock();
+            try {
+                return deciding && !cancelled && !exited && !discardDecision && !takeoverPending;
             } finally {
                 lock.unlock();
             }

@@ -326,7 +326,7 @@ import SessionStage from '@/views/M2/SessionStage.vue'
 import ControlBar from './components/ControlBar.vue'
 import EventTimeline from './components/EventTimeline.vue'
 import ResultPanel from './components/ResultPanel.vue'
-import { formatDateTime, isTerminalStatus, formatSteps, formatDuration, taskSourceLabel } from './presentation'
+import { formatDateTime, isReplayFinalizing, isTerminalStatus, formatSteps, formatDuration, taskSourceLabel } from './presentation'
 import { actionErrorFeedback, apiErrorMessage } from './errorMessages'
 import { buildRerunQuery, buildTaskCreateLocation } from './createFlow'
 
@@ -436,8 +436,8 @@ async function goReplay(): Promise<void> {
     // run 进入终态后 M2 仍可能在写录像清单。仅等待这一短暂窗口，其余状态由 M4 展示。
     if (isTerminalStatus(runStatus.value)) {
       for (let attempt = 0; attempt < 9; attempt++) {
-        const { replayStatus, recording } = await getReplaySummary(rid, abort.signal)
-        if (replayStatus !== 'READY' || recording?.manifestUrl?.trim()) break
+        const summary = await getReplaySummary(rid, abort.signal)
+        if (!isReplayFinalizing(summary)) break
         if (attempt === 8) {
           ElMessage.info('录像清单尚未就绪，请稍后再试。任务截图可在本页查看。')
           return

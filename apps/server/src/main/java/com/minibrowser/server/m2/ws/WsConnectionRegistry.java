@@ -12,6 +12,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArraySet;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
  * 每个会话当前活着几条画面订阅连接。
@@ -54,27 +55,24 @@ public class WsConnectionRegistry {
      * （前端重连风暴、M4 的录制端同时开多个 tab）。
      */
     public Admission register(WsConnection conn) {
-        Set<WsConnection> views = byViewers.computeIfAbsent(
-                conn.sessionId(), k -> new CopyOnWriteArraySet<>());
-        synchronized (views) {
-            if (views.size() >= maxConnections) {
-                return Admission.AT_CAPACITY;
+        AtomicBoolean admitted = new AtomicBoolean();
+        byViewers.compute(conn.sessionId(), (id, current) -> {
+            Set<WsConnection> views = current == null ? new CopyOnWriteArraySet<>() : current;
+            if (views.size() < maxConnections) {
+                views.add(conn);
+                admitted.set(true);
             }
-            views.add(conn);
-            return Admission.OK;
-        }
+            return views;
+        });
+        return admitted.get() ? Admission.OK : Admission.AT_CAPACITY;
     }
 
     public void unregister(WsConnection conn) {
-        Set<WsConnection> views = byViewers.get(conn.sessionId());
-        if (views == null) {
-            return;
-        }
-        views.remove(conn);
-        // 空集合必须删掉，否则会话回收后这张表只涨不落，每个会话都留一个空壳。
-        // remove(k, v) 的两个参数版本是为了避免"刚判空、另一个线程刚好进来加了一条"
-        // 把别人的连接表整段删掉。
-        byViewers.remove(conn.sessionId(), views);
+        // 同会话的注册、注销按键串行。旧连接的迟到关闭不能删掉新订阅。
+        byViewers.computeIfPresent(conn.sessionId(), (id, views) -> {
+            views.remove(conn);
+            return views.isEmpty() ? null : views;
+        });
     }
 
     public int count(String sessionId) {

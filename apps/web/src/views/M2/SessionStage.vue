@@ -321,7 +321,7 @@ const humanStatus = computed(() => {
   if (isOpen.value) {
     // 把控制权也翻译成人话：可操作 / 只读，避免用户对着画面点半天才发现没接管
     const role = control.holder === 'HUMAN' ? '已接管 · 可操作' : '已连接 · 只读'
-    if (!hasFrame.value) return `${role} · 等待首帧画面`
+    if (!hasFrame.value) return control.holder === 'HUMAN' ? '已接管 · 等待首帧画面' : '已连接 · 等待首帧画面'
     if (sinceFrameSeconds.value !== null && sinceFrameSeconds.value > 8) {
       return `${role} · 画面更新较慢（最近一帧 ${sinceFrameSeconds.value}s 前）`
     }

@@ -23,6 +23,10 @@ public class M3Properties {
     private int defaultBudgetTokens = 200000;
     private int evidenceRetentionDays = 30;
     private int llmScopeTimeoutMs = 120000;
+    private long decisionSnapshotIntervalMs = 300_000L;
+
+    public long getDecisionSnapshotIntervalMs() { return decisionSnapshotIntervalMs; }
+    public void setDecisionSnapshotIntervalMs(long value) { this.decisionSnapshotIntervalMs = value; }
     private long deadlineScanIntervalMs = 5000;
     private int maxRejects = 2;
     private Model model = new Model();
@@ -32,6 +36,14 @@ public class M3Properties {
         private String apiKey = "";
         private String name = "deepseek-chat";
         private int maxRetries = 3;
+        private int requestsPerMinute = 25;
+        private boolean visionEnabled;
+
+        public boolean isVisionEnabled() { return visionEnabled; }
+        public void setVisionEnabled(boolean value) { visionEnabled = value; }
+
+        public int getRequestsPerMinute() { return requestsPerMinute; }
+        public void setRequestsPerMinute(int value) { requestsPerMinute = value; }
 
         public String getBaseUrl() { return baseUrl; }
         public void setBaseUrl(String baseUrl) { this.baseUrl = baseUrl; }

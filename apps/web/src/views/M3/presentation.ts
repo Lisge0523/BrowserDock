@@ -1,4 +1,10 @@
-import type { ActionType, RunEventType, RunStatus, TaskEvent } from '@contracts/types'
+import type { ActionType, ReplaySummary, RunEventType, RunStatus, TaskEvent } from '@contracts/types'
+
+/** 任务已结束，录像清单仍在生成。兼容旧服务端提前标为 READY 的窗口。 */
+export function isReplayFinalizing({ replayStatus, recording }: ReplaySummary): boolean {
+  return replayStatus === 'RECORDING'
+    || (replayStatus === 'READY' && (recording?.status === 'RECORDING' || !recording?.manifestUrl?.trim()))
+}
 
 /** 纯展示层的状态/事件元数据与格式化函数（不含任何网络请求）。 */
 

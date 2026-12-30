@@ -21,6 +21,9 @@ public interface SessionClient {
      */
     SessionInfo createSession(String projectId, String bearerToken, CreateSessionCommand command);
 
+    /** 只做诊断。correlationId 不保证唯一，不可据此接管或删除会话。 */
+    boolean hasReadySession(String projectId, String bearerToken, String correlationId);
+
     /**
      * 获取当前观测：{@code GET /api/sessions/{sessionId}/observation}（成功 200）。
      *

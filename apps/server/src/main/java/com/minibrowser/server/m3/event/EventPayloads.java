@@ -9,6 +9,8 @@ import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Locale;
+import java.util.Set;
 
 /**
  * 事件 payload 的构造工具：键名与 types.ts / 详细设计 §3.4 对齐。
@@ -48,11 +50,32 @@ public final class EventPayloads {
         return m;
     }
 
+    private static final Set<String> INPUT_KEYS = Set.of("text", "value", "option", "optionvalue",
+            "password", "passcode", "otp", "pin", "cvv", "cvc", "token", "authorization", "secret", "apikey");
+
+    /** 仅在记录或展示时使用，不能修改即将交给浏览器的原始参数。 */
+    public static Map<String, Object> safeArgs(Map<?, ?> args) {
+        Map<String, Object> copy = new LinkedHashMap<>();
+        if (args == null) return copy;
+        args.forEach((key, value) -> {
+            String name = String.valueOf(key);
+            String normalized = name.replace("_", "").replace("-", "").toLowerCase(Locale.ROOT);
+            copy.put(name, INPUT_KEYS.contains(normalized) ? "[已隐藏]" : safeValue(value));
+        });
+        return copy;
+    }
+
+    private static Object safeValue(Object value) {
+        if (value instanceof Map<?, ?> map) return safeArgs(map);
+        if (value instanceof List<?> list) return list.stream().map(EventPayloads::safeValue).toList();
+        return value;
+    }
+
     /** agent.action：{args, latencyMs, usage{inputTokens, cachedTokens, outputTokens}}。 */
     public static Map<String, Object> agentAction(Map<String, Object> args, Long latencyMs,
                                                   long inputTokens, long cachedTokens, long outputTokens) {
         Map<String, Object> m = new LinkedHashMap<>();
-        m.put("args", args == null ? new LinkedHashMap<>() : args);
+        m.put("args", safeArgs(args));
         m.put("latencyMs", latencyMs);
         m.put("usage", usage(inputTokens, cachedTokens, outputTokens));
         return m;

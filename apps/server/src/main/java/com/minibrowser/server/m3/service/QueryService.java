@@ -1,5 +1,7 @@
 package com.minibrowser.server.m3.service;
 
+import com.minibrowser.server.m3.event.EventPayloads;
+
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.minibrowser.server.m3.client.M3ClientException;
@@ -175,6 +177,14 @@ public class QueryService {
             type = null;
         }
         RunStatus status = e.getStatus() == null ? null : parseStatus(e.getStatus());
+        Map<String, Object> payload = parsePayload(e.getPayload());
+        // 旧事件可能保存了未脱敏的输入文本。只过滤响应，不改写原始数据。
+        if (type == RunEventType.AGENT_ACTION && payload != null) {
+            payload = EventPayloads.safeArgs(payload);
+            payload.remove("raw");
+            // 历史超长动作的 preview 是被截断的 JSON 文本，无法按字段安全解析。
+            payload.remove("preview");
+        }
         return new TaskEvent(
                 runId,
                 intVal(e.getSeq()),
@@ -187,7 +197,7 @@ public class QueryService {
                 e.getErrorCode(),
                 e.getErrorMessage(),
                 e.getScreenshotKey(),
-                parsePayload(e.getPayload()));
+                payload);
     }
 
     public RunArtifactPage listRunArtifacts(String projectId, String runId, String kindParam,
@@ -469,7 +479,7 @@ public class QueryService {
                     objectMapper.getTypeFactory().constructMapType(java.util.LinkedHashMap.class,
                             String.class, Object.class));
         } catch (Exception ex) {
-            log.warn("事件 payload 不是合法 JSON 对象：{}", ex.getMessage());
+            log.warn("事件 payload 不是合法 JSON 对象：{}", ex.getClass().getSimpleName());
             return Map.of("raw", raw);
         }
     }

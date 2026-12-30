@@ -137,17 +137,43 @@ class HttpSessionClientTest {
     }
 
     @Test
+    void uncertainCreationChecksOnlyReadySessionsInCurrentProject() {
+        String url = BASE + "/sessions?status=READY&page=0&size=100";
+        server.expect(requestTo(url)).andExpect(method(HttpMethod.GET))
+                .andRespond(withSuccess("""
+                        {"items":[{"projectId":"other","correlationId":"r","status":"READY"},
+                                  {"projectId":"%s","correlationId":"r","status":"STOPPED"}]}
+                        """.formatted(PID), MediaType.APPLICATION_JSON));
+        server.expect(requestTo(url)).andRespond(withSuccess("""
+                        {"items":[{"projectId":"%s","correlationId":"r","status":"READY"}]}
+                        """.formatted(PID), MediaType.APPLICATION_JSON));
+        assertThat(client.hasReadySession(PID, TOKEN, "r")).isFalse();
+        assertThat(client.hasReadySession(PID, TOKEN, "r")).isTrue();
+        server.verify();
+    }
+
+    @Test
+    void retryAfterAcceptsHttpDateAndRejectsInvalidDelays() {
+        var now = java.time.Instant.parse("2026-12-29T12:00:00Z");
+        assertThat(RetryAfter.delayMs("Tue, 29 Dec 2026 12:00:12 GMT", now)).isEqualTo(12000);
+        assertThat(RetryAfter.delayMs("-4", now)).isZero();
+        assertThat(RetryAfter.delayMs("9999999999999999999", now)).isZero();
+    }
+
+    @Test
     void createSessionMapsProblemJsonErrorToClientException() {
         server.expect(requestTo(BASE + "/sessions"))
                 .andExpect(method(HttpMethod.POST))
                 .andRespond(withStatus(HttpStatus.TOO_MANY_REQUESTS)
                         .contentType(MediaType.APPLICATION_PROBLEM_JSON)
+                        .header("Retry-After", "8")
                         .body(problemJson(429, "worker-capacity-exhausted", "no browser slot available")));
 
         assertThatThrownBy(() -> client.createSession(PID, TOKEN, new CreateSessionCommand("run-x", null)))
                 .isInstanceOfSatisfying(M3ClientException.class, ex -> {
                     assertThat(ex.status()).isEqualTo(429);
                     assertThat(ex.code()).isEqualTo("worker-capacity-exhausted");
+                    assertThat(ex.retryAfterMs()).isEqualTo(8000);
                     assertThat(ex.detail()).isEqualTo("no browser slot available");
                 });
         server.verify();

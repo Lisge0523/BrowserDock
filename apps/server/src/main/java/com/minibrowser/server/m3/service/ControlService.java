@@ -1,6 +1,11 @@
 package com.minibrowser.server.m3.service;
 
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.BooleanNode;
 import com.minibrowser.server.m3.client.ControlInfo;
+import com.minibrowser.server.m3.client.SessionStatusInfo;
+import com.minibrowser.server.m3.model.RunFailReason;
 import com.minibrowser.server.m3.client.M3ClientException;
 import com.minibrowser.server.m3.client.SessionClient;
 import com.minibrowser.server.m3.config.M3Properties;
@@ -14,6 +19,7 @@ import com.minibrowser.server.m3.repo.AgentRunRepository;
 import com.minibrowser.server.m3.run.RunCredentials;
 import com.minibrowser.server.m3.run.RunFinisher;
 import com.minibrowser.server.m3.run.RunRegistry;
+import com.minibrowser.server.m3.support.RunLocks;
 import com.minibrowser.server.m3.web.M3ApiException;
 import com.minibrowser.server.m3.web.dto.M3Dtos.ConfirmRequest;
 import com.minibrowser.server.m3.web.dto.M3Dtos.ConfirmResponse;
@@ -27,7 +33,6 @@ import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
 
 import java.util.Set;
-import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Supplier;
 
 /**
@@ -80,6 +85,7 @@ public class ControlService {
      * 回滚后立刻整体重试一次（每次尝试都是新事务），瞬时故障可直接收敛到一致终态，仍失败才放弃并补偿 M2。
      */
     private static final int TERMINAL_LOCAL_ATTEMPTS = 2;
+    private static final ObjectMapper JSON = new ObjectMapper();
 
     private final AgentRunRepository runRepo;
     private final RunFinisher finisher;
@@ -88,8 +94,8 @@ public class ControlService {
     private final RunCredentials credentials;
     private final RunEventWriter writer;
     private final M3Properties properties;
-    /** 每个 run 一把进程内串行锁，避免 takeover/return/confirm 在同一 run 上交错。 */
-    private final ConcurrentHashMap<String, Object> locks = new ConcurrentHashMap<>();
+    /** 固定数量的分段锁，避免同一运行中的控制操作交错。 */
+    private final RunLocks locks = new RunLocks();
     /** 本地 CAS + 关键事件 + 终态收口的编程式事务模板；默认 REQUIRED，加入调用方已有事务（如有）。 */
     private final TransactionTemplate transactions;
 
@@ -261,23 +267,7 @@ public class ControlService {
                 throw M3ApiException.conflict("session-state-conflict", "运行尚未建立浏览器会话，不能交还");
             }
             int mirror = cv(run);
-            ControlInfo info;
-            try {
-                info = sessionClient.transferControl(sessionId, projectId, credential(runId, bearer),
-                        HOLDER_AGENT, REASON_USER_RELEASE, mirror);
-            } catch (M3ClientException ex) {
-                if (ex.status() == 409) {
-                    if ("session-version-conflict".equals(ex.code())) {
-                        refreshHumanMirror(projectId, bearer, runId, sessionId, RunStatus.WAITING_HUMAN.name(), mirror);
-                    }
-                    throw M3ApiException.conflict("session-version-conflict", "会话控制权版本已变化，请刷新后重试");
-                }
-                log.warn("m3 return transferControl failed runId={} sessionId={}: {}", runId, sessionId, ex.toString());
-                throw new M3ApiException(500, "internal", "会话控制权转移失败");
-            } catch (RuntimeException ex) {
-                log.warn("m3 return transferControl error runId={} sessionId={}: {}", runId, sessionId, ex.toString());
-                throw new M3ApiException(500, "internal", "会话控制权转移失败");
-            }
+            ControlInfo info = releaseForDecision(projectId, bearer, run, REASON_USER_RELEASE);
             int newVer = info == null || info.version() == null ? mirror : info.version();
             try {
                 // 本地 WAITING_HUMAN→RUNNING + 镜像版本 + human.return 同一事务提交；失败整体回滚。
@@ -350,24 +340,9 @@ public class ControlService {
             } else {
                 checkPending(runId, expected);
             }
+            if ("approve".equals(decision)) checkApprovalAllowed(runId, expected);
             // 确认门期间锁在 HUMAN 手里，先把控制权交回 AGENT 再推进本地状态
-            ControlInfo info;
-            try {
-                info = sessionClient.transferControl(sessionId, projectId, credential(runId, bearer),
-                        HOLDER_AGENT, REASON_AGENT_HANDOVER, mirror);
-            } catch (M3ClientException ex) {
-                if (ex.status() == 409) {
-                    if ("session-version-conflict".equals(ex.code())) {
-                        refreshHumanMirror(projectId, bearer, runId, sessionId, RunStatus.WAITING_CONFIRM.name(), mirror);
-                    }
-                    throw M3ApiException.conflict("session-version-conflict", "会话控制权版本已变化，请刷新后重试");
-                }
-                log.warn("m3 confirm transferControl failed runId={} sessionId={}: {}", runId, sessionId, ex.toString());
-                throw new M3ApiException(500, "internal", "会话控制权转移失败");
-            } catch (RuntimeException ex) {
-                log.warn("m3 confirm transferControl error runId={} sessionId={}: {}", runId, sessionId, ex.toString());
-                throw new M3ApiException(500, "internal", "会话控制权转移失败");
-            }
+            ControlInfo info = releaseForDecision(projectId, bearer, run, REASON_AGENT_HANDOVER);
             int newVer = info == null || info.version() == null ? mirror : info.version();
             try {
                 return applyConfirmLocally(runId, run, decision, note, mirror, newVer, expected);
@@ -379,6 +354,80 @@ public class ControlService {
                 throw ex;
             }
         }
+    }
+
+    // 只有用户显式归还或已校验过的批准、驳回才会进入这里。断线、轮询均不能替用户做决定。
+    private ControlInfo releaseForDecision(String projectId, String bearer, AgentRunEntity run, String reason) {
+        String id = run.getId();
+        String sessionId = run.getSessionId();
+        String token = credential(id, bearer);
+        int mirror = cv(run);
+        try {
+            return sessionClient.transferControl(sessionId, projectId, token, HOLDER_AGENT, reason, mirror);
+        } catch (M3ClientException ex) {
+            if (missingSession(ex)) throw closeLostSession(id, RunFailReason.SESSION_EXPIRED);
+            if (ex.status() != 409) {
+                log.warn("m3 control failed runId={} status={} code={}", id, ex.status(), ex.code());
+                throw new M3ApiException(500, "internal", "会话控制权转移失败");
+            }
+            boolean stale = "session-version-conflict".equals(ex.code());
+            SessionStatusInfo snapshot = null;
+            try {
+                snapshot = sessionClient.getSession(sessionId, projectId, token);
+            } catch (RuntimeException lookup) {
+                if (lookup instanceof M3ClientException client && missingSession(client)) {
+                    throw closeLostSession(id, RunFailReason.SESSION_EXPIRED);
+                }
+                log.warn("m3 control lookup failed runId={} type={}", id, lookup.getClass().getSimpleName());
+            }
+            if (snapshot != null) {
+                String status = snapshot.status();
+                if ("STOPPED".equals(status) || "STOPPING".equals(status) || "DESTROYED".equals(status)) {
+                    throw closeLostSession(id, RunFailReason.SESSION_EXPIRED);
+                }
+                if ("FAILED".equals(status)) throw closeLostSession(id, RunFailReason.SESSION_LOST);
+                ControlInfo current = snapshot.control();
+                if (stale && "READY".equals(status) && current != null && current.version() != null) {
+                    // 只接受一次自动交还。多次变更需要重新核对，不猜测中间发生过什么。
+                    if (HOLDER_AGENT.equals(current.holder()) && current.version().longValue() - mirror == 1) {
+                        return current;
+                    }
+                    alignHumanMirror(projectId, id, sessionId, run.getStatus(), mirror, current);
+                }
+            }
+            if (stale) throw M3ApiException.conflict("session-version-conflict", "会话控制权已变化，请刷新后重试");
+            throw M3ApiException.conflict("session-state-conflict", "浏览器会话暂不可用，请刷新查看运行状态");
+        } catch (RuntimeException ex) {
+            log.warn("m3 control error runId={} type={}", id, ex.getClass().getSimpleName());
+            throw new M3ApiException(500, "internal", "会话控制权转移失败");
+        }
+    }
+
+    private static boolean missingSession(M3ClientException error) {
+        return error.status() == 404 && "session-not-found".equals(error.code());
+    }
+
+    private M3ApiException closeLostSession(String runId, RunFailReason reason) {
+        String message = reason == RunFailReason.SESSION_EXPIRED ? "浏览器会话已过期" : "浏览器会话已中断";
+        finisher.finishFailed(runId, reason, message);
+        return M3ApiException.conflict("session-state-conflict", message + "，请重新发起任务");
+    }
+
+    private void checkApprovalAllowed(String runId, int seq) {
+        String payload = runRepo.confirmPayload(runId, seq).orElseThrow(() ->
+                M3ApiException.conflict("session-state-conflict", "确认请求已变化，请刷新核对"));
+        try {
+            var request = JSON.readTree(payload);
+            if (request != null && request.isObject()
+                    && !request.has("truncated") && !request.has("serializeError") && !request.has("raw")
+                    && (!request.has("manualOnly") || BooleanNode.FALSE.equals(request.get("manualOnly")))
+                    && (!request.hasNonNull("blockingDialog") || BooleanNode.FALSE.equals(request.get("blockingDialog")))) {
+                return;
+            }
+        } catch (JsonProcessingException ignored) {
+            // 请求载荷不可读时需由人接管，不能默认放行。
+        }
+        throw M3ApiException.conflict("session-state-conflict", "此操作需要人工处理，请接管浏览器");
     }
 
     private void checkPending(String runId, int seq) {
@@ -412,6 +461,7 @@ public class ControlService {
         if ("approve".equals(decision)) {
             inLocalTransaction(runId, () -> {
                 lockAndCheckPending(runId, expected);
+                checkApprovalAllowed(runId, expected);
                 if (runRepo.casControl(runId, RunStatus.WAITING_CONFIRM.name(), RunStatus.RUNNING.name(), mirror, newVer) == 0) {
                     log.warn("m3 confirm approve CAS failed after M2 success runId={} mirror={}", runId, mirror);
                     throw M3ApiException.conflict("session-state-conflict", "运行状态已变化，请刷新后重试");
@@ -419,6 +469,7 @@ public class ControlService {
                 writer.append(runId, RunEventType.CONFIRM_RESOLVED, Actor.HUMAN, run.getStepsUsed(), null, RunStatus.RUNNING,
                         null, null, null, EventPayloads.confirmResolved("approve", note, nz(run.getRejectCount())));
             });
+            registry.recordApproval(runId, expected, newVer);
             registry.wake(runId);
             return new ConfirmResponse(runId, RunStatus.RUNNING, nz(run.getRejectCount()));
         }
@@ -551,17 +602,21 @@ public class ControlService {
     }
 
     /** 补偿写回失败或 M2 拒绝旧版本时，读取权威快照。只更新镜像，不自动重放用户决定。 */
+    private void alignHumanMirror(String projectId, String runId, String sessionId,
+                                  String expectedStatus, int mirror, ControlInfo current) {
+        if (current == null || !HOLDER_HUMAN.equals(current.holder())
+                || current.version() == null || current.version() <= mirror) return;
+        synchronized (registry.stateLock(runId)) {
+            runRepo.alignWaitingControl(runId, projectId, sessionId, expectedStatus, mirror, current.version());
+        }
+    }
+
     private void refreshHumanMirror(String projectId, String bearer, String runId, String sessionId,
                                     String expectedStatus, int mirror) {
         try {
             var session = sessionClient.getSession(sessionId, projectId, credential(runId, bearer));
             if (session == null || !"READY".equals(session.status())) return;
-            ControlInfo current = session.control();
-            if (current == null || !HOLDER_HUMAN.equals(current.holder())
-                    || current.version() == null || current.version() <= mirror) return;
-            synchronized (registry.stateLock(runId)) {
-                runRepo.alignWaitingControl(runId, projectId, sessionId, expectedStatus, mirror, current.version());
-            }
+            alignHumanMirror(projectId, runId, sessionId, expectedStatus, mirror, session.control());
         } catch (RuntimeException ex) {
             log.warn("m3 control refresh failed runId={} status={} error={}",
                     runId, expectedStatus, ex.getClass().getSimpleName());
@@ -643,7 +698,7 @@ public class ControlService {
     }
 
     private Object lockFor(String runId) {
-        return locks.computeIfAbsent(runId == null ? "" : runId, k -> new Object());
+        return locks.forRun(runId);
     }
 
     private static int cv(AgentRunEntity run) {

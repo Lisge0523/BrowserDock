@@ -84,11 +84,11 @@ public class RunFinisher {
     }
 
     /** 网络请求在锁外完成。若等待快照期间已经停机或转人工，丢弃迟到的帧。 */
-    String saveScreenshotIfRunning(String runId, int step, SnapshotRefInfo snapshot) {
+    String saveScreenshotIfRunning(String runId, int step, SnapshotRefInfo snapshot, boolean duringDecision) {
         synchronized (lockFor(runId)) {
             AgentRunEntity run = runRepo.findById(runId).orElse(null);
             if (run == null || !RunStatus.RUNNING.name().equals(run.getStatus())) return null;
-            writer.appendScreenshot(runId, step, snapshot);
+            writer.appendScreenshot(runId, step, snapshot, duringDecision);
             return snapshot.key();
         }
     }
@@ -163,11 +163,18 @@ public class RunFinisher {
         synchronized (lockFor(runId)) {
             AgentRunEntity before = runRepo.findById(runId).orElse(null);
             if (before == null) return false;
-            int updated = runRepo.casStatus(runId, NON_TERMINAL, RunStatus.SUCCEEDED.name());
-            if (updated == 0) return false;
+            Instant now = Instant.now();
+            if (runRepo.casSucceedBeforeDeadline(runId, now) == 0) {
+                // 另一线程已停止或接管时不能覆盖它的状态。
+                AgentRunEntity current = runRepo.findById(runId).orElse(null);
+                if (current != null && RunStatus.RUNNING.name().equals(current.getStatus())
+                        && current.getDeadlineAt() != null && !Instant.now().isBefore(current.getDeadlineAt())) {
+                    stopRun(runId, "deadline", Actor.SYSTEM);
+                }
+                return false;
+            }
             registry.cancel(runId);
             AgentRunEntity run = runRepo.findById(runId).orElse(before);
-            Instant now = Instant.now();
 
             String raw;
             try {
@@ -289,6 +296,8 @@ public class RunFinisher {
                 if (stopReasonOverride != null) e.setStopReason(stopReasonOverride);
             });
             stopSessionBestEffort(run);
+            // 已在队列中被移除的任务不再经过执行器的 finally。
+            if (run.getSessionId() == null) credentials.remove(runId);
             return true;
         }
     }

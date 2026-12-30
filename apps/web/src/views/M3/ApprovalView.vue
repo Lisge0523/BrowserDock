@@ -7,7 +7,7 @@
         </router-link>
         <h1 :title="task?.title">
           <button
-            v-if="phone && task && task.title.length > 7"
+            v-if="phone && task && task.title.length > 4"
             type="button"
             class="expand-title"
             :aria-expanded="titleExpanded"
@@ -17,7 +17,7 @@
           </button>
           <template v-else>{{ task?.title || '人工确认' }}</template>
         </h1>
-        <RunStatusTag v-if="run" :status="run.status" />
+        <RunStatusTag v-if="run && !(phone && awaiting)" :status="run.status" />
       </div>
       <div class="console-actions">
         <el-button
@@ -166,13 +166,13 @@
           </div>
           <aside class="panel confirm-side surface">
             <div class="confirm-head">
-              <h2 ref="heading" tabindex="-1">等待你的确认</h2>
+              <h2 ref="heading" tabindex="-1">{{ manualOnly ? '需要你接管浏览器' : '等待你的确认' }}</h2>
               <div class="advice">
                 {{
                   countdown.overdue
                     ? '已超过建议处理时间，仍可操作'
                     : '建议在 ' + formatMsCountdown(countdown.remainingMs) + ' 内处理'
-                }}，超时不会自动批准。
+                }}{{ manualOnly ? '。' : '，超时不会自动批准。' }}
               </div>
             </div>
             <p class="question-text">{{ confirmQuestion }}</p>
@@ -180,10 +180,10 @@
               <li v-for="(option, index) in confirmOptions" :key="index">{{ option }}</li>
             </ul>
             <el-alert
-              v-if="confirmBlockingDialog"
+              v-if="manualOnly"
               type="warning"
               :closable="false"
-              title="批准后将继续处理网页上的弹窗。"
+              title="完成操作后，点击「归还控制」继续任务。"
             />
             <div v-if="!ready" class="sync-notice" role="status">
               {{ projectChanged ? '项目已切换，请返回任务列表' : '正在核对最新请求' }}
@@ -193,7 +193,7 @@
               <div class="decisions">
                 <el-button
                   type="primary"
-                  v-if="!rejectOpen"
+                  v-if="!rejectOpen && !manualOnly"
                   class="decision-btn decision-approve"
                   :loading="pending.confirm"
                   :disabled="busy || !ready"
@@ -234,7 +234,9 @@
                 </template>
                 <el-button
                   v-if="!rejectOpen"
-                  class="decision-btn decision-takeover"
+                  class="decision-btn"
+                  :class="{ 'decision-takeover': !manualOnly }"
+                  :type="manualOnly ? 'primary' : 'default'"
                   data-testid="approval-takeover-awaiting"
                   :loading="pending.takeover"
                   :disabled="busy"
@@ -320,7 +322,7 @@
           <ul v-if="snapshot.options.length">
             <li v-for="(option, index) in snapshot.options" :key="index">{{ option }}</li>
           </ul>
-          <p>{{ snapshot.blocking ? '批准后将继续处理网页上的弹窗。' : '批准后，Agent 将继续执行任务。' }}</p>
+          <p>批准后，Agent 将继续执行任务。</p>
           <div v-if="snapshot.evidence" class="review-evidence">
             <EvidenceScreenshot
               v-if="reviewShot"
@@ -347,7 +349,7 @@
         </section>
         <footer>
           <button type="button" autofocus @click="dismissDecision">再看看</button>
-          <el-button type="primary" :disabled="busy || !ready" @click="submitDecision('approve')">批准并继续</el-button>
+          <el-button v-if="!manualOnly" type="primary" :disabled="busy || !ready" @click="submitDecision('approve')">批准并继续</el-button>
         </footer>
       </template>
     </dialog>
@@ -356,7 +358,7 @@
 
 <script setup lang="ts">
 import { getProjectId } from '@/api/session'
-import { approvalIdentity, matchesApproval, siteHost } from './approvalContext'
+import { approvalIdentity, matchesApproval, requiresTakeover, siteHost } from './approvalContext'
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
 import { useCompactTable } from '@/composables/useCompactTable'
 import { useRoute, useRouter } from 'vue-router'
@@ -382,7 +384,6 @@ import {
   formatDateTime,
   formatMsCountdown,
   isTerminalStatus,
-  payloadRecord,
   payloadString,
   payloadStringList,
   statusMeta,
@@ -586,12 +587,7 @@ const confirmOptions = computed<string[]>(() => {
   return payloadStringList(ev, 'options')
 })
 
-const confirmBlockingDialog = computed<boolean>(() => {
-  const ev = lastConfirm.value
-  if (!ev) return false
-  const rec = payloadRecord(ev)
-  return Boolean(rec?.blockingDialog)
-})
+const manualOnly = computed(() => requiresTakeover(lastConfirm.value))
 
 const shotKey = computed<string>(() => {
   const key = lastConfirm.value?.screenshotKey
@@ -810,7 +806,7 @@ function capture() {
   return Object.freeze({
     ...identity, title: task.value?.title, site: siteHost(task.value?.startUrl ?? ''),
     step: lastConfirm.value?.step, question: confirmQuestion.value,
-    options: Object.freeze([...confirmOptions.value]), evidence: shotKey.value, blocking: confirmBlockingDialog.value,
+    options: Object.freeze([...confirmOptions.value]), evidence: shotKey.value,
   })
 }
 const snapshot = shallowRef<ReturnType<typeof capture>>(null)
@@ -849,7 +845,7 @@ watch(ready, identity => {
 
 async function openDecision(reject: boolean) {
   syncProject()
-  if (busy.value || snapshot.value) return
+  if (busy.value || snapshot.value || (!reject && manualOnly.value)) return
   const value = capture()
   if (!value) return invalidate()
   actionError.value = ''
@@ -867,6 +863,7 @@ async function openDecision(reject: boolean) {
 async function submitDecision(decision: 'approve' | 'reject', note?: string): Promise<void> {
   syncProject()
   if (busy.value || !snapshot.value) return
+  if (decision === 'approve' && manualOnly.value) return invalidate()
   const original = snapshot.value
   if (!matchesApproval(original, capture())) return invalidate()
   closeDecision(false)
@@ -1401,6 +1398,9 @@ h2::before {
 #mobile-decisions:empty { display: none; }
 @media (max-width: 700px) {
   .approval-page { display: flex; flex-direction: column; height: 100%; min-height: 0; }
+  .approval-page .run-header .run-title { flex: 1 1 auto; }
+  .approval-page .run-header .run-title h1 { font-size: 17px; }
+  .approval-page .run-header .console-actions { flex: 0 0 auto; flex-wrap: nowrap; gap: 4px; }
   .approval-scroll { display: block; flex: 1 1 0; overflow: auto; padding-bottom: 12px; }
   #mobile-decisions {
     order: 2;

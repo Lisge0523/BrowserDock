@@ -34,6 +34,7 @@ async function verify(browser, base, width, height) {
   let version = 1
   let status = 'WAITING_CONFIRM'
   let result = null
+  let manualOnly = true
   let eventError = false
   let conflict = false
   let unavailable = false
@@ -74,7 +75,8 @@ async function verify(browser, base, width, height) {
           n === 9 || n === 11 ? 'confirm.request' : 'run.step.start'
         return { seq: n, runId: rid, step: n, ts: now + i * 100, type, status, actor: 'AGENT',
           action: asking ? undefined : 'navigate', payload: {
-            question: n === 9 ? question : '请核对新的操作 B', options: ['继续', '稍后处理'] } }
+            manualOnly, question: manualOnly ? '请接管浏览器核对页面。' : n === 9 ? question : '请核对新的操作 B',
+            options: manualOnly ? [] : ['继续', '稍后处理'] } }
       })
       json = { ...json, items: events.filter(e => e.seq > Number(u.searchParams.get('afterSeq'))),
         runId: rid, nextAfterSeq: count }
@@ -85,6 +87,23 @@ async function verify(browser, base, width, height) {
   const approve = page.locator('.decision-approve')
   const dialog = page.locator('dialog.review[open]')
   const approval = '/tasks/' + tid + '/approval'
+  await go(approval)
+  await page.getByRole('heading', { name: '需要你接管浏览器' }).waitFor()
+  await button('我来操作').waitFor()
+  assert.equal(await approve.count(), 0)
+  assert.equal(await button('批准并继续').count(), 0)
+  assert.equal(await button('我来操作').isEnabled(), true)
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), true)
+  assert.equal(writes.length, 0)
+  const titleFits = await page.locator('.run-title h1').evaluate(el => {
+    const text = el.querySelector('button') ?? el
+    return text.scrollWidth <= text.clientWidth + 1
+  })
+  assert.ok(titleFits, 'six-character task title is clipped')
+  await page.evaluate(() => document.fonts.ready)
+  await shot('manual-only')
+  evidence.push({ width, manualOnly: true, approvalButtons: 0, takeoverEnabled: true })
+  manualOnly = false
   await go(approval)
   await approve.click()
   await dialog.waitFor()

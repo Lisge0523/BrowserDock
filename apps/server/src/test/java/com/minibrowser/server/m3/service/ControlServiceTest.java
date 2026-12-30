@@ -8,6 +8,9 @@ import com.minibrowser.server.m3.config.M3Properties;
 import com.minibrowser.server.m3.entity.AgentRunEntity;
 import com.minibrowser.server.m3.event.RunEventWriter;
 import com.minibrowser.server.m3.model.Actor;
+import com.minibrowser.server.m3.model.RunFailReason;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import com.minibrowser.server.m3.model.RunEventType;
 import com.minibrowser.server.m3.model.RunStatus;
 import com.minibrowser.server.m3.repo.AgentRunRepository;
@@ -130,6 +133,20 @@ class ControlServiceTest {
         when(runRepo.findByIdAndProjectId("r1", "p1")).thenReturn(Optional.of(run));
         when(runRepo.findForUpdate("r1")).thenReturn(Optional.of(run));
         when(runRepo.pendingConfirmSeq("r1")).thenReturn(9);
+        when(runRepo.confirmPayload("r1", 9)).thenReturn(Optional.of("{}"));
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(strings = {
+            "{\"manualOnly\":true}", "{\"blockingDialog\":{\"kind\":\"prompt\"}}", "{\"manualOnly\":null}", "{",
+            "{\"truncated\":true}", "{\"serializeError\":true}", "{\"raw\":\"bad\"}"
+    })
+    void unsupportedOrManualConfirmMustNotReleaseControl(String payload) {
+        givenRun(run("WAITING_CONFIRM", "s1", 2, 0));
+        when(runRepo.confirmPayload("r1", 9)).thenReturn(Optional.of(payload));
+        status409("session-state-conflict",
+                () -> service.confirm("p1", "bearer", "r1", new ConfirmRequest("approve", null, 2, 9)));
+        verifyNoInteractions(sessionClient, writer);
     }
 
     @Test
@@ -939,8 +956,77 @@ class ControlServiceTest {
         verify(registry, never()).wake(anyString());
     }
 
+    @ParameterizedTest
+    @ValueSource(strings = {"return", "approve", "reject"})
+    void expiredSessionEndsWaitingInsteadOfReturningInternalError(String action) {
+        boolean returning = action.equals("return");
+        givenRun(run(returning ? "WAITING_HUMAN" : "WAITING_CONFIRM", "s1", 4, 0));
+        when(sessionClient.transferControl(eq("s1"), eq("p1"), anyString(), eq("AGENT"), anyString(), eq(4)))
+                .thenThrow(new M3ClientException(404, "session-not-found", "expired"));
+        status409("session-state-conflict", () -> {
+            if (returning) service.returnControl("p1", "bearer", "r1");
+            else service.confirm("p1", "bearer", "r1", new ConfirmRequest(action, "note", 4, 9));
+        });
+        verify(finisher).finishFailed(eq("r1"), eq(RunFailReason.SESSION_EXPIRED), anyString());
+        verifyNoInteractions(writer);
+        verify(registry, never()).wake(anyString());
+    }
+
     @Test
-    void conflictNeverAdoptsAgentOrStoppedOrOlderControl() {
+    void stateConflictIsNotNecessarilyExpired() {
+        givenRun(run("WAITING_CONFIRM", "s1", 4, 0));
+        when(sessionClient.transferControl("s1", "p1", "bearer", "AGENT", "agent_handover", 4))
+                .thenThrow(new M3ClientException(409, "session-state-conflict", "busy"));
+        when(sessionClient.getSession("s1", "p1", "bearer"))
+                .thenReturn(new SessionStatusInfo("READY", new ControlInfo("HUMAN", 4, 0L)))
+                .thenThrow(new M3ClientException(404, "session-not-found", "expired"));
+        Runnable confirm = () -> service.confirm("p1", "bearer", "r1", new ConfirmRequest("approve", null, 4, 9));
+        status409("session-state-conflict", confirm);
+        verifyNoInteractions(finisher);
+        status409("session-state-conflict", confirm);
+        verify(finisher).finishFailed(eq("r1"), eq(RunFailReason.SESSION_EXPIRED), anyString());
+        verifyNoInteractions(writer);
+    }
+
+    @Test
+    void explicitReturnAfterAutoReleaseCommitsOnceAndWakesAfterCommit() {
+        var waiting = run("WAITING_HUMAN", "s1", 4, 0);
+        givenRun(waiting);
+        when(sessionClient.transferControl("s1", "p1", "bearer", "AGENT", "user_release", 4))
+                .thenThrow(new M3ClientException(409, "session-version-conflict", "moved"));
+        when(sessionClient.getSession("s1", "p1", "bearer"))
+                .thenReturn(new SessionStatusInfo("READY", new ControlInfo("AGENT", 5, 1L)));
+        when(runRepo.casControl("r1", "WAITING_HUMAN", "RUNNING", 4, 5)).thenAnswer(inv -> {
+            waiting.setStatus("RUNNING");
+            return 1;
+        });
+        assertEquals(5, service.returnControl("p1", "bearer", "r1").controlVersion());
+        status409("session-state-conflict", () -> service.returnControl("p1", "bearer", "r1"));
+        assertEquals(1, tx.commits);
+        verify(registry).wake("r1");
+        verify(writer).append(eq("r1"), eq(RunEventType.HUMAN_RETURN), eq(Actor.HUMAN), any(), any(),
+                eq(RunStatus.RUNNING), any(), any(), any(), any());
+    }
+
+    @Test
+    void autoReleaseDoesNotBypassPendingSequenceOrTurnRejectionIntoApproval() {
+        givenRun(run("WAITING_CONFIRM", "s1", 4, 0));
+        when(sessionClient.transferControl("s1", "p1", "bearer", "AGENT", "agent_handover", 4))
+                .thenThrow(new M3ClientException(409, "session-version-conflict", "moved"));
+        when(sessionClient.getSession("s1", "p1", "bearer"))
+                .thenReturn(new SessionStatusInfo("READY", new ControlInfo("AGENT", 5, 1L)));
+        status409("session-state-conflict", () ->
+                service.confirm("p1", "bearer", "r1", new ConfirmRequest("approve", null, 4, 8)));
+        verifyNoInteractions(sessionClient);
+        when(runRepo.casConfirmReject("r1", "RUNNING", 4, 5)).thenReturn(1);
+        when(runRepo.findById("r1")).thenReturn(Optional.of(run("RUNNING", "s1", 5, 1)));
+        assertEquals(1, service.confirm("p1", "bearer", "r1", new ConfirmRequest("reject", "edit", 4, 9)).rejectCount());
+        verify(runRepo).casConfirmReject("r1", "RUNNING", 4, 5);
+        verify(registry).wake("r1");
+    }
+
+    @Test
+    void conflictNeverAdoptsSkippedVersionsOrStoppedOrOlderControl() {
         givenRun(run("WAITING_HUMAN", "s1", 4, 0));
         when(sessionClient.transferControl("s1", "p1", "bearer", "AGENT", "user_release", 4))
                 .thenThrow(new M3ClientException(409, "session-version-conflict", "stale"));
@@ -950,8 +1036,10 @@ class ControlServiceTest {
                         new SessionStatusInfo("READY", new ControlInfo("HUMAN", 3, 1L)))
                 .thenThrow(new IllegalStateException("offline"));
         for (int i = 0; i < 4; i++) {
-            status409("session-version-conflict", () -> service.returnControl("p1", "bearer", "r1"));
+            status409(i == 1 ? "session-state-conflict" : "session-version-conflict",
+                    () -> service.returnControl("p1", "bearer", "r1"));
         }
+        verify(finisher).finishFailed(eq("r1"), eq(RunFailReason.SESSION_EXPIRED), anyString());
         verify(runRepo, never()).alignWaitingControl(any(), any(), any(), any(), anyInt(), anyInt());
         verify(registry, never()).wake(anyString());
     }

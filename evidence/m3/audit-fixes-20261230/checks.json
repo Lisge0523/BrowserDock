@@ -1,0 +1,108 @@
+[
+  {
+    "width": 390,
+    "manualOnly": true,
+    "approvalButtons": 0,
+    "takeoverEnabled": true
+  },
+  {
+    "width": 390,
+    "staleWrites": 0,
+    "decisions": [
+      {
+        "decision": "approve",
+        "controlVersion": 2,
+        "expectedConfirmSeq": 11
+      },
+      {
+        "decision": "reject",
+        "controlVersion": 2,
+        "expectedConfirmSeq": 11,
+        "note": "请重新核对"
+      }
+    ]
+  },
+  {
+    "width": 390,
+    "count": 1,
+    "targets": 1,
+    "misses": 0
+  },
+  {
+    "width": 390,
+    "count": 9,
+    "targets": 7,
+    "misses": 0
+  },
+  {
+    "width": 390,
+    "count": 45,
+    "targets": 7,
+    "misses": 0
+  },
+  {
+    "width": 390,
+    "count": 100,
+    "targets": 7,
+    "misses": 0
+  },
+  {
+    "width": 390,
+    "projectChangeWrites": 0,
+    "transportAttempts": 1,
+    "unauthorizedAttempts": 1
+  },
+  {
+    "width": 1280,
+    "manualOnly": true,
+    "approvalButtons": 0,
+    "takeoverEnabled": true
+  },
+  {
+    "width": 1280,
+    "staleWrites": 0,
+    "decisions": [
+      {
+        "decision": "approve",
+        "controlVersion": 2,
+        "expectedConfirmSeq": 11
+      },
+      {
+        "decision": "reject",
+        "controlVersion": 2,
+        "expectedConfirmSeq": 11,
+        "note": "请重新核对"
+      }
+    ]
+  },
+  {
+    "width": 1280,
+    "count": 1,
+    "targets": 1,
+    "misses": 0
+  },
+  {
+    "width": 1280,
+    "count": 9,
+    "targets": 9,
+    "misses": 0
+  },
+  {
+    "width": 1280,
+    "count": 45,
+    "targets": 10,
+    "misses": 0
+  },
+  {
+    "width": 1280,
+    "count": 100,
+    "targets": 10,
+    "misses": 0
+  },
+  {
+    "width": 1280,
+    "projectChangeWrites": 0,
+    "transportAttempts": 1,
+    "unauthorizedAttempts": 1
+  }
+]

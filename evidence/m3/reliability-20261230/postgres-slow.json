@@ -1,0 +1,189 @@
+{
+  "startedAt": "2026-12-30T00:49:34.936Z",
+  "model": "local scripted decisions",
+  "runs": [
+    {
+      "source": "case",
+      "runId": "3f66561b-ccff-4f86-8d91-b911368d7e46",
+      "status": "SUCCEEDED",
+      "steps": 2,
+      "events": 15,
+      "replay": "READY",
+      "frames": 12,
+      "actionLagMs": [
+        186,
+        470
+      ],
+      "images": [
+        {
+          "step": 1,
+          "seq": 8,
+          "bytes": 13040,
+          "capturedAt": 1798591806938,
+          "eventTs": 1798591806960
+        },
+        {
+          "step": 1,
+          "seq": 10,
+          "bytes": 13040,
+          "capturedAt": 1798591809239,
+          "eventTs": 1798591809256,
+          "captureReason": "decision"
+        },
+        {
+          "step": 2,
+          "seq": 13,
+          "bytes": 13040,
+          "capturedAt": 1798591810244,
+          "eventTs": 1798591810266
+        }
+      ],
+      "usage": {
+        "input": 40,
+        "cached": 0,
+        "output": 12
+      },
+      "durationMs": 12213
+    },
+    {
+      "source": "manual",
+      "runId": "385a0c55-949e-4ce8-8c1f-938652cb9139",
+      "status": "SUCCEEDED",
+      "steps": 3,
+      "events": 17,
+      "replay": "READY",
+      "frames": 10,
+      "actionLagMs": [
+        515,
+        484,
+        491
+      ],
+      "images": [
+        {
+          "step": 1,
+          "seq": 5,
+          "bytes": 13040,
+          "capturedAt": 1798591816416,
+          "eventTs": 1798591816432
+        },
+        {
+          "step": 2,
+          "seq": 11,
+          "bytes": 13040,
+          "capturedAt": 1798591818244,
+          "eventTs": 1798591818270
+        },
+        {
+          "step": 3,
+          "seq": 15,
+          "bytes": 13040,
+          "capturedAt": 1798591819472,
+          "eventTs": 1798591819490
+        }
+      ],
+      "usage": {
+        "input": 40,
+        "cached": 0,
+        "output": 12
+      },
+      "durationMs": 7568
+    },
+    {
+      "source": "workflow",
+      "runId": "974777d1-30e0-4708-bc4f-9c827425618f",
+      "status": "SUCCEEDED",
+      "steps": 2,
+      "events": 11,
+      "replay": "READY",
+      "frames": 6,
+      "actionLagMs": [
+        487,
+        231
+      ],
+      "images": [
+        {
+          "step": 1,
+          "seq": 5,
+          "bytes": 14026,
+          "capturedAt": 1798591832226,
+          "eventTs": 1798591832247
+        },
+        {
+          "step": 2,
+          "seq": 9,
+          "bytes": 14026,
+          "capturedAt": 1798591833356,
+          "eventTs": 1798591833371
+        }
+      ],
+      "usage": {
+        "input": 30,
+        "cached": 0,
+        "output": 9
+      },
+      "durationMs": 5110
+    }
+  ],
+  "database": "local PostgreSQL / m3_smoke_20261230_c0e83d39",
+  "cases": 5,
+  "emptyProfile": {
+    "verify": "UNKNOWN",
+    "profileStatus": "UNVERIFIED",
+    "submission": 400
+  },
+  "control": {
+    "takeoverMs": 131,
+    "returnMs": 79
+  },
+  "isolation": {
+    "anonymous": {
+      "status": 401,
+      "code": "unauthenticated"
+    },
+    "noProject": {
+      "status": 403,
+      "code": "project-mismatch"
+    },
+    "foreignRead": {
+      "status": 403,
+      "code": "project-mismatch"
+    },
+    "foreignWrite": {
+      "status": 403,
+      "code": "project-mismatch"
+    }
+  },
+  "inFlight": {
+    "runId": "385a0c55-949e-4ce8-8c1f-938652cb9139",
+    "heldMs": 200,
+    "takeoverMs": 422,
+    "returnMs": 40,
+    "responses": [
+      202,
+      409
+    ],
+    "rejectedCode": "session-state-conflict",
+    "versions": [
+      0,
+      1,
+      2
+    ],
+    "unchangedPrefix": 6
+  },
+  "publicProbe": "UNKNOWN",
+  "profile": {
+    "version": 2,
+    "state": "VALID",
+    "fixture": "local theme with Log out",
+    "preferenceObserved": true
+  },
+  "logout": {
+    "runId": "84198b56-8d62-4306-9a56-a8afd12de1cd",
+    "steps": 2,
+    "status": "FAILED",
+    "code": "LOGIN_REQUIRED",
+    "profileStatus": "EXPIRED",
+    "screenshots": 3
+  },
+  "finishedAt": "2026-12-30T00:50:40.423Z"
+}

@@ -1,5 +1,23 @@
 <template>
   <div class="case-library">
+    <component :is="inline ? 'section' : 'details'" class="case-direct" :class="{ 'goal-compose': inline }">
+      <h2 v-if="inline">浏览器要帮你完成什么？</h2>
+      <summary v-else>
+        <span class="summary-copy">
+          <strong>直接输入任务目标</strong>
+          <small>不选案例，直接描述你想让浏览器完成的事</small>
+        </span>
+        <span class="summary-chevron" aria-hidden="true"></span>
+      </summary>
+      <div class="case-direct-body">
+        <GoalInput v-model="goal" :rows="inline ? 2 : 3" placeholder="例如，打开图书目录，整理前 5 本书的书名和价格" :maxlength="GOAL_MAX_LENGTH" @submit="goCreateWithGoal">
+          <template #actions>
+            <el-button v-if="inline && !goal.trim()" type="primary" @click="goCreatePlain">新建任务</el-button>
+            <el-button v-else type="primary" :disabled="!canCreateWithGoal" @click="goCreateWithGoal">继续设置</el-button>
+          </template>
+        </GoalInput>
+      </div>
+    </component>
     <div class="console-heading case-library-head">
       <strong>从案例开始</strong>
       <el-button class="reload-cases" text :loading="loading" @click="reload">刷新案例</el-button>
@@ -8,25 +26,22 @@
     <p v-if="!caseItems.length && !loading && !loadError" class="case-empty">还没有可用案例，可以直接填写目标。</p>
     <p v-else-if="loading && !caseItems.length" class="case-empty" aria-live="polite">正在加载案例…</p>
     <div v-if="caseItems.length" class="case-list">
-      <CaseCard v-for="c in caseItems" :key="c.caseId" :case-item="c" @select="goCreateWithCase" />
-    </div>
-    <details class="case-direct">
-      <summary>
-        <span class="summary-copy">
-          <strong>直接输入任务目标</strong>
-          <small>不选案例，直接描述你想让浏览器完成的事</small>
-        </span>
-        <span class="summary-chevron" aria-hidden="true"></span>
-      </summary>
-      <div class="case-direct-body">
-        <GoalInput v-model="goal" :rows="3" :maxlength="GOAL_MAX_LENGTH" @submit="goCreateWithGoal">
-          <template #actions>
-            <el-button type="primary" :disabled="!canCreateWithGoal" @click="goCreateWithGoal">继续设置</el-button>
-          </template>
-        </GoalInput>
+      <div v-for="c in caseItems" :key="c.caseId" class="case-row">
+        <CaseCard :case-item="c" :disabled="editingId === c.caseId && !validParams(c)" @select="goCreateWithCase" />
+        <el-button
+          v-if="c.params?.length" text class="adjust-case" :aria-expanded="editingId === c.caseId"
+          :aria-label="(editingId === c.caseId ? '收起参数' : '调整参数') + ' · ' + c.title"
+          @click="toggleParams(c)"
+        >{{ editingId === c.caseId ? '收起' : '调参数' }}</el-button>
+        <div v-if="editingId === c.caseId" class="case-config">
+          <CaseParamForm v-model="values" :params="c.params ?? []" />
+          <p class="goal-preview">{{ goal.trim() || renderGoalTemplate(c.goalTemplate ?? '', values) }}</p>
+          <small v-if="goal.trim()">将保留你填写的目标，可在创建页按参数重新生成。</small>
+          <el-button type="primary" :disabled="!validParams(c)" @click="goCreateWithCase(c)">使用此案例</el-button>
+        </div>
       </div>
-    </details>
-    <el-button v-if="!caseItems.length" class="case-plain-btn" @click="goCreatePlain">新建空白任务</el-button>
+    </div>
+    <el-button v-if="!inline && !caseItems.length && !loading" class="case-plain-btn" @click="goCreatePlain">新建空白任务</el-button>
   </div>
 </template>
 
@@ -37,11 +52,29 @@ import type { CaseItem } from '@contracts/types'
 import { listCases } from '@/api/m3/cases'
 import { isAbortError } from '@/api/m3/http'
 import GoalInput from './GoalInput.vue'
+import CaseParamForm from './CaseParamForm.vue'
+import { renderGoalTemplate } from '../presentation'
 import CaseCard from './CaseCard.vue'
 import { apiErrorMessage } from '../errorMessages'
 import { buildGoalCreateQuery, buildTaskCreateLocation, GOAL_MAX_LENGTH } from '../createFlow'
 
+defineProps<{ inline?: boolean }>()
 const router = useRouter()
+const editingId = ref('')
+const values = ref<Record<string, string>>({})
+
+function toggleParams(item: CaseItem): void {
+  editingId.value = editingId.value === item.caseId ? '' : item.caseId
+  values.value = Object.fromEntries((item.params ?? []).map(p => [p.key, p.defaultValue ?? '']))
+}
+
+function validParams(item: CaseItem): boolean {
+  return (item.params ?? []).every(p => {
+    const value = (values.value[p.key] ?? '').trim()
+    if (!value) return !p.required
+    return p.type !== 'select' || !p.options?.length || p.options.includes(value)
+  })
+}
 
 const goal = ref('')
 
@@ -66,6 +99,7 @@ async function reload(): Promise<void> {
     const res = await listCases(abort.signal)
     if (mySeq !== loadSeq) return
     const items = Array.isArray(res?.items) ? res.items : []
+    editingId.value = ''
     caseItems.value = items.filter((c): c is CaseItem => Boolean(c && c.caseId && c.title))
   } catch (err) {
     if (isAbortError(err) || mySeq !== loadSeq) return
@@ -89,6 +123,10 @@ function goCreatePlain(): void {
 
 function goCreateWithCase(caseItem: CaseItem): void {
   const query: Record<string, string> = { caseId: caseItem.caseId }
+  if (editingId.value === caseItem.caseId) {
+    if (!validParams(caseItem)) return
+    query.params = JSON.stringify(values.value)
+  }
   // 已填写的目标完整带到创建页：创建页在「手写目标 + caseId」并存时保留手写目标并提示可重新生成，
   // 避免点案例时非预期丢失用户输入；目标为空时仍按案例模板自动生成。
   const goalQuery = buildGoalCreateQuery(goal.value)
@@ -109,6 +147,7 @@ onMounted(() => {
 <style scoped>
 .case-library {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 12px;
   min-width: 0;
 }
@@ -159,24 +198,57 @@ onMounted(() => {
   background: var(--paper);
   box-shadow: 0 1px 2px rgba(15, 23, 42, 0.03);
 }
-.case-list :deep(.case-card + .case-card)::before {
-  content: '';
-  position: absolute;
-  top: 0;
-  left: 48px;
-  right: 12px;
-  height: 1px;
-  background: var(--line);
-  opacity: 0.8;
-  pointer-events: none;
+.case-list, .case-config {
+  min-width: 0;
+  grid-template-columns: minmax(0, 1fr);
 }
-.case-list :deep(.case-card:hover)::before,
-.case-list :deep(.case-card:hover + .case-card)::before {
-  opacity: 0;
+.case-row {
+  min-width: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
 }
-.case-list :deep(.case-card:first-child .case-icon) {
-  background: var(--action-soft);
+.case-row + .case-row {
+  border-top: 1px solid var(--line);
+}
+.adjust-case.el-button {
   color: var(--action-text);
+  min-height: 44px;
+  margin: 0;
+  font-size: 13px;
+}
+.case-config {
+  grid-column: 1 / -1;
+  display: grid;
+  gap: 12px;
+  padding: 12px;
+  color: var(--muted);
+}
+.goal-preview {
+  margin: 0;
+  color: var(--ink);
+  font-size: 14px;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+.case-config > .el-button { justify-self: end; min-height: 40px; }
+.case-direct.goal-compose {
+  padding: clamp(16px, 3vw, 24px);
+  margin-bottom: 12px;
+}
+.goal-compose h2 {
+  margin: 0;
+  color: var(--ink);
+  font-size: clamp(19px, 2vw, 23px);
+  font-weight: 600;
+  letter-spacing: -.025em;
+}
+.goal-compose .case-direct-body { border-top: none; }
+@media (max-width: 480px) {
+  .case-row :deep(.case-arrow) { display: none; }
+  .adjust-case.el-button { padding-inline: 8px; }
+  .case-config > .el-button { justify-self: stretch; }
 }
 .case-direct {
   padding: 0 16px;

@@ -1,0 +1,97 @@
+{
+  "startedAt": "2026-12-30T00:50:00.287Z",
+  "model": "local scripted decisions",
+  "cases": 5,
+  "ui": {
+    "taskId": "1fdfd791-efe0-456e-9cd4-23edbf26d3ae",
+    "runId": "e8c0cc3c-59dc-4a21-80f9-5d75db74c843",
+    "cases": 5,
+    "liveImage": true,
+    "status": "SUCCEEDED",
+    "screenshots": 3,
+    "replay": "READY",
+    "frames": 10,
+    "observations": [
+      {
+        "action": "navigate",
+        "ok": true,
+        "errorCode": null
+      },
+      {
+        "action": "wait",
+        "ok": true,
+        "errorCode": null
+      },
+      {
+        "action": "extract",
+        "ok": true,
+        "errorCode": null
+      }
+    ],
+    "jumps": [
+      {
+        "seq": 3,
+        "action": "navigate",
+        "displayedFrame": 2,
+        "gapMs": 165
+      },
+      {
+        "seq": 7,
+        "action": "wait",
+        "displayedFrame": 5,
+        "gapMs": 21
+      },
+      {
+        "seq": 11,
+        "action": "extract",
+        "displayedFrame": 8,
+        "gapMs": 513
+      }
+    ],
+    "replayLayout": [
+      {
+        "expanded": true,
+        "sidebarRight": 236,
+        "backLeft": 288,
+        "clickable": true,
+        "width": 1980,
+        "scrollWidth": 1980
+      },
+      {
+        "expanded": false,
+        "sidebarRight": 78,
+        "backLeft": 130,
+        "clickable": true,
+        "width": 1980,
+        "scrollWidth": 1980
+      },
+      {
+        "expanded": true,
+        "sidebarRight": 236,
+        "backLeft": 288,
+        "clickable": true,
+        "width": 1980,
+        "scrollWidth": 1980
+      }
+    ],
+    "finalizationPolls": 2,
+    "pendingReplayChecks": 3,
+    "freeGoalCaseRequests": 0,
+    "replayScreenshotSeq": [
+      5,
+      9,
+      13
+    ],
+    "manual": {
+      "taskId": "1ae1bfe7-4418-431c-9f63-3d7950014cf2",
+      "runId": "0228e0db-7afd-4d21-9a2c-837bd62fe5e6",
+      "status": "SUCCEEDED",
+      "pending": "WAITING_CONFIRM",
+      "confirmationSeq": 9,
+      "approvalScreenshotSeq": 8,
+      "screenshots": 3
+    }
+  },
+  "jpegRequests": 8,
+  "finishedAt": "2026-12-30T00:50:42.694Z"
+}

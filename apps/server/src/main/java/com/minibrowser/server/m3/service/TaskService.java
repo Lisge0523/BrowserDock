@@ -37,7 +37,7 @@ import java.util.regex.Pattern;
  * POST /runs 的入口编排：参数校验 → Profile 可用性校验 → 两阶段准入 → 单事务落库 → 事务提交后投递。
  *
  * <p>队列满时在落库之前就返回 429，库里不会出现孤儿 task/run；提交后投递失败只能按内部错误返回，
- * run 保持 CREATED（不会被误标 QUEUED）。
+ * 调度器在锁外写入失败终态和事件。
  */
 @Service
 public class TaskService {
@@ -157,13 +157,13 @@ public class TaskService {
 
         try {
             if (!scheduler.submitReserved(runId, admission)) {
-                // 调度器已关闭：名额已释放，run 停在 CREATED，不能假报 QUEUED。
+                // 已由调度器通知执行器结束本次运行，不能向调用方报告已排队。
                 credentials.remove(runId);
-                log.error("m3 run submit rejected (scheduler shutting down) runId={}", runId);
+                log.error("m3 run submit rejected runId={}", runId);
                 throw new M3ApiException(500, "internal", "任务已登记但调度器未能接收，请稍后重试");
             }
         } catch (RuntimeException ex) {
-            // 提交后线程池已关闭：名额已由 submitReserved 释放；run 保持 CREATED，不会假报 QUEUED。
+            // 清除尚未被执行器消费的凭据。
             credentials.remove(runId);
             if (ex instanceof M3ApiException) {
                 throw ex;
