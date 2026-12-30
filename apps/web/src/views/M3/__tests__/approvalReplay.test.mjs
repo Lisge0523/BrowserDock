@@ -11,8 +11,31 @@ const server = await createServer({
   server: { middlewareMode: true, hmr: false },
 })
 after(() => server.close())
-const { approvalIdentity, matchesApproval, siteHost } = await server.ssrLoadModule('/src/views/M3/approvalContext.ts')
+const { approvalIdentity, matchesApproval, requiresTakeover, siteHost } = await server.ssrLoadModule('/src/views/M3/approvalContext.ts')
+
+test('仅人工处理的确认请求不允许批准，兼容已有弹窗和普通确认', () => {
+  const gate = payload => requiresTakeover({ type: 'confirm.request', payload })
+  assert.equal(gate({ question: '是否继续？', manualOnly: true }), true)
+  assert.equal(gate({ blockingDialog: { kind: 'confirm' } }), true)
+  assert.equal(gate({ question: '我来操作', blockingDialog: null }), false)
+  assert.equal(gate({ manualOnly: false }), false)
+  for (const invalid of [{ manualOnly: null }, { truncated: true }, { serializeError: true }, { raw: 'bad' }]) {
+    assert.equal(gate(invalid), true)
+  }
+  assert.equal(requiresTakeover(null), false)
+})
 const { savedResult } = await server.ssrLoadModule('/src/views/M3/resultLayout.ts')
+const { isReplayFinalizing } = await server.ssrLoadModule('/src/views/M3/presentation.ts')
+
+test('任务结束后等待正在生成的录像，其他终态由回放页处理', () => {
+  assert.equal(isReplayFinalizing({ replayStatus:'RECORDING' }), true)
+  assert.equal(isReplayFinalizing({ replayStatus:'READY', recording:{ status:'RECORDING', manifestUrl:'/old' } }), true)
+  assert.equal(isReplayFinalizing({ replayStatus:'READY', recording:{ manifestUrl:'  ' } }), true)
+  assert.equal(isReplayFinalizing({ replayStatus:'READY', recording:{ manifestUrl:'/recording.json' } }), false)
+  for (const replayStatus of ['FAILED','DISABLED','EXPIRED','NO_SESSION']) {
+    assert.equal(isReplayFinalizing({ replayStatus }), false)
+  }
+})
 const { timelineBins, buildTimelineMarkers } = await server.ssrLoadModule('/src/views/M4/timeline.ts')
 
 const run = { runId: 'run-a', taskId: 'task-a', controlVersion: 1, pendingConfirmSeq: 9, status: 'WAITING_CONFIRM' }

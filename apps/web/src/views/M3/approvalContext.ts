@@ -1,5 +1,16 @@
 import type { RunDetail, TaskEvent } from '@contracts/types'
 
+/** 兼容旧版带 blockingDialog 的确认事件。 */
+export function requiresTakeover(event: TaskEvent | null): boolean {
+  if (event?.type !== 'confirm.request') return false
+  const payload = event.payload as Record<string, unknown> | null
+  if (payload == null) return false // 旧版没有载荷的请求按服务端的空对象处理
+  if (typeof payload !== 'object' || Array.isArray(payload)) return true
+  return 'truncated' in payload || 'serializeError' in payload || 'raw' in payload ||
+    ('manualOnly' in payload && payload.manualOnly !== false) ||
+    (payload.blockingDialog != null && payload.blockingDialog !== false)
+}
+
 export interface ApprovalIdentity {
   projectId: string
   taskId: string

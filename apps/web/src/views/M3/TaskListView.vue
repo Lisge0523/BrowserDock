@@ -9,7 +9,7 @@
         <header class="console-heading">
           <div class="heading-copy">
             <h1>任务</h1>
-            <p v-if="isFirstVisit" class="heading-sub">从案例开始，或直接描述目标，让浏览器替你完成。</p>
+            <p v-if="isFirstVisit" class="heading-sub">写下目标或选择案例，确认设置后开始运行。</p>
           </div>
           <div v-if="!isFirstVisit" class="console-actions heading-actions">
             <el-button class="cases-btn" text @click="showCases = true">
@@ -83,15 +83,7 @@
         </div>
       </div>
       <div v-if="isFirstVisit" class="first">
-        <section class="welcome">
-          <div class="welcome-copy">
-            <h2>新建你的第一个任务</h2>
-            <p>选择下方案例，或填写自己的任务目标。</p>
-            <el-button type="primary" class="welcome-cta" :icon="Plus" @click="goCreate">新建任务</el-button>
-          </div>
-          <WindowSketch mode="login" class="welcome-art" />
-        </section>
-        <CaseLibrary class="first-library" />
+        <CaseLibrary class="first-library" inline />
       </div>
       <template v-else>
         <el-alert v-if="loadError" type="error" :title="loadError" :closable="false">
@@ -1081,64 +1073,7 @@ onMounted(() => {
   width: 100%;
   padding: 4px var(--gap) 48px;
 }
-.welcome {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 24px;
-  min-height: 228px;
-  padding: 36px 40px;
-  overflow: hidden;
-  border: 1px solid var(--line);
-  border-radius: 28px;
-  background:
-    radial-gradient(120% 160% at 92% 0%, rgba(0, 113, 227, 0.075), transparent 56%),
-    var(--paper);
-  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.03);
-}
-.welcome-copy {
-  display: grid;
-  justify-items: start;
-  max-width: 480px;
-  min-width: 0;
-}
-.welcome h2 {
-  margin: 0;
-  color: var(--ink);
-  font-size: clamp(24px, 2.2vw, 30px);
-  font-weight: 650;
-  line-height: 1.18;
-  letter-spacing: -0.035em;
-  text-wrap: balance;
-}
-.welcome p {
-  margin: 12px 0 24px;
-  color: var(--muted);
-  font-size: 15px;
-  line-height: 1.6;
-  letter-spacing: -0.005em;
-}
-.welcome-cta.el-button {
-  height: 44px;
-  min-height: 44px;
-  padding: 0 22px;
-  font-size: 15px;
-  font-weight: 550;
-  letter-spacing: -0.01em;
-}
-.welcome-cta :deep(.el-icon) {
-  font-size: 16px;
-}
-.welcome-cta :deep(.el-icon + span) {
-  margin-left: 6px;
-}
-.welcome :deep(.welcome-art),
-.welcome :deep(.illustration) {
-  flex: none;
-  width: clamp(170px, 26%, 260px);
-  max-width: 260px;
-  height: auto;
-}
+
 
 /* ---- 分栏工作台 ---- */
 .divided .queue-head {
@@ -1313,26 +1248,7 @@ onMounted(() => {
     gap: 14px;
     padding: 0 var(--gap) 36px;
   }
-  .welcome {
-    min-height: 0;
-    gap: 12px;
-    padding: 26px 20px 24px;
-    border-radius: 24px;
-  }
-  .welcome h2 {
-    font-size: 24px;
-  }
-  .welcome p {
-    margin: 10px 0 20px;
-    font-size: 14px;
-  }
-  .welcome-cta.el-button {
-    width: 100%;
-  }
-  .welcome :deep(.welcome-art),
-  .welcome :deep(.illustration) {
-    display: none;
-  }
+
 }
 @media (max-width: 380px) {
   .task-list-page {
@@ -1376,10 +1292,7 @@ onMounted(() => {
   .date-label {
     padding-top: 10px;
   }
-  .welcome {
-    min-height: 196px;
-    padding-block: 28px;
-  }
+
 }
 @media (max-height: 560px) {
   .divided .pager,
