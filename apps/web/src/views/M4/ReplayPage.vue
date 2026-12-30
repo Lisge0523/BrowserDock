@@ -166,7 +166,8 @@ import {
   replayStatusMeta,
 } from './api'
 import {
-  eventOffsetMs,
+  artifactForEvent,
+  eventAnchorOffsetMs,
   initialReplayEvent,
   nearestPrecedingIndex,
   RecordingManifestLoader,
@@ -240,10 +241,9 @@ const timelineDurationMs = computed(
 )
 
 const selectedArtifact = computed(() => {
-  if (!selectedEvent.value) {
-    return null
-  }
-  return artifacts.value.find(item => item.seq === selectedEvent.value?.seq) ?? null
+  // 同 seq 精确匹配优先；动作/观察事件回退到同 step 的证据产物（M3 的永久截图是独立的
+  // artifact.screenshot 事件，按 seq 直接匹配会找不到）。
+  return artifactForEvent(selectedEvent.value, artifacts.value)
 })
 
 const currentFrame = computed(() => {
@@ -267,7 +267,7 @@ const selectedFrameOffset = computed(() => {
   if (!selectedEvent.value) {
     return null
   }
-  return eventOffsetMs(selectedEvent.value, timelineStartedAt.value)
+  return eventAnchorOffsetMs(selectedEvent.value, events.value, timelineStartedAt.value)
 })
 
 const frameEmptyText = computed(() => {
@@ -467,7 +467,7 @@ async function selectEvent(event: TaskEvent): Promise<void> {
     selectedFrameIndex.value = -1
     return
   }
-  const offsetMs = eventOffsetMs(event, timelineStartedAt.value)
+  const offsetMs = eventAnchorOffsetMs(event, events.value, timelineStartedAt.value)
   if (offsetMs == null) {
     selectedFrameIndex.value = 0
     await ensureFramesAround(selectedFrameIndex.value)
