@@ -32,13 +32,21 @@ public class M3ClientException extends RuntimeException {
     private final String code;
     private final String detail;
     private final String rawBody;
+    private final long retryAfterMs;
+
+    public long retryAfterMs() { return retryAfterMs; }
 
     public M3ClientException(int status, String code, String detail, String rawBody) {
+        this(status, code, detail, rawBody, 0);
+    }
+
+    M3ClientException(int status, String code, String detail, String rawBody, long retryAfterMs) {
         super(buildMessage(status, code, detail));
         this.status = status;
         this.code = code == null ? "" : code;
         this.detail = detail == null ? "" : detail;
         this.rawBody = rawBody == null ? "" : rawBody;
+        this.retryAfterMs = retryAfterMs;
     }
 
     public M3ClientException(int status, String code, String detail) {

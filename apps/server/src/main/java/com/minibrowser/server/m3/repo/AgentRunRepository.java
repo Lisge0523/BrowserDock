@@ -29,6 +29,12 @@ public interface AgentRunRepository extends JpaRepository<AgentRunEntity, String
             """)
     Integer pendingConfirmSeq(@Param("id") String id);
 
+    @Query("""
+            select coalesce(e.payload, '{}') from AgentRunEventEntity e
+             where e.runId = :id and e.seq = :seq and e.type = 'confirm.request'
+            """)
+    Optional<String> confirmPayload(@Param("id") String id, @Param("seq") int seq);
+
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("select r from AgentRunEntity r where r.id = :id")
     Optional<AgentRunEntity> findForUpdate(@Param("id") String id);
@@ -50,6 +56,16 @@ public interface AgentRunRepository extends JpaRepository<AgentRunEntity, String
     int casStatus(@Param("id") String id,
                   @Param("fromStatuses") Collection<String> fromStatuses,
                   @Param("toStatus") String toStatus);
+
+    /** 成功只允许从运行中转入，截止条件与状态更新在同一条 SQL 中完成。 */
+    @Modifying(clearAutomatically = true, flushAutomatically = true)
+    @Transactional
+    @Query("""
+            update AgentRunEntity r set r.status = 'SUCCEEDED', r.version = r.version + 1
+             where r.id = :id and r.status = 'RUNNING'
+               and (r.deadlineAt is null or (r.deadlineAt > :now and r.deadlineAt > CURRENT_TIMESTAMP))
+            """)
+    int casSucceedBeforeDeadline(@Param("id") String id, @Param("now") Instant now);
 
     /**
      * stop 的并发仲裁：任意非终态 → STOPPED 只有一次能成功（返回 1）。

@@ -39,7 +39,10 @@ final class ClientHttpSupport {
     }
 
     /** 上游原始响应：状态码 + UTF-8 响应体。 */
-    record RawResponse(int status, String body) {
+    record RawResponse(int status, String body, String retryAfter) {
+        RawResponse(int status, String body) {
+            this(status, body, null);
+        }
 
         boolean is2xx() {
             return status >= 200 && status < 300;
@@ -73,11 +76,11 @@ final class ClientHttpSupport {
             try {
                 InputStream in = response.getBody();
                 String body = in == null ? "" : new String(in.readAllBytes(), StandardCharsets.UTF_8);
-                return new RawResponse(status, body);
+                return new RawResponse(status, body, response.getHeaders().getFirst("Retry-After"));
             } catch (IOException ex) {
                 if (status < 400) throw ex;
                 // 无正文的错误响应可能没有错误流，仍按已收到的状态码处理。
-                return new RawResponse(status, "");
+                return new RawResponse(status, "", response.getHeaders().getFirst("Retry-After"));
             }
         });
     }

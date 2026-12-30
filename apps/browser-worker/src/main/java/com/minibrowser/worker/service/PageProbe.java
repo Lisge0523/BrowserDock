@@ -133,7 +133,7 @@ public final class PageProbe {
                         all.size(),
                         str(m.get("role")),
                         str(m.get("name")),
-                        str(m.get("value")),
+                        m.get("value") == null ? null : str(m.get("value")),
                         str(m.get("htmlTag")),
                         num(m.get("x")), num(m.get("y")), num(m.get("w")), num(m.get("h")),
                         bool(m.get("enabled")), bool(m.get("focused")), bool(m.get("inViewport"))));
@@ -206,6 +206,7 @@ public final class PageProbe {
               };
 
               const roleOf = (el) => {
+                if (el.type === 'password') return 'password';
                 const r = el.getAttribute('role');
                 if (r) return r;
                 const t = el.tagName.toLowerCase();
@@ -218,7 +219,6 @@ public final class PageProbe {
                   if (ty === 'submit' || ty === 'button' || ty === 'reset' || ty === 'image') return 'button';
                   if (ty === 'checkbox') return 'checkbox';
                   if (ty === 'radio') return 'radio';
-                  if (ty === 'password') return 'password';
                   if (ty === 'hidden') return 'hidden';
                   return 'textbox';
                 }
@@ -248,6 +248,8 @@ public final class PageProbe {
                 if (ph && ph.trim()) return ph.trim();
                 const alt = el.getAttribute('alt');
                 if (alt && alt.trim()) return alt.trim();
+                // textarea 的初始 textContent 就是表单值，不能把它当成可访问名称。
+                if (el.tagName === 'TEXTAREA') return el.getAttribute('title') || '';
                 const txt = (el.innerText || el.textContent || '').replace(/\\s+/g, ' ').trim();
                 if (txt) return txt.length > 200 ? txt.slice(0, 200) : txt;
                 const ttl = el.getAttribute('title');
@@ -278,13 +280,18 @@ public final class PageProbe {
                 const inVp = rect.bottom > 0 && rect.right > 0
                           && rect.top < window.innerHeight && rect.left < window.innerWidth;
 
-                let value = '';
-                if (typeof el.value === 'string') value = el.value;
+                // 在页面内截断敏感值，避免连同观测返回给 Worker。
+                const name = nameOf(el);
+                const hints = [role, name, el.autocomplete, el.id, el.getAttribute('name')].join(' ');
+                const sensitive = el.type === 'password' ||
+                  /password|passcode|one-time|(?:verification|security)[ _-]?code|cc-(number|csc)|credit.card|验证码|密码|口令|银行卡|信用卡|安全码|(?:^|[^a-z])(otp|cvv|cvc|pin)(?:[^a-z]|$)/i.test(hints);
+                // 普通空输入保留空串。敏感字段不返回 value，供视觉模型在只有 autocomplete 等提示时避开此帧。
+                const value = sensitive ? null : (typeof el.value === 'string' ? el.value : '');
 
                 els.push(el);
                 out.push({
                   role: role,
-                  name: nameOf(el),
+                  name: name,
                   value: value,
                   htmlTag: el.tagName.toLowerCase(),
                   x: Math.round(rect.left + window.scrollX),

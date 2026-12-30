@@ -3,6 +3,8 @@ package com.minibrowser.server.m3.agent;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.minibrowser.server.m3.config.M3Properties;
+import com.minibrowser.server.m3.client.RetryAfter;
+import java.time.Instant;
 import com.minibrowser.server.m3.support.TextUtils;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -48,6 +50,7 @@ public class HttpModelClient implements ModelClient {
     private final int attempts;
     private final long retryBaseDelayMs;
     private final Sleeper sleeper;
+    private final ModelRequestWindow requests;
 
     @Autowired
     public HttpModelClient(M3Properties props) {
@@ -64,6 +67,7 @@ public class HttpModelClient implements ModelClient {
         this.modelName = props.getModel() == null || props.getModel().getName() == null ? "deepseek-chat" : props.getModel().getName();
         int retries = props.getModel() == null ? 0 : Math.max(0, props.getModel().getMaxRetries());
         this.attempts = retries + 1;
+        this.requests = new ModelRequestWindow(props.getModel() == null ? 25 : props.getModel().getRequestsPerMinute());
         this.retryBaseDelayMs = Math.max(0L, retryBaseDelayMs);
         this.sleeper = sleeper == null ? HttpModelClient::defaultSleep : sleeper;
     }
@@ -101,6 +105,10 @@ public class HttpModelClient implements ModelClient {
         body.put("stream", false);
 
         for (int attempt = 0; attempt < attempts; attempt++) {
+            // 每一次真实 HTTP 请求都占额度，包括网络异常和上游 429 后的重试。
+            if (!requests.tryAcquire()) {
+                throw new ModelThrottledException("本实例的模型请求已达到每分钟上限，请稍后重试");
+            }
             boolean last = attempt == attempts - 1;
             RawResponse raw;
             try {
@@ -128,8 +136,8 @@ public class HttpModelClient implements ModelClient {
             }
             if (status == 429) {
                 if (!last) {
-                    Long retryAfter = raw.retryAfterSeconds;
-                    log.warn("model rate limited (429) attempt={}/{} retryAfter={}s", attempt + 1, attempts, retryAfter);
+                    Long retryAfter = raw.retryAfterMs;
+                    log.warn("model rate limited (429) attempt={}/{} retryAfter={}ms", attempt + 1, attempts, retryAfter);
                     sleepBackoff(attempt, retryAfter);
                     continue;
                 }
@@ -149,13 +157,13 @@ public class HttpModelClient implements ModelClient {
         throw new ModelCallException("model call failed: retries exhausted");
     }
 
-    private void sleepBackoff(int attempt, Long retryAfterSeconds) {
-        if (retryBaseDelayMs <= 0) return;
-        long delay = retryBaseDelayMs << Math.min(attempt, 4);
-        if (retryAfterSeconds != null && retryAfterSeconds > 0) {
-            delay = Math.max(delay, Math.min(5000L, retryAfterSeconds * 1000L));
+    private void sleepBackoff(int attempt, Long retryAfterMs) {
+        long delay = Math.min(15000L, retryBaseDelayMs << Math.min(attempt, 4));
+        if (retryAfterMs != null && retryAfterMs > 15000L) {
+            throw new ModelThrottledException("模型要求的等待时间超过单次退避上限，请稍后重试");
         }
-        delay = Math.min(delay, 15000L);
+        if (retryAfterMs != null) delay = Math.max(delay, retryAfterMs);
+        if (delay <= 0) return;
         try {
             sleeper.sleep(delay);
         } catch (ModelCallException e) {
@@ -175,16 +183,8 @@ public class HttpModelClient implements ModelClient {
                 .exchange((request, response) -> {
                     int status = response.getStatusCode().value();
                     String text = readAll(response.getBody());
-                    long retryAfter = -1;
-                    String ra = response.getHeaders().getFirst("Retry-After");
-                    if (ra != null) {
-                        try {
-                            retryAfter = Long.parseLong(ra.trim());
-                        } catch (NumberFormatException ignored) {
-                            retryAfter = -1;
-                        }
-                    }
-                    return new RawResponse(status, text, retryAfter < 0 ? null : retryAfter);
+                    long retryAfter = RetryAfter.delayMs(response.getHeaders().getFirst("Retry-After"), Instant.now());
+                    return new RawResponse(status, text, retryAfter);
                 });
         return raw == null ? new RawResponse(0, "", null) : raw;
     }
@@ -251,6 +251,6 @@ public class HttpModelClient implements ModelClient {
         return 0;
     }
 
-    private record RawResponse(int status, String body, Long retryAfterSeconds) {
+    private record RawResponse(int status, String body, Long retryAfterMs) {
     }
 }

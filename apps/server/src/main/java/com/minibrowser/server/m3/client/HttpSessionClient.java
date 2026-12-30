@@ -43,7 +43,7 @@ public class HttpSessionClient implements SessionClient {
      */
     public HttpSessionClient(RestClient.Builder builder, String baseUrl) {
         this.client = builder.baseUrl(ClientHttpSupport.normalizeBaseUrl(baseUrl)).build();
-        this.shortTimeoutClient = null;
+        this.shortTimeoutClient = this.client;
     }
 
     @Override
@@ -66,7 +66,12 @@ public class HttpSessionClient implements SessionClient {
                         .contentType(MediaType.APPLICATION_JSON)
                         .body(ClientHttpSupport.toJson(body)), projectId, bearerToken)));
         if (!response.is2xx()) {
-            throw ClientHttpSupport.fail(operation, response.status(), response.body());
+            var error = ClientHttpSupport.fail(operation, response.status(), response.body());
+            if (response.status() == 429 && response.retryAfter() != null) {
+                throw new M3ClientException(429, error.code(), error.detail(), response.body(),
+                        RetryAfter.delayMs(response.retryAfter(), java.time.Instant.now()));
+            }
+            throw error;
         }
         SessionResponseWire wire = ClientHttpSupport.decode(operation, response, SessionResponseWire.class);
         if (ClientHttpSupport.isBlank(wire.sessionId())
@@ -245,6 +250,24 @@ public class HttpSessionClient implements SessionClient {
         if (!response.is2xx()) {
             throw ClientHttpSupport.fail(operation, response.status(), response.body());
         }
+    }
+
+    @JsonIgnoreProperties(ignoreUnknown = true)
+    private record SessionPage(List<SessionResponseWire> items) {}
+
+    @Override
+    public boolean hasReadySession(String projectId, String bearerToken, String correlationId) {
+        ClientHttpSupport.requireText(projectId, "projectId");
+        ClientHttpSupport.requireText(correlationId, "correlationId");
+        String op = "GET /sessions";
+        // M2 一期同时最多 4 个运行会话。只查看最近一页 READY，未匹配也不能证明请求没有到达。
+        var response = ClientHttpSupport.call(op, () -> ClientHttpSupport.exchange(withProjectAuth(
+                shortTimeoutClient.get().uri("/sessions?status=READY&page=0&size=100"), projectId, bearerToken)));
+        if (!response.is2xx()) throw ClientHttpSupport.fail(op, response.status(), response.body());
+        var page = ClientHttpSupport.decode(op, response, SessionPage.class);
+        return page.items() != null && page.items().stream().anyMatch(item -> item != null
+                && "READY".equals(item.status()) && projectId.equals(item.projectId())
+                && correlationId.equals(item.correlationId()));
     }
 
     @Override

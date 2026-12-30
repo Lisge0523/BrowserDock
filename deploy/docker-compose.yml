@@ -118,6 +118,9 @@ services:
       DEEPSEEK_API_KEY: ${DEEPSEEK_API_KEY:-}
       DEEPSEEK_MODEL: ${DEEPSEEK_MODEL:-deepseek-v4.1-flash}
       DEEPSEEK_MAX_RETRIES: ${DEEPSEEK_MAX_RETRIES:-3}
+      M3_MODEL_REQUESTS_PER_MINUTE: ${M3_MODEL_REQUESTS_PER_MINUTE:-25}
+      M3_DECISION_SNAPSHOT_INTERVAL_MS: ${M3_DECISION_SNAPSHOT_INTERVAL_MS:-300000}
+      M3_MODEL_VISION_ENABLED: ${M3_MODEL_VISION_ENABLED:-false}
       # ---- 工作流 → M3 的接线方式（M5）----
       # application.yml:172 的默认值是 mock：MockRunTaskGateway 会凭空造一个 taskId/runId
       # 返回，而 M3 里并不存在这条记录。表现为「工作流点运行返回 202 带 runId，

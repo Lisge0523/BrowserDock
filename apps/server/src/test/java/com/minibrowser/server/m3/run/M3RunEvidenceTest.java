@@ -9,6 +9,13 @@ import com.minibrowser.server.m3.model.RunStatus;
 import com.minibrowser.server.m3.model.TaskSource;
 import com.minibrowser.server.m3.repo.AgentCaseRepository;
 import com.minibrowser.server.m3.repo.AgentRunRepository;
+import com.minibrowser.server.m3.repo.AgentTaskRepository;
+import com.minibrowser.server.m3.event.RunEventWriter;
+import com.minibrowser.server.m3.web.M3ApiException;
+import org.springframework.transaction.PlatformTransactionManager;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.atomic.AtomicReference;
 import com.minibrowser.server.m3.service.CaseSeeder;
 import com.minibrowser.server.m3.service.CaseService;
 import com.minibrowser.server.m3.service.ControlService;
@@ -45,6 +52,12 @@ class M3RunEvidenceTest {
     private static final ModelResponse EXTRACT = decision("{\"action\":\"extract\",\"args\":{}}");
 
     @Autowired TaskService tasks;
+    @Autowired AgentTaskRepository taskRepo;
+    @Autowired RunEventWriter eventWriter;
+    @Autowired PlatformTransactionManager transactions;
+    @Autowired RunExecutor executor;
+    @Autowired RunCredentials credentials;
+    @Autowired com.minibrowser.server.m3.config.M3Properties properties;
     @Autowired RunRegistry registry;
     @Autowired AgentRunRepository runs;
     @Autowired ControlService control;
@@ -140,6 +153,7 @@ class M3RunEvidenceTest {
                 .findFirst().orElseThrow();
         assertThat(event.seq()).isLessThan(events.get(events.size() - 1).seq());
         assertThat(event.screenshotKey()).isEqualTo("snap-step.jpg");
+        assertThat(event.payload()).doesNotContainKey("captureReason");
         assertThat(event.step()).isEqualTo(1);
         List<RunArtifact> frames = frames(id);
         assertThat(frames).hasSize(1);
@@ -201,6 +215,106 @@ class M3RunEvidenceTest {
         assertThat(events(id)).allMatch(e -> e.screenshotKey() == null);
     }
 
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(ints = {0, 500, 502, 504})
+    void uncertainCreationNeverResubmitsOrAdoptsASession(int status) {
+        when(sessions.createSession(eq(PROJECT), eq(TOKEN), any()))
+                .thenThrow(new M3ClientException(status, "network-error", "response lost"));
+        when(sessions.hasReadySession(eq(PROJECT), eq(TOKEN), anyString())).thenReturn(true);
+        String id = tasks.create(PROJECT, TOKEN, "user", manualRequest()).runId();
+        await().untilAsserted(() -> assertThat(events(id)).last().extracting(TaskEvent::type)
+                .isEqualTo(RunEventType.RUN_FINISHED));
+        assertThat(queries.getRun(PROJECT, TOKEN, id).errorCode()).isEqualTo("INTERNAL");
+        verify(sessions).createSession(eq(PROJECT), eq(TOKEN), any());
+        verify(sessions).hasReadySession(PROJECT, TOKEN, id);
+        verify(sessions, never()).stopSession(anyString(), anyString(), anyString());
+        verifyNoInteractions(model);
+    }
+
+    @Test
+    void capacityRefusalStaysOutsideTheDatabaseAndDispatchRefusalFinishesTheSavedRun() {
+        var pool = mock(ExecutorService.class);
+        doThrow(new RejectedExecutionException("fixture")).when(pool).execute(any());
+        var failed = new AtomicReference<String>();
+        var scheduler = new RunScheduler(1, 0, executor::execute, pool, id -> {
+            failed.set(id);
+            executor.rejectBeforeStart(id);
+        });
+        var isolated = new TaskService(taskRepo, runs, caseRepository, profiles, scheduler,
+                credentials, eventWriter, properties, transactions);
+        var reservation = scheduler.reserve();
+        long before = runs.count();
+        var full = org.junit.jupiter.api.Assertions.assertThrows(M3ApiException.class,
+                () -> isolated.create(PROJECT, TOKEN, "user", manualRequest()));
+        assertThat(full.getStatus()).isEqualTo(429);
+        assertThat(full.getCode()).isEqualTo("queue-full");
+        assertThat(full.getHeaders()).containsEntry("Retry-After", "1").containsEntry("X-RateLimit-Remaining", "0");
+        assertThat(runs.count()).isEqualTo(before);
+        scheduler.cancelReservation(reservation);
+
+        var refused = org.junit.jupiter.api.Assertions.assertThrows(M3ApiException.class,
+                () -> isolated.create(PROJECT, TOKEN, "user", manualRequest()));
+        assertThat(refused.getStatus()).isEqualTo(500);
+        var id = failed.get();
+        assertThat(id).isNotBlank();
+        assertThat(credentials.contains(id)).isFalse();
+        var run = queries.getRun(PROJECT, TOKEN, id);
+        assertThat(run.status()).isEqualTo(RunStatus.FAILED);
+        assertThat(run.errorCode()).isEqualTo("INTERNAL");
+        assertThat(events(id)).extracting(TaskEvent::type)
+                .containsExactly(RunEventType.RUN_CREATED, RunEventType.RUN_FINISHED);
+        assertThat(scheduler.isIdle()).isTrue();
+        verify(sessions, never()).createSession(any(), any(), any());
+    }
+
+    @Test
+    void m2CapacityBackoffRetriesInsideTheSameRun() {
+        when(sessions.createSession(eq(PROJECT), eq(TOKEN), any()))
+                .thenThrow(new M3ClientException(429, "worker-capacity-exhausted", "busy"))
+                .thenReturn(new SessionInfo(SESSION, PROJECT, null, "READY", "AGENT", 1, null, null, null));
+        when(model.chat(anyList())).thenReturn(FINISH);
+        String id = submitManual();
+        assertThat(queries.getRun(PROJECT, TOKEN, id).status()).isEqualTo(RunStatus.SUCCEEDED);
+        verify(sessions, times(2)).createSession(eq(PROJECT), eq(TOKEN),
+                argThat(command -> command.correlationId().equals(id)));
+        assertThat(events(id)).filteredOn(e -> e.type() == RunEventType.RUN_CREATED).hasSize(1);
+    }
+
+    @Test
+    void confirmedWorkerUnavailableCanRetryOnce() {
+        when(sessions.createSession(eq(PROJECT), eq(TOKEN), any()))
+                .thenThrow(new M3ClientException(503, "worker-unavailable", "cold"))
+                .thenReturn(new SessionInfo(SESSION, PROJECT, null, "READY", "AGENT", 1, null, null, null));
+        when(model.chat(anyList())).thenReturn(FINISH);
+        assertThat(queries.getRun(PROJECT, TOKEN, submitManual()).status()).isEqualTo(RunStatus.SUCCEEDED);
+        verify(sessions, times(2)).createSession(eq(PROJECT), eq(TOKEN), any());
+    }
+
+    @Test
+    void expiredConfirmationFinishesOnceAndAnchorsTheFailureAtTheLastEvent() {
+        when(model.chat(anyList())).thenReturn(decision("{\"action\":\"ask_human\",\"question\":\"继续？\"}"));
+        when(sessions.transferControl(SESSION, PROJECT, TOKEN, "HUMAN", "agent_handover", 1))
+                .thenReturn(new ControlInfo("HUMAN", 2, null));
+        when(sessions.transferControl(SESSION, PROJECT, TOKEN, "AGENT", "agent_handover", 2))
+                .thenThrow(new M3ClientException(409, "session-state-conflict", "stopped"));
+        when(sessions.getSession(SESSION, PROJECT, TOKEN)).thenReturn(new SessionStatusInfo("STOPPED"));
+        String id = tasks.create(PROJECT, TOKEN, "user", manualRequest()).runId();
+        await().until(() -> registry.isParked(id));
+        int seq = runs.pendingConfirmSeq(id);
+        for (int attempt = 0; attempt < 2; attempt++) {
+            var ex = org.junit.jupiter.api.Assertions.assertThrows(
+                    com.minibrowser.server.m3.web.M3ApiException.class,
+                    () -> control.confirm(PROJECT, TOKEN, id, new ConfirmRequest("approve", null, 2, seq)));
+            assertThat(ex.getStatus()).isEqualTo(409);
+        }
+        RunDetail detail = queries.getRun(PROJECT, TOKEN, id);
+        assertThat(detail.status()).isEqualTo(RunStatus.FAILED);
+        assertThat(detail.errorCode()).isEqualTo("SESSION_EXPIRED");
+        assertThat(events(id)).filteredOn(e -> e.type() == RunEventType.RUN_FINISHED).hasSize(1);
+        assertThat(detail.failureSeq().longValue()).isEqualTo((long) events(id).size());
+        verify(model).chat(anyList());
+    }
+
     @Test
     void confirmationUsesThePermanentFrameTakenBeforeHumanControl() {
         when(model.chat(anyList())).thenReturn(decision("{\"action\":\"ask_human\",\"question\":\"继续？\"}"));
@@ -220,6 +334,78 @@ class M3RunEvidenceTest {
             order.verify(sessions).transferControl(SESSION, PROJECT, TOKEN, "HUMAN", "agent_handover", 1);
         } finally {
             control.stop(PROJECT, id, new StopRunRequest("user"));
+        }
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(strings = {"approve", "reject", "changed"})
+    void sensitiveClickRequiresOneMatchingApproval(String mode) {
+        var click = decision("{\"action\":\"click\",\"args\":{\"ref\":1}}");
+        when(model.chat(anyList())).thenReturn(click, click, FINISH);
+        var original = new ObservationInfo("obs1", "AGENT", 1, URL, "购物车", null, null,
+                List.of(new NodeInfo(1, "button", "确认支付", null, "button", null, true, false, true)),
+                1, false, null, 1L, "总价 30 元", false, 7);
+        var refreshed = new ObservationInfo("obs2", "AGENT", 3, URL, "购物车", null, null,
+                original.nodes(), 1, false, null, 2L, "changed".equals(mode) ? "总价 90 元" : "总价 30 元", false, 7);
+        when(sessions.observe(SESSION, PROJECT, TOKEN)).thenReturn(original, refreshed, refreshed);
+        when(sessions.transferControl(SESSION, PROJECT, TOKEN, "HUMAN", "agent_handover", 1))
+                .thenReturn(new ControlInfo("HUMAN", 2, null));
+        when(sessions.transferControl(SESSION, PROJECT, TOKEN, "AGENT", "agent_handover", 2))
+                .thenReturn(new ControlInfo("AGENT", 3, null));
+        when(sessions.transferControl(SESSION, PROJECT, TOKEN, "HUMAN", "agent_handover", 3))
+                .thenReturn(new ControlInfo("HUMAN", 4, null));
+        when(sessions.act(eq(SESSION), eq(PROJECT), eq(TOKEN), any()))
+                .thenReturn(new ActionOutcome(true, "click", 50, false, false, URL, 3, "AGENT", null, null));
+        String id = tasks.create(PROJECT, TOKEN, "user", manualRequest()).runId();
+        try {
+            await().until(() -> registry.isParked(id));
+            int seq = runs.pendingConfirmSeq(id);
+            verify(sessions, never()).act(any(), any(), any(), any());
+            control.confirm(PROJECT, TOKEN, id, new ConfirmRequest(
+                    "reject".equals(mode) ? "reject" : "approve", "核对金额", 2, seq));
+            if ("approve".equals(mode)) {
+                await().until(() -> queries.getRun(PROJECT, TOKEN, id).status() == RunStatus.SUCCEEDED);
+                verify(sessions).act(eq(SESSION), eq(PROJECT), eq(TOKEN),
+                        argThat(cmd -> "click".equals(cmd.action()) && "obs2".equals(cmd.observationId())));
+            } else {
+                await().untilAsserted(() -> assertThat(runs.pendingConfirmSeq(id)).isGreaterThan(seq));
+                verify(sessions, never()).act(any(), any(), any(), any());
+            }
+        } finally {
+            if (!registry.isIdle(id)) {
+                try { control.stop(PROJECT, id, new StopRunRequest("user")); }
+                catch (com.minibrowser.server.m3.web.M3ApiException ex) { assertThat(ex.getStatus()).isEqualTo(409); }
+            }
+        }
+    }
+
+    @Test
+    void slowDecisionRenewsAtCompletedStepAndCancelsTimerAtFinish() throws Exception {
+        long original = properties.getDecisionSnapshotIntervalMs();
+        var shot = new CountDownLatch(1);
+        properties.setDecisionSnapshotIntervalMs(1000);
+        try {
+            when(model.chat(anyList())).thenAnswer(i -> {
+                if (!shot.await(5, TimeUnit.SECONDS)) throw new AssertionError("no decision snapshot");
+                return FINISH;
+            });
+            when(sessions.createSnapshot(SESSION, PROJECT, TOKEN, "decision", 0)).thenAnswer(i -> {
+                shot.countDown();
+                return new SnapshotRefInfo("snap-slow.jpg", "/temp", System.currentTimeMillis());
+            });
+            String id = submitManual();
+            var run = queries.getRun(PROJECT, TOKEN, id);
+            assertThat(run.status()).isEqualTo(RunStatus.SUCCEEDED);
+            assertThat(run.stepsUsed()).isZero();
+            assertThat(frames(id)).extracting(RunArtifact::artifactKey).containsExactly("snap-slow.jpg");
+            assertThat(events(id)).filteredOn(e -> e.type() == RunEventType.ARTIFACT_SCREENSHOT)
+                    .singleElement().satisfies(e -> {
+                        assertThat(e.step()).isZero();
+                        assertThat(e.payload()).containsEntry("captureReason", "decision");
+                    });
+            verify(sessions, after(1150).times(1)).createSnapshot(SESSION, PROJECT, TOKEN, "decision", 0);
+        } finally {
+            properties.setDecisionSnapshotIntervalMs(original);
         }
     }
 
@@ -608,6 +794,116 @@ class M3RunEvidenceTest {
                     assertThat(e.seq()).isEqualTo(frames(id).get(0).seq());
                     assertThat(e.screenshotKey()).isEqualTo("snap-recovered.jpg");
                 });
+    }
+
+    @Test
+    void observationsAndTypeEventsDoNotCarrySensitiveFieldsIntoHistory() {
+        var obs = new ObservationInfo("obs", "AGENT", 1, URL, "Example", null, null, List.of(
+                new NodeInfo(1, "password", "Password", "FIELD_SECRET", "input", null, true, false, true),
+                new NodeInfo(2, "textbox", "验证码", "CODE_SECRET", "input", null, true, false, true),
+                new NodeInfo(3, "textbox", "Query", "PUBLIC_TEXT", "input", null, true, false, true)),
+                3, false, null, 1L);
+        when(sessions.observe(SESSION, PROJECT, TOKEN)).thenReturn(obs);
+        var extract = new com.minibrowser.server.m3.agent.ActionParser().parse("{\"action\":\"extract\",\"ref\":1}");
+        assertThat(RunExecutor.extractText(obs, extract)).doesNotContain("FIELD_SECRET");
+        assertThat(RunExecutor.extractText(obs, null)).contains("PUBLIC_TEXT").doesNotContain("FIELD_SECRET", "CODE_SECRET");
+        var messages = new java.util.concurrent.CopyOnWriteArrayList<String>();
+        when(model.chat(anyList())).thenAnswer(i -> {
+            List<com.minibrowser.server.m3.agent.ChatMessage> chat = i.getArgument(0);
+            messages.add(chat.get(1).toWire().toString());
+            return messages.size() == 1
+                    ? decision("{\"action\":\"type\",\"args\":{\"ref\":1,\"text\":\"ACTION_SECRET\"}}") : FINISH;
+        });
+        when(sessions.act(eq(SESSION), eq(PROJECT), eq(TOKEN), any()))
+                .thenReturn(new ActionOutcome(true, "type", 20, false, false, URL, 1, "AGENT", null, null));
+        String id = submitManual();
+        assertThat(messages).hasSize(2).allSatisfy(s ->
+                assertThat(s).contains("PUBLIC_TEXT").doesNotContain("ACTION_SECRET", "FIELD_SECRET", "CODE_SECRET"));
+        verify(sessions).act(eq(SESSION), eq(PROJECT), eq(TOKEN), argThat(cmd -> "ACTION_SECRET".equals(cmd.text())));
+        String raw = jdbc.queryForObject("SELECT payload FROM agent_run_event WHERE run_id=? AND type='agent.action'",
+                String.class, id);
+        assertThat(raw).contains("ref").doesNotContain("ACTION_SECRET");
+        jdbc.update("UPDATE agent_run_event SET payload=? WHERE run_id=? AND type='agent.action'",
+                "{\"args\":{\"text\":\"LEGACY_SECRET\",\"ref\":1}}", id);
+        assertThat(events(id).toString()).contains("ref").doesNotContain("LEGACY_SECRET");
+        jdbc.update("UPDATE agent_run_event SET payload=? WHERE run_id=? AND type='agent.action'",
+                "{\"truncated\":true,\"originalLength\":9000,\"preview\":\"LEGACY_PREVIEW\"}", id);
+        assertThat(events(id).toString()).contains("originalLength").doesNotContain("LEGACY_PREVIEW");
+    }
+
+    @Test
+    void dialogRequiresTakeoverEvenWhenModelAsksForApproval() {
+        when(sessions.observe(SESSION, PROJECT, TOKEN)).thenReturn(new ObservationInfo(
+                "obs", "AGENT", 1, URL, "Fixture", null, null, List.of(), 0, false,
+                new DialogInfo("confirm", "Fixture"), 1L));
+        when(model.chat(anyList())).thenReturn(decision("{\"action\":\"ask_human\",\"question\":\"继续？\"}"));
+        when(sessions.transferControl(SESSION, PROJECT, TOKEN, "HUMAN", "agent_handover", 1))
+                .thenReturn(new ControlInfo("HUMAN", 2, null));
+        String id = tasks.create(PROJECT, TOKEN, "user", manualRequest()).runId();
+        try {
+            await().until(() -> registry.isParked(id));
+            int seq = runs.pendingConfirmSeq(id);
+            assertThat(events(id).get(seq - 1).payload()).containsEntry("manualOnly", true);
+            var error = org.junit.jupiter.api.Assertions.assertThrows(M3ApiException.class, () ->
+                    control.confirm(PROJECT, TOKEN, id, new ConfirmRequest("approve", null, 2, seq)));
+            assertThat(error.getStatus()).isEqualTo(409);
+            assertThat(runs.pendingConfirmSeq(id)).isEqualTo(seq);
+            verify(sessions, never()).transferControl(any(), any(), any(), eq("AGENT"), any(), anyInt());
+            verify(sessions, never()).act(any(), any(), any(), any());
+        } finally {
+            control.stop(PROJECT, id, new StopRunRequest("user"));
+            await().until(() -> registry.isIdle(id));
+        }
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(strings = {"finish", "click", "ask_human"})
+    void lateModelDecisionCannotDispatchOrSucceed(String action) throws Exception {
+        var pool = mock(ExecutorService.class);
+        var job = new AtomicReference<Runnable>();
+        doAnswer(i -> { job.set(i.getArgument(0)); return null; }).when(pool).execute(any());
+        var isolated = new TaskService(taskRepo, runs, caseRepository, profiles,
+                new RunScheduler(1, 0, executor::execute, pool), credentials, eventWriter, properties, transactions);
+        String id = isolated.create(PROJECT, TOKEN, "user", manualRequest()).runId();
+        var row = runs.findById(id).orElseThrow();
+        var deadline = java.time.Instant.now().plusMillis(900);
+        row.setDeadlineAt(deadline);
+        runs.saveAndFlush(row);
+        when(model.chat(anyList())).thenAnswer(i -> {
+            long remaining = Duration.between(java.time.Instant.now(), deadline).toMillis();
+            Thread.sleep(Math.max(0, remaining) + 30);
+            return switch (action) {
+                case "click" -> decision("{\"action\":\"click\",\"ref\":1}");
+                case "ask_human" -> decision("{\"action\":\"ask_human\",\"question\":\"继续？\"}");
+                default -> FINISH;
+            };
+        });
+        job.get().run();
+        verify(model).chat(anyList());
+        verify(sessions, never()).act(any(), any(), any(), any());
+        verify(sessions, never()).transferControl(any(), any(), any(), any(), any(), anyInt());
+        await().untilAsserted(() -> assertThat(queries.getRun(PROJECT, TOKEN, id).errorCode()).isEqualTo("LIMIT_TIME"));
+        assertThat(events(id)).filteredOn(e -> e.type() == RunEventType.RUN_FINISHED).hasSize(1);
+        assertThat(events(id)).noneMatch(e -> e.type() == RunEventType.AGENT_ACTION);
+    }
+
+    @Test
+    void successWriteChecksThePersistedDeadline() {
+        var pool = mock(ExecutorService.class);
+        var job = new AtomicReference<Runnable>();
+        doAnswer(i -> { job.set(i.getArgument(0)); return null; }).when(pool).execute(any());
+        var isolated = new TaskService(taskRepo, runs, caseRepository, profiles,
+                new RunScheduler(1, 0, executor::execute, pool), credentials, eventWriter, properties, transactions);
+        String id = isolated.create(PROJECT, TOKEN, "user", manualRequest()).runId();
+        when(model.chat(anyList())).thenAnswer(i -> {
+            var row = runs.findById(id).orElseThrow();
+            row.setDeadlineAt(java.time.Instant.now().minusSeconds(1));
+            runs.saveAndFlush(row);
+            return FINISH;
+        });
+        job.get().run();
+        assertThat(queries.getRun(PROJECT, TOKEN, id).errorCode()).isEqualTo("LIMIT_TIME");
+        assertThat(events(id)).filteredOn(e -> e.type() == RunEventType.RUN_FINISHED).hasSize(1);
     }
 
     private String submitManual() {

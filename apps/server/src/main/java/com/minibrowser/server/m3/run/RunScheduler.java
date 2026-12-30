@@ -35,6 +35,8 @@ public class RunScheduler {
     private final int maxConcurrentRuns;
     private final int queueCapacity;
     private final Consumer runner;
+    private final Consumer rejected;
+    private final RunRegistry registry;
     private final Object lock = new Object();
     private final Deque<String> queue = new ArrayDeque<>();
     private final AtomicInteger activeCount = new AtomicInteger(0);
@@ -50,8 +52,9 @@ public class RunScheduler {
     }
 
     @Autowired
-    public RunScheduler(M3Properties properties, RunExecutor runExecutor) {
-        this(properties.getMaxConcurrentRuns(), properties.getQueueCapacity(), runExecutor::execute, null);
+    public RunScheduler(M3Properties properties, RunExecutor runExecutor, RunRegistry registry) {
+        this(properties.getMaxConcurrentRuns(), properties.getQueueCapacity(), runExecutor::execute, null,
+                runExecutor::rejectBeforeStart, registry);
     }
 
     /** 测试/手动构造：maxConcurrentRuns>=1，queueCapacity>=0。 */
@@ -60,16 +63,34 @@ public class RunScheduler {
     }
 
     public RunScheduler(int maxConcurrentRuns, int queueCapacity, Consumer runner, ExecutorService executor) {
+        this(maxConcurrentRuns, queueCapacity, runner, executor, id -> log.warn("m3 dispatch rejected runId={}", id));
+    }
+
+    RunScheduler(int maxConcurrentRuns, int queueCapacity, Consumer runner, ExecutorService executor, Consumer rejected) {
+        this(maxConcurrentRuns, queueCapacity, runner, executor, rejected, new RunRegistry());
+    }
+
+    RunScheduler(int maxConcurrentRuns, int queueCapacity, Consumer runner, ExecutorService executor, Consumer rejected,
+                 RunRegistry registry) {
+        this.rejected = rejected;
         if (maxConcurrentRuns < 1) throw new IllegalArgumentException("maxConcurrentRuns must be >= 1");
         if (queueCapacity < 0) throw new IllegalArgumentException("queueCapacity must be >= 0");
         this.maxConcurrentRuns = maxConcurrentRuns;
         this.queueCapacity = queueCapacity;
         this.runner = runner;
+        this.registry = registry;
+        registry.onQueuedCancel(this::removeQueued);
         if (executor != null) {
             this.executor = executor;
         } else {
             this.executor = createExecutor();
             this.ownExecutor = true;
+        }
+    }
+
+    private void removeQueued(String runId) {
+        synchronized (lock) {
+            queue.removeFirstOccurrence(runId);
         }
     }
 
@@ -94,10 +115,13 @@ public class RunScheduler {
 
     @PreDestroy
     public void shutdown() {
+        List<String> pending;
         synchronized (lock) {
             shuttingDown = true;
+            pending = List.copyOf(queue);
             queue.clear();
         }
+        pending.forEach(this::notifyRejected);
         if (ownExecutor && executor != null) {
             executor.shutdownNow();
         }
@@ -156,15 +180,18 @@ public class RunScheduler {
         admission.markSubmitted();
         synchronized (lock) {
             reservedCount = Math.max(0, reservedCount - 1);
-            if (shuttingDown) return false;
-            if (activeCount.get() < maxConcurrentRuns) {
-                activeCount.incrementAndGet();
-                dispatchLocked(runId);
-            } else {
-                queue.addLast(runId);
+            // stop 可发生在创建事务提交与投递之间，已收口的运行无需再次入队。
+            if (registry.isCancelled(runId)) return true;
+            if (!shuttingDown) {
+                if (activeCount.get() >= maxConcurrentRuns) {
+                    queue.addLast(runId);
+                    return true;
+                }
+                if (dispatchLocked(runId)) return true;
             }
-            return true;
         }
+        notifyRejected(runId);
+        return false;
     }
 
     /** 释放未提交的占位（事务回滚/创建失败）。已提交或已取消时幂等忽略。 */
@@ -187,15 +214,24 @@ public class RunScheduler {
     }
 
     /** 调用方必须持有 lock。 */
-    private void dispatchLocked(String runId) {
+    private boolean dispatchLocked(String runId) {
+        activeCount.incrementAndGet();
         try {
             executor.execute(() -> runWorker(runId));
+            return true;
         } catch (RuntimeException e) {
             activeCount.decrementAndGet();
-            if (!shuttingDown) {
-                queue.addFirst(runId);
-            }
             log.error("m3 scheduler dispatch failed for run {}: {}", runId, e.toString());
+            return false;
+        }
+    }
+
+    /** 数据库操作不能阻塞队列锁，也不能让单个失败阻止其他待执行任务收尾。 */
+    private void notifyRejected(String id) {
+        try {
+            rejected.accept(id);
+        } catch (RuntimeException ex) {
+            log.error("m3 failed to close rejected run {}", id, ex);
         }
     }
 
@@ -205,20 +241,15 @@ public class RunScheduler {
         } catch (Throwable t) {
             log.error("m3 run worker crashed for run {}: {}", runId, t.toString());
         } finally {
-            List<String> next = new ArrayList<>();
+            List<String> failed = new ArrayList<>();
             synchronized (lock) {
                 activeCount.decrementAndGet();
-                if (!shuttingDown) {
-                    while (activeCount.get() < maxConcurrentRuns && !queue.isEmpty()) {
-                        String id = queue.pollFirst();
-                        activeCount.incrementAndGet();
-                        next.add(id);
-                    }
-                    for (String id : next) {
-                        dispatchLocked(id);
-                    }
+                while (!shuttingDown && activeCount.get() < maxConcurrentRuns && !queue.isEmpty()) {
+                    String id = queue.removeFirst();
+                    if (!dispatchLocked(id)) failed.add(id);
                 }
             }
+            failed.forEach(this::notifyRejected);
         }
     }
 
