@@ -1,0 +1,68 @@
+{
+  "startedAt": "2026-12-30T02:39:53.217Z",
+  "model": "local scripted decisions",
+  "cases": 5,
+  "ui": {
+    "handoffs": [
+      {
+        "mode": "running",
+        "runId": "5c1f3570-324c-47b1-bb15-2122cdd8e185",
+        "status": "SUCCEEDED",
+        "inputReceived": true,
+        "reread": true,
+        "versions": [
+          1,
+          2
+        ],
+        "screenshots": 2,
+        "timings": {
+          "mode": "running",
+          "measuredAt": "2026-12-30T02:40:27.191Z",
+          "clickToHttpMs": 156,
+          "takeoverHttpStatus": 202,
+          "clickToOperableMs": 509,
+          "clickToFirstInputAckMs": 1313,
+          "typingToFirstInputAckMs": 338,
+          "returnClickToSessionDetachedMs": 270
+        }
+      },
+      {
+        "mode": "confirmation",
+        "runId": "49b487ba-644a-4158-a50d-b8f66ebe4e68",
+        "status": "SUCCEEDED",
+        "inputReceived": true,
+        "reread": true,
+        "versions": [
+          1,
+          2
+        ],
+        "screenshots": 3,
+        "timings": {
+          "mode": "confirmation",
+          "measuredAt": "2026-12-30T02:40:39.624Z",
+          "clickToHttpMs": 176,
+          "takeoverHttpStatus": 202,
+          "clickToOperableMs": 418,
+          "clickToFirstInputAckMs": 1173,
+          "typingToFirstInputAckMs": 357,
+          "returnClickToSessionDetachedMs": 313
+        }
+      }
+    ],
+    "handoffSummary": {
+      "count": 2,
+      "succeeded": 2,
+      "overTwoSeconds": 0,
+      "p50Ms": 418,
+      "p95Ms": 509,
+      "maxMs": 509
+    }
+  },
+  "privacy": {
+    "passwordPageRequests": 3,
+    "otpOnlyPageRequests": 3,
+    "sensitiveMarkersSent": 0,
+    "privatePageImagesSent": 0
+  },
+  "finishedAt": "2026-12-30T02:40:46.570Z"
+}

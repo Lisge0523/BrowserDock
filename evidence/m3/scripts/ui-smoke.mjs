@@ -1,7 +1,7 @@
 // 由 replay-smoke.mjs --ui 调用。浏览器只打开本次启动的本地应用。
 import assert from 'node:assert/strict'
 import { createRequire } from 'node:module'
-import { mkdir } from 'node:fs/promises'
+import { mkdir, writeFile } from 'node:fs/promises'
 import { resolve, dirname } from 'node:path'
 import { pathToFileURL } from 'node:url'
 
@@ -23,9 +23,20 @@ function hasPaintedTitle(selector) {
 }
 
 // 两种入口都必须真正把点击和按键送到远端页面，由归还后的 Agent 从观察中读回输入值。
-async function testHandoff(ui, sample, request, prepare, capture) {
+async function testHandoff(ui, sample, request, prepare, capture, folder) {
   const checks = []
-  for (const mode of ['running', 'confirmation']) {
+  const rounds = Number(process.env.M3_HANDOFF_ROUNDS || 1)
+  assert.ok(Number.isInteger(rounds) && rounds >= 1 && rounds <= 50, 'M3_HANDOFF_ROUNDS must be 1..50')
+  let windowStart = performance.now()
+  for (let i = 0; i < rounds * 2; i++) {
+    // 每条脚本约 4 次模型请求。批测按每分钟至多 4 条，避免触发默认的模型配额。
+    if (i > 0 && i % 4 === 0) {
+      await new Promise(resolve => setTimeout(resolve, Math.max(0, 61000 - (performance.now() - windowStart))))
+      windowStart = performance.now()
+    }
+    const mode = i % 2 === 0 ? 'running' : 'confirmation'
+    await writeFile(resolve(folder, 'handoff-progress.json'),
+      JSON.stringify({ planned: rounds * 2, next: i + 1, mode, completed: checks }, null, 2))
     const state = prepare(mode)
     const { taskId, runId } = await request('/runs', { startUrl: sample, goal: '人工输入后读取标题' }, 202)
     const path = '/runs/' + runId
@@ -61,6 +72,17 @@ async function testHandoff(ui, sample, request, prepare, capture) {
     assert.equal(await ui.locator('.frame-viewer, .session-stage button:has-text("交还控制")').count(), 0)
     const taken = await request(path)
     assert.equal(taken.status, 'WAITING_HUMAN')
+    if (process.argv.includes('--privacy')) {
+      const obs = await request('/sessions/' + taken.sessionId + '/observation')
+      if (mode === 'running') {
+        assert.ok(obs.nodes.some(n => n.role === 'password' && n.value == null))
+      } else {
+        assert.ok(!obs.nodes.some(n => n.role === 'password'))
+        assert.ok(obs.nodes.some(n => n.name === 'Code' && n.value == null))
+      }
+      assert.ok(obs.nodes.some(n => n.value === 'PUBLIC_TEXT'))
+      assert.ok(!/FIELD_SECRET|CODE_SECRET/.test(JSON.stringify(obs)))
+    }
     const box = await canvas.boundingBox()
     await canvas.click({ position: { x: box.width * 170 / 1280, y: box.height * 190 / 720 } })
     const typingStartedAt = performance.now()
@@ -72,7 +94,7 @@ async function testHandoff(ui, sample, request, prepare, capture) {
     const clickToFirstInputAckMs = Math.round(state.firstInputAckAt - takeoverStartedAt)
     const typingToFirstInputAckMs = Math.round(state.firstInputAckAt - typingStartedAt)
     await ui.waitForTimeout(800) // 等远端最后一次输入对应的帧到达再截图
-    await capture('handoff-' + mode)
+    await capture('handoff-' + mode + (rounds === 1 ? '' : '-' + (Math.floor(i / 2) + 1)))
     const returnStartedAt = performance.now()
     await ui.getByRole('button', { name: '归还控制', exact: true }).click()
     await ui.locator('.session-stage').waitFor({ state: 'detached' })
@@ -94,7 +116,16 @@ async function testHandoff(ui, sample, request, prepare, capture) {
       timings: { mode, measuredAt, clickToHttpMs, takeoverHttpStatus, clickToOperableMs,
         clickToFirstInputAckMs, typingToFirstInputAckMs, returnClickToSessionDetachedMs } })
   }
+  await writeFile(resolve(folder, 'handoff-progress.json'),
+    JSON.stringify({ planned: rounds * 2, completed: checks }, null, 2))
   return checks
+}
+
+function summarizeHandoffs(checks) {
+  const ms = checks.map(c => c.timings.clickToOperableMs).sort((a,b) => a-b)
+  const quantile = p => ms[Math.ceil(ms.length * p) - 1]
+  return { count:checks.length, succeeded:checks.filter(c => c.status === 'SUCCEEDED').length,
+    overTwoSeconds:ms.filter(n => n > 2000).length, p50Ms:quantile(0.50), p95Ms:quantile(0.95), maxMs:ms.at(-1) }
 }
 
 export async function testUi({ base, webPort, account, sample, expectedTitle, goal, request, prepareApproval, prepareHandoff }) {
@@ -104,6 +135,7 @@ export async function testUi({ base, webPort, account, sample, expectedTitle, go
   const { preview } = await import(pathToFileURL(resolve(vite, 'dist/node/index.js')))
   const web = await preview({
     root, configFile: false, logLevel: 'error',
+    build: { outDir: process.env.M3_UI_DIST ? resolve(process.env.M3_UI_DIST) : 'dist' },
     preview: { host: '127.0.0.1', port: webPort, strictPort: true, proxy: {
       '/api': { target: base, changeOrigin: true },
       '/ws': { target: base.replace(/^http/, 'ws'), ws: true, changeOrigin: true }
@@ -128,9 +160,9 @@ export async function testUi({ base, webPort, account, sample, expectedTitle, go
     await ui.locator('button.submit').click()
     await ui.locator('.case-card').nth(4).waitFor()
     if (prepareHandoff) {
-      const handoffs = await testHandoff(ui, sample, request, prepareHandoff, capture)
+      const handoffs = await testHandoff(ui, sample, request, prepareHandoff, capture, folder)
       assert.deepEqual(failedRequests, [])
-      return { handoffs }
+      return { handoffs, handoffSummary: summarizeHandoffs(handoffs) }
     }
     assert.equal(await ui.locator('.case-card').count(), 5)
     await capture('home')
@@ -166,8 +198,17 @@ export async function testUi({ base, webPort, account, sample, expectedTitle, go
     assert.equal(events.at(-1).type, 'run.finished')
     const run = await request(path)
     assert.equal(run.status, 'SUCCEEDED')
-    const replay = await request(path + '/replay')
+    // 任务终态和 M2 录像清单分别提交。仅在录制仍在进行时等待，失败状态立即暴露。
+    let replay = await request(path + '/replay')
+    let finalizationPolls = 0
+    while (finalizationPolls < 30 && (replay.replayStatus === 'RECORDING'
+      || (replay.replayStatus === 'READY' && replay.recording?.status === 'RECORDING'))) {
+      await new Promise(resolve => setTimeout(resolve, 200))
+      replay = await request(path + '/replay')
+      finalizationPolls++
+    }
     assert.equal(replay.replayStatus, 'READY')
+    assert.notEqual(replay.recording?.status, 'RECORDING')
     await ui.setViewportSize({ width: 1980, height: 1110 })
     // 首次查询模拟任务已结束、录像仍在收尾。后续查询必须使用本轮真实清单。
     let replayChecks = 0
@@ -176,7 +217,7 @@ export async function testUi({ base, webPort, account, sample, expectedTitle, go
       await ui.route('**' + replayPath, async route => {
         replayChecks++
         if (replayChecks === 1) {
-          await route.fulfill({ json: { ...replay,
+          await route.fulfill({ json: { ...replay, replayStatus: 'RECORDING',
             recording: { ...replay.recording, status: 'RECORDING', manifestUrl: null } } })
         } else {
           await route.continue()
@@ -214,7 +255,31 @@ export async function testUi({ base, webPort, account, sample, expectedTitle, go
       await ui.locator('.detail-card .el-tag').filter({ hasText: label }).waitFor()
       await ui.waitForFunction(hasPaintedTitle, '.detail-card .evidence-image img')
     }
-    await capture('replay')
+    // 使用真实视口核对侧栏与返回链接。整页拼图可能在固定侧栏过渡期间重新排版。
+    await ui.locator('.detail-card').screenshot({ path: resolve(folder, 'replay-detail.png') })
+    await ui.evaluate(() => window.scrollTo({ top: 0, behavior: 'instant' }))
+    const replayLayout = []
+    for (const expanded of [true, false, true]) {
+      const toggle = ui.locator('.workspace-sidebar .sidebar-toggle')
+      if (replayLayout.length) await toggle.click()
+      assert.equal(await toggle.getAttribute('aria-expanded'), String(expanded))
+      const layout = await ui.evaluate(async () => {
+        const sidebar = document.querySelector('.workspace-sidebar')
+        const main = document.querySelector('.console-page')
+        await Promise.all([sidebar, main].flatMap(el => el.getAnimations().map(a => a.finished)))
+        const link = main.querySelector('.back-link')
+        const box = link.getBoundingClientRect()
+        const target = document.elementFromPoint(box.left + 3, box.top + box.height / 2)
+        return { sidebarRight: sidebar.getBoundingClientRect().right, backLeft: box.left,
+          clickable: link.contains(target), width: innerWidth, scrollWidth: document.documentElement.scrollWidth }
+      })
+      assert.ok(layout.clickable && layout.backLeft >= layout.sidebarRight &&
+        layout.scrollWidth <= layout.width + 1, JSON.stringify(layout))
+      replayLayout.push({ expanded, ...layout })
+    }
+    assert.ok(replayLayout[1].sidebarRight < replayLayout[0].sidebarRight)
+    assert.equal(replayLayout[2].sidebarRight, replayLayout[0].sidebarRight)
+    await ui.screenshot({ path: resolve(folder, 'replay.png'), animations: 'disabled' })
     prepareApproval()
     await ui.setViewportSize({ width: 1536, height: 1050 })
     await ui.goto('http://127.0.0.1:' + webPort + '/')
@@ -267,7 +332,7 @@ export async function testUi({ base, webPort, account, sample, expectedTitle, go
     assert.deepEqual(failedRequests, [])
     return { taskId, runId, cases: 5, liveImage: true, status: run.status, screenshots: 3,
       replay: replay.replayStatus, frames: frames.length, observations, jumps,
-      pendingReplayChecks: replayChecks || undefined, freeGoalCaseRequests: caseRequests,
+      replayLayout, finalizationPolls, pendingReplayChecks: replayChecks || undefined, freeGoalCaseRequests: caseRequests,
       replayScreenshotSeq: replayShots.map(shot => shot.seq),
       manual: { taskId: second.taskId, runId: second.runId, status: approved.status,
         pending: pending.status, confirmationSeq: confirm.seq, approvalScreenshotSeq: shot.seq,

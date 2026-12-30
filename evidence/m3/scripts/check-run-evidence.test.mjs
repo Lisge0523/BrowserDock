@@ -25,14 +25,26 @@ const cases = [
   ['unpaired', 1, [1], '', 'PAIR_MISMATCH'],
   ['empty', 1, [], '', 'NO_FRAME'],
   ['unknown', 0, [], '', 'RUN_NOT_FOUND'],
+  // 最后一列标记慢决策帧的事件序号，历史数据可缺省。
+  ['decision-zero', 0, [0, 0], '', 'MATCHED', [1, 2]],
+  ['decision-and-terminal', 0, [0, 0], 'MODEL_ERROR', 'MATCHED', [1]],
+  ['decision-mix', 2, [0, 1, 1, 2, 2], '', 'MATCHED', [1, 3, 5]],
+  ['decision-missing', 2, [1, 2], '', 'CHECK_STEPS', [1]],
+  ['decision-only', 1, [1], '', 'CHECK_STEPS', [1]],
+  ['decision-outside', 1, [1, 2], '', 'CHECK_STEPS', [2]],
+  ['decision-negative', 1, [-1, 1], '', 'CHECK_STEPS', [1]],
+  ['decision-duplicate', 1, [0, 1, 1], '', 'CHECK_STEPS', [1]],
+  ['zero-duplicate', 0, [0, 0], '', 'CHECK_STEPS'],
 ]
 
-const fixtures = cases.map(([name, steps, frames, code]) => `
+const fixtures = cases.map(([name, steps, frames, code, , decisions = []]) => `
 WITH agent_run AS (
   SELECT 'fixture' AS id, '${code ? 'FAILED' : 'SUCCEEDED'}' AS status, ${steps} AS steps_used,
          '${code}' AS error_code WHERE '${name}' <> 'unknown'
 ), agent_run_event AS (
   SELECT 'fixture' AS run_id, 'artifact.screenshot' AS type, seq, step,
+         CASE WHEN seq = ANY(ARRAY[${decisions.join(',')}]::int[])
+              THEN '{"captureReason":"decision"}' ELSE NULL END AS payload,
          'snap-' || ${name === 'same-key' ? '1' : 'seq'} AS screenshot_key
   FROM unnest(ARRAY[${frames.join(',')}]::int[]) WITH ORDINALITY AS f(step, seq)
 ), agent_run_artifact AS (

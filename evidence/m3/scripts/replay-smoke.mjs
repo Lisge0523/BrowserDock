@@ -19,6 +19,13 @@ const key = randomBytes(32)
 let base, page, actions, sawTitle, expectedTitle, firstDecision, pause
 
 // 只有真实浏览器读到本次生成的标题后，模型替身才会返回 finish。
+const testVision = process.argv.includes('--vision')
+const slowDecision = process.argv.includes('--slow-decision')
+let delayFirstExtract = slowDecision
+let imageRequests = 0
+const privacyCheck = process.argv.includes('--privacy')
+if (privacyCheck) assert.ok(process.argv.includes('--handoff'), 'use --privacy with --handoff')
+const privacy = { passwordPageRequests: 0, otpOnlyPageRequests: 0, sensitiveMarkersSent: 0, privatePageImagesSent: 0 }
 let navigationGate, loginFixture = false, handoff
 const fixture = createServer(async (req, res) => {
   if (req.url === '/login') {
@@ -38,6 +45,10 @@ const fixture = createServer(async (req, res) => {
     if (navigationGate) await navigationGate()
     res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' })
     return res.end('<title>' + title + '</title><h1>' + title + '</h1><p>Replay check</p>' +
+      (privacyCheck ? (handoff?.mode === 'running'
+        ? '<input type="password" role="textbox" value="FIELD_SECRET">'
+        : '<input autocomplete="one-time-code" aria-label="Code" value="CODE_SECRET">') +
+        '<input aria-label="Query" value="PUBLIC_TEXT">' : '') +
       (handoff ? '<input id="field" style="position:absolute;top:160px;left:40px;width:450px;height:65px">' +
         '<script>field.oninput=()=>{if(!field.firstInputAckSent){field.firstInputAckSent=true;fetch("/input-first",{method:"POST"})}document.title=field.value;if(field.value==="' + handoff.marker +
         '") fetch("/typed")}</script>' : '') +
@@ -47,6 +58,28 @@ const fixture = createServer(async (req, res) => {
   if (req.url !== '/chat/completions') return res.writeHead(404).end()
   let input = ''
   for await (const part of req) input += part
+  if (privacyCheck) {
+    if (/FIELD_SECRET|CODE_SECRET/.test(input)) privacy.sensitiveMarkersSent++
+    if (input.includes('PUBLIC_TEXT')) {
+      if (input.includes('data:image/')) privacy.privatePageImagesSent++
+      if (handoff?.mode === 'running') privacy.passwordPageRequests++
+      if (handoff?.mode === 'confirmation') privacy.otpOnlyPageRequests++
+    }
+    if (privacy.sensitiveMarkersSent || privacy.privatePageImagesSent) return res.writeHead(400).end()
+  }
+  if (testVision) {
+    const messages = JSON.parse(input).messages
+    for (const { content } of messages) {
+      if (!Array.isArray(content)) continue
+      const image = content.find(part => part.type === 'image_url')
+      if (!image) continue
+      if (!image.image_url.url.startsWith('data:image/jpeg;base64,/9j/')
+          || !content.some(part => part.type === 'text') || input.includes('&sig=')) {
+        return res.writeHead(400).end()
+      }
+      imageRequests++
+    }
+  }
   if (handoff?.hold && input.includes(title)) {
     // 接管期间让模型保持在决策阶段，归还后旧决策应被作废。
     handoff.hold = false
@@ -63,7 +96,12 @@ const fixture = createServer(async (req, res) => {
     firstDecision = true
   }
   if (!action || (action.action === 'finish' && !sawTitle)) return res.writeHead(400).end()
-  await delay(850)
+  if (delayFirstExtract && action.action === 'extract') {
+    delayFirstExtract = false
+    await delay(3000)
+  } else {
+    await delay(850)
+  }
   res.writeHead(200, { 'Content-Type': 'application/json' })
   res.end(JSON.stringify({ choices: [{ message: { content: JSON.stringify(action) } }],
     usage: { prompt_tokens: 10, completion_tokens: 3 } }))
@@ -129,12 +167,21 @@ async function verifyRun(runId, source, steps = 2) {
       .map(e => e.type), ['human.takeover', 'human.return', 'agent.action', 'agent.action'])
   }
   assert.ok(events.every((e, i) => e.seq === i + 1 && !e.screenshotKey?.startsWith('obs-')))
-  assert.equal(artifacts.length, steps)
+  const shots = events.filter(e => e.type === 'artifact.screenshot')
+  const extra = shots.filter(e => e.payload?.captureReason === 'decision')
+  if (slowDecision && source === 'case') {
+    assert.ok(extra.length > 0 && extra.every(e => e.step === 1), '慢决策期间应在已完成的第 1 步留图')
+  } else {
+    assert.equal(extra.length, 0)
+  }
+  assert.deepEqual(shots.filter(e => !extra.includes(e)).map(e => e.step),
+    Array.from({ length: steps }, (_, i) => i + 1))
+  assert.equal(artifacts.length, steps + extra.length)
   assert.equal(run.stepsUsed, steps)
   assert.ok(events.every(e => Number.isSafeInteger(e.ts) && e.ts >= Date.parse(results.startedAt) && e.ts <= Date.now()))
   assert.equal(events.filter(e => e.type === 'run.finished').length, 1)
   assert.equal(events.filter(e => e.type === 'agent.observe' && e.payload.ok).length, steps)
-  assert.equal(events.filter(e => e.type === 'artifact.screenshot').length, steps)
+  assert.equal(shots.length, artifacts.length)
   assert.deepEqual(run.evidenceScreenshots.map(s => s.objectKey), artifacts.map(a => a.artifactKey))
   const images = []
   for (const a of artifacts) {
@@ -153,7 +200,8 @@ async function verifyRun(runId, source, steps = 2) {
     const bytes = Buffer.from(await response.arrayBuffer())
     assert.equal(bytes.readUInt16BE(0), 0xffd8)
     assert.ok(Number.isSafeInteger(a.ts) && a.ts >= Date.parse(results.startedAt) && a.ts <= Date.now())
-    images.push({ step: a.step, seq: a.seq, bytes: bytes.length, capturedAt: a.ts, eventTs: event.ts })
+    images.push({ step: a.step, seq: a.seq, bytes: bytes.length, capturedAt: a.ts, eventTs: event.ts,
+      captureReason: event.payload?.captureReason })
   }
   let replay
   for (let i = 0; i < 30; i++) {
@@ -417,6 +465,8 @@ try {
         ? { SPRING_DATASOURCE_URL: 'jdbc:h2:file:./apps/server/target/smoke-' + randomUUID() + ';WRITE_DELAY=0' } : {}),
       REDIS_HOST: '127.0.0.1', REDIS_PORT: redisPort,
       M3_CONTRACT_BASE_URL: base + '/api', M4_CONTRACT_BASE_URL: base + '/api', M5_M3_MODE: 'http',
+      M3_MODEL_VISION_ENABLED: String(testVision || privacyCheck),
+      ...(slowDecision ? { M3_DECISION_SNAPSHOT_INTERVAL_MS: '2000' } : {}),
       M3_BASE_URL: base, DEEPSEEK_BASE_URL: mock, DEEPSEEK_API_KEY: secret(), DEEPSEEK_MAX_RETRIES: '0',
       WORKER_BASE_URL: local(worker), WORKER_START_TIMEOUT_MS: '25000',
       OBJECT_STORE_ROOT: 'apps/server/target/replay-smoke/' + randomUUID(),
@@ -446,6 +496,7 @@ try {
   const goal = item.goalTemplate.replace('{{field}}', item.params[0].defaultValue)
   const task = { caseId: item.caseId, startUrl: page, goal }
   if (webPort) {
+    assert.ok(!slowDecision, '--slow-decision 仅用于 API 联调')
     delete results.runs
     const { testUi } = await import('./ui-smoke.mjs')
     plan(false)
@@ -460,7 +511,7 @@ try {
     function prepareHandoff(mode) {
       plan(false)
       pause = false
-      const state = { marker: 'm3' + randomBytes(3).toString('hex'), hold: mode === 'running', firstInputAckAt: null }
+      const state = { mode, marker: 'm3' + randomBytes(3).toString('hex'), hold: mode === 'running', firstInputAckAt: null }
       state.released = new Promise(resolve => { state.release = resolve })
       handoff = state
       expectedTitle = state.marker
@@ -473,6 +524,17 @@ try {
     assert.ok(sawTitle)
   } else {
     await testApi(task)
+  }
+  if (testVision) {
+    assert.ok(imageRequests > 0, 'expected a local JPEG in the model request')
+    results.jpegRequests = imageRequests
+  }
+  if (privacyCheck) {
+    assert.ok(privacy.passwordPageRequests >= results.ui.handoffs.length / 2)
+    assert.ok(privacy.otpOnlyPageRequests >= results.ui.handoffs.length / 2)
+    assert.equal(privacy.sensitiveMarkersSent, 0)
+    assert.equal(privacy.privatePageImagesSent, 0)
+    results.privacy = privacy
   }
   console.log(JSON.stringify({ ...results, finishedAt: new Date().toISOString() }, null, 2))
 } finally {
