@@ -95,6 +95,55 @@ export function getArtifactBlob(artifact: RunArtifact): Promise<Blob> {
   return requestBlob(contentPath)
 }
 
+export function saveBlob(blob: Blob, fileName: string): void {
+  if (typeof document === 'undefined') {
+    return
+  }
+  const url = URL.createObjectURL(blob)
+  const link = document.createElement('a')
+  link.href = url
+  link.download = fileName
+  link.style.display = 'none'
+  document.body.appendChild(link)
+  link.click()
+  link.remove()
+  window.setTimeout(() => URL.revokeObjectURL(url), 1_000)
+}
+
+export async function downloadArtifact(artifact: RunArtifact): Promise<void> {
+  const blob = await getArtifactBlob(artifact)
+  const fallbackName = artifact.artifactKey.split('/').pop() || `artifact-${artifact.seq}.jpg`
+  saveBlob(blob, artifact.fileName || fallbackName)
+}
+
+/** 下载当前录像帧：同源预签名地址先取 Blob，跨源地址退回普通下载链接。 */
+export async function downloadFrameUrl(url: string, fileName: string): Promise<void> {
+  try {
+    const parsed = new URL(url, window.location.origin)
+    if (parsed.origin === window.location.origin) {
+      const response = await fetch(parsed.toString(), { cache: 'no-store' })
+      if (response.ok) {
+        saveBlob(await response.blob(), fileName)
+        return
+      }
+    }
+  } catch {
+    // 预签名地址跨源或网络失败时，交给浏览器按链接下载/打开。
+  }
+  if (typeof document === 'undefined') {
+    return
+  }
+  const link = document.createElement('a')
+  link.href = url
+  link.download = fileName
+  link.target = '_blank'
+  link.rel = 'noopener'
+  link.style.display = 'none'
+  document.body.appendChild(link)
+  link.click()
+  link.remove()
+}
+
 export interface ReplayStatusMeta {
   label: string
   tag: 'success' | 'info' | 'warning' | 'danger' | 'primary'
